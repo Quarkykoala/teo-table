@@ -1,0 +1,146 @@
+# TwoTable
+
+*Written by people. Read by people.*
+
+One shared wall where prompts are answered by **people, not AI**. Newest first, with no
+algorithmic feed, no likes and no generated text. Anyone can read. Writing is **invite-only**,
+with **passkey** sign-in. Post under your name or anonymously.
+
+## What it does
+
+- **One shared wall.** Each prompt shows its author, time, how it was made ("written in 3 min",
+  "spoken in 12 sec"), its answers (oldest first) and an answer box.
+- **Invite-only membership.** You join by opening an invite link (`/join/CODE`), choosing a
+  name and creating a passkey. There are no passwords and no email. Each member gets 3 invites.
+  The database records who invited whom, so one bad account can be removed together with
+  everyone it brought in. Reading needs no account and stores nothing about readers.
+- **Passkey sign-in.** Uses WebAuthn (SimpleWebAuthn) with discoverable credentials: tap Sign in,
+  confirm with your face, fingerprint or screen lock. Sessions last 180 days in an httpOnly
+  `tt_session` cookie, and only a hash of the token is stored. Anyone who posted before
+  invites existed (with the old `wall_uid` cookie) keeps their posts when they join from that
+  browser.
+- **Anonymity.** Anonymous posts keep the real user id in the database, for future profiles and
+  for moderation. The API never sends that id or the display name to other people.
+- **Human-made, by friction rather than detection.** Paste and drag-and-drop are blocked in
+  text boxes. The client counts typed characters (from `input` events) and dictated characters.
+  The server rejects a post unless typed plus credited spoken characters reach 50% of its length.
+  Spoken credit is capped at 25 characters per second of recording. Posts are 2–280 characters
+  for prompts and 2–2000 for answers.
+- **Dictation (Speak).** Speech-to-text runs entirely in the browser: Transformers.js runs
+  Moonshine base, a 64 MB download the first time someone taps Speak. The transcript is not
+  rewritten by AI. Recordings stop after 2 minutes. For more languages, set `DICTATION_MODEL` in
+  `src/dictation/protocol.ts` to Whisper base.
+- **Listen.** Reads a prompt and its answers aloud using the browser's own voices.
+- **Reports.** An item reported by 3 different people is hidden from everyone except its author.
+- **My posts** (`#/me`) lists your own prompts and answers, including anonymous ones.
+
+## Stack
+
+- Vite + React 19 + Tailwind v4 on the front end.
+- Express (`server.ts`). Production runs it with plain `node`, since Node 26 runs TypeScript
+  directly; dev uses Vite middleware.
+- Node's built-in `node:sqlite` stores everything in one database file. There is no database
+  dependency.
+- **Node 26+ required.**
+
+## Develop
+
+```bash
+npm install
+npm run dev        # http://localhost:3000, with hot reload
+```
+
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Dev server with Vite middleware |
+| `npm run build` | Build the client into `dist/` |
+| `npm start` | Production server (always production mode; needs `dist/`) |
+| `npm run lint` | Type-check |
+| `npm test` | Server, component and utility tests |
+| `npm run moderate -- …` | Moderation tool (see below) |
+
+## Configuration
+
+Set these as environment variables (see `.env.example`):
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `PORT` | `3000` | Most hosts set this for you |
+| `DATABASE_PATH` | `data/wall.db` | **Must be on a persistent volume in production** |
+| `TRUST_PROXY` | `1` | Proxy hops to trust for client IPs. Use `0` if there is no proxy in front |
+| `APP_ORIGIN` | request origin | **Set in production**, e.g. `https://twotable.app`. Passkeys are bound to this domain |
+| `INITIAL_INVITES` | `0` | For hosts without a shell. Until anyone has joined, the server keeps this many root invites (0–100) and prints their links on startup |
+
+## Deploy
+
+Any host that runs a long-lived Node 26 process with a persistent disk will work, such as
+Railway, Render, Fly or a VPS.
+
+1. Build command: `npm ci && npm run build`. Start command: `npm start`.
+2. Attach a persistent volume (for example at `/data`) and set `DATABASE_PATH=/data/wall.db`.
+   Without a volume, every deploy wipes the wall.
+3. Serve it over **HTTPS**. Browsers only allow the microphone on HTTPS, and the cookie is
+   `Secure` in production.
+4. Run a **single instance**. SQLite and the in-memory rate limits assume one process.
+5. Set `APP_ORIGIN` to the public address. **Passkeys belong to one domain**: if you point a
+   second domain at the app (curiousdates.com, say), redirect it to the main one. Don't serve the
+   app on both, or passkeys made on one won't work on the other.
+6. Health check: `GET /api/health` returns `{"ok":true}`.
+7. **Let the first people in.** On the server, run `npm run moderate -- invite 5` and send those
+   links out. Everyone after that is invited by members. On a host with no shell, set
+   `INITIAL_INVITES=5` instead and copy the links from the startup log. Restarts show the same
+   unused links, and the server stops printing them once the first person has joined.
+
+In production the server sends a Content Security Policy, HSTS, `nosniff`, `X-Frame-Options`
+and `Permissions-Policy` (microphone for this site only). It gzips responses and caches hashed
+assets for a year. Writes are rate limited per person (10/min) and per network (40/min).
+Reports are limited per network (15/hour), so nobody can hide posts by clearing cookies.
+
+## Moderation
+
+Run the tool on the server, against the same `DATABASE_PATH`. It is safe to run while the app
+is up.
+
+```bash
+npm run moderate -- reported            # reported items, most reported first
+npm run moderate -- recent 50           # newest prompts and answers
+npm run moderate -- remove prompt 12    # delete a prompt with its answers
+npm run moderate -- remove answer 34    # delete one answer
+npm run moderate -- restore prompt 12   # clear reports so it shows again
+npm run moderate -- invite 5            # invite links for new members (no inviter, no quota)
+npm run moderate -- who prompt 12       # who wrote it (even anonymous) and who invited them
+npm run moderate -- user <userId>       # a member, their inviter, and everyone they invited
+npm run moderate -- ban <userId>        # sign them out, block their passkey, kill unused invites
+npm run moderate -- ban <userId> --branch   # …and everyone they invited, all the way down
+npm run moderate -- unban <userId>
+```
+
+A ban leaves the person's posts up; remove those with `remove`.
+
+## Back up
+
+The whole wall is one SQLite file. To take a consistent copy while the app runs:
+
+```bash
+node -e "new (require('node:sqlite').DatabaseSync)(process.env.DATABASE_PATH).exec(\"VACUUM INTO '/data/backup.db'\")"
+```
+
+## API
+
+JSON under `/api`:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | Liveness check |
+| GET | `/api/me` | `{ signedIn, displayName, invitesLeft }` |
+| POST | `/api/me` | Set your display name `{ displayName }` (members) |
+| GET | `/api/invites/:code` | Is this invite usable, and who sent it: `{ valid, inviterName }` |
+| GET / POST | `/api/invites` | Your invites and who joined / make a new one (members) |
+| POST | `/api/auth/register/options`, `/verify` | Join: `{ inviteCode, displayName }`, then the passkey response |
+| POST | `/api/auth/signin/options`, `/verify` | Sign in with a passkey |
+| POST | `/api/auth/signout` | End this browser's session |
+| GET | `/api/wall` | Prompts with nested answers, newest first (`?before=<id>&limit=20`) |
+| POST | `/api/prompts` | (members) `{ text, anonymous, composeMs, keystrokes, spokenMs?, spokenChars? }` |
+| POST | `/api/prompts/:id/answers` | Same body as a prompt |
+| POST | `/api/reports` | `{ itemType: 'prompt' \| 'answer', itemId }` |
+| GET | `/api/me/posts` | Your own prompts and answers |

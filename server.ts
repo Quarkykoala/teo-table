@@ -1,114 +1,99 @@
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  createProductionGeminiRunner,
-  generateBlueprintInsights,
-  generateGoDeeperPrompt,
-  generateMovieCards,
-  isGeminiConfigured,
-  SlidingWindowRateLimiter,
-} from './src/server/gemini.ts';
+import { ensureStartupInvites, parseInviteCount } from './src/server/accounts.ts';
+import { createApp } from './src/server/app.ts';
+import { createDatabase, migrate, seedIfEmpty } from './src/server/db.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const PORT = Number(process.env.PORT) || 3000;
-const geminiRateLimiter = new SlidingWindowRateLimiter(20, 60_000);
+const DATABASE_PATH = process.env.DATABASE_PATH || 'data/wall.db';
+// Dev only when asked for (`npm run dev`); a plain `npm start` is always production.
+const IS_DEV = process.argv.includes('--dev');
+process.env.NODE_ENV = IS_DEV ? 'development' : 'production';
 
-function getClientKey(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0]!.trim();
+const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365;
+
+async function startServer(): Promise<void> {
+  if (!DATABASE_PATH.startsWith(':')) {
+    fs.mkdirSync(path.dirname(path.resolve(DATABASE_PATH)), { recursive: true });
   }
-  return req.ip || req.socket.remoteAddress || 'unknown';
-}
 
-async function startServer() {
-  const app = express();
-  app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
+  const db = createDatabase(DATABASE_PATH);
+  migrate(db);
+  seedIfEmpty(db);
 
-  app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true });
-  });
+  if (!IS_DEV && !process.env.APP_ORIGIN) {
+    console.warn('APP_ORIGIN is not set: passkeys will bind to whatever domain each request uses. Set it to the public https address.');
+  }
 
-  app.get('/api/gemini/status', (_req: Request, res: Response) => {
-    res.json({ configured: isGeminiConfigured() });
-  });
-
-  // Rate limit all POST /api/gemini/* endpoints
-  app.use('/api/gemini', (req: Request, res: Response, next) => {
-    if (req.method !== 'POST') {
-      next();
-      return;
+  // Hosts without a shell can't run `npm run moderate -- invite`, so print first invites here.
+  const startupInvites = ensureStartupInvites(db, parseInviteCount(process.env.INITIAL_INVITES), Date.now());
+  if (startupInvites.length > 0) {
+    const origin = (process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(/\/+$/, '');
+    console.log(`Nobody has joined yet. Invite links (INITIAL_INVITES):`);
+    for (const code of startupInvites) {
+      console.log(`  ${origin}/join/${code}`);
     }
-    const verdict = geminiRateLimiter.check(getClientKey(req));
-    if (!verdict.allowed) {
-      res.setHeader('Retry-After', String(verdict.retryAfterSeconds));
-      res.status(429).json({
-        error: `Too many AI requests. Please wait ${verdict.retryAfterSeconds}s and try again.`,
-      });
-      return;
-    }
-    next();
-  });
+  }
 
-  // 1. Watch & Talk (Film / Series Debrief Generator)
-  app.post('/api/gemini/movie-cards', async (req: Request, res: Response) => {
-    const runner = createProductionGeminiRunner();
-    const result = await generateMovieCards(req.body, runner);
-    if (result.error) {
-      res.status(result.status).json({ error: result.error });
-      return;
-    }
-    res.status(result.status).json(result.data);
-  });
+  const app = createApp({ db, production: !IS_DEV });
 
-  // 2. Contextual "Go Deeper" Prompt
-  app.post('/api/gemini/go-deeper', async (req: Request, res: Response) => {
-    const runner = createProductionGeminiRunner();
-    const result = await generateGoDeeperPrompt(req.body, runner);
-    if (result.error) {
-      res.status(result.status).json({ error: result.error });
-      return;
-    }
-    res.status(result.status).json(result.data);
-  });
-
-  // 3. Privacy-Preserving Blueprint Insights (Opt-in Required)
-  app.post('/api/gemini/blueprint-insights', async (req: Request, res: Response) => {
-    const runner = createProductionGeminiRunner();
-    const result = await generateBlueprintInsights(req.body, runner);
-    if (result.error) {
-      res.status(result.status).json({ error: result.error });
-      return;
-    }
-    res.status(result.status).json(result.data);
-  });
-
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
+  if (IS_DEV) {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    const indexPath = path.join(distPath, 'index.html');
+    if (!fs.existsSync(indexPath)) {
+      throw new Error('dist/index.html is missing. Run `npm run build` before `npm start`.');
+    }
+
+    // Hashed build files never change, so browsers can keep them for a year.
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), {
+        immutable: true,
+        maxAge: ONE_YEAR_SECONDS * 1000,
+        fallthrough: false,
+      }),
+    );
+    app.use(express.static(distPath, { index: false, maxAge: '1h' }));
     app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(indexPath);
+    });
+    app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+      const status = typeof err === 'object' && err !== null && 'status' in err ? Number(err.status) : 500;
+      res.status(status === 404 ? 404 : 500).end();
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TwoTable server listening on http://localhost:${PORT}`);
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`TwoTable listening on http://localhost:${PORT} (${IS_DEV ? 'development' : 'production'})`);
   });
+
+  const shutdown = (signal: string): void => {
+    console.log(`${signal} received, closing.`);
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+    // Do not hang forever on keep-alive connections.
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start TwoTable server:', err);
+startServer().catch((error: unknown) => {
+  console.error('Failed to start TwoTable:', error);
   process.exit(1);
 });

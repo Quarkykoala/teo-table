@@ -1,0 +1,278 @@
+/**
+ * Moderation from the command line, against the same database the server uses.
+ *
+ *   npm run moderate -- reported            items with at least one report, most reported first
+ *   npm run moderate -- recent [count]      the newest prompts and answers (default 20)
+ *   npm run moderate -- remove prompt 12    delete a prompt, its answers and their reports
+ *   npm run moderate -- remove answer 34    delete one answer and its reports
+ *   npm run moderate -- restore prompt 12   clear an item's reports, so it shows again
+ *   npm run moderate -- invite [count]      make invite links for new members (default 1)
+ *   npm run moderate -- who prompt 12       who wrote it (even if anonymous), and who invited them
+ *   npm run moderate -- user <userId>       a member: name, inviter, invitees, posts
+ *   npm run moderate -- ban <userId> [--branch]   ban someone (and everyone they invited)
+ *   npm run moderate -- unban <userId>
+ *
+ * Invite links use APP_ORIGIN (e.g. https://twotable.app), else http://localhost:3000.
+ *
+ * Uses DATABASE_PATH (default data/wall.db). Safe to run while the server is up (SQLite WAL).
+ */
+
+import 'dotenv/config';
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import { banUser, createRootInvites, inviteBranch, unbanUser } from '../src/server/accounts.ts';
+import { migrate } from '../src/server/db.ts';
+
+type ItemType = 'prompt' | 'answer';
+
+const databasePath = process.env.DATABASE_PATH || 'data/wall.db';
+if (!fs.existsSync(databasePath)) {
+  console.error(`No database at ${databasePath}. Set DATABASE_PATH.`);
+  process.exit(1);
+}
+
+const db = new DatabaseSync(databasePath);
+db.exec('PRAGMA foreign_keys = ON');
+// The tool may run before the server has started on a new release; bring the schema up to date.
+migrate(db);
+
+const appOrigin = (process.env.APP_ORIGIN || 'http://localhost:3000').replace(/\/+$/, '');
+
+const [command, ...args] = process.argv.slice(2);
+
+function preview(text: string): string {
+  const oneLine = text.replace(/\s+/g, ' ').trim();
+  return oneLine.length > 80 ? `${oneLine.slice(0, 77)}…` : oneLine;
+}
+
+function when(ms: number): string {
+  return new Date(ms).toISOString().replace('T', ' ').slice(0, 16);
+}
+
+function parseItem(): { itemType: ItemType; itemId: number } {
+  const [type, id] = args;
+  const itemId = Number(id);
+  if ((type !== 'prompt' && type !== 'answer') || !Number.isInteger(itemId) || itemId < 1) {
+    console.error('Expected: prompt <id> or answer <id>');
+    process.exit(1);
+  }
+  return { itemType: type, itemId };
+}
+
+function itemExists(itemType: ItemType, itemId: number): boolean {
+  const table = itemType === 'prompt' ? 'prompts' : 'answers';
+  return db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(itemId) !== undefined;
+}
+
+function listReported(): void {
+  const rows = db
+    .prepare(
+      `SELECT r.item_type AS type, r.item_id AS id, COUNT(*) AS reports,
+              COALESCE(p.text, a.text) AS text, MAX(r.created_at) AS last
+         FROM reports r
+         LEFT JOIN prompts p ON r.item_type = 'prompt' AND p.id = r.item_id
+         LEFT JOIN answers a ON r.item_type = 'answer' AND a.id = r.item_id
+        GROUP BY r.item_type, r.item_id
+        ORDER BY reports DESC, last DESC`,
+    )
+    .all() as Array<{ type: string; id: number; reports: number; text: string | null; last: number }>;
+  if (rows.length === 0) {
+    console.log('Nothing has been reported.');
+    return;
+  }
+  for (const row of rows) {
+    const hidden = row.reports >= 3 ? ' HIDDEN' : '';
+    console.log(`${row.type} ${row.id}  ${row.reports} report(s)${hidden}  ${when(row.last)}  ${preview(row.text ?? '(deleted)')}`);
+  }
+}
+
+function listRecent(): void {
+  const count = Math.min(200, Math.max(1, Number(args[0]) || 20));
+  const rows = db
+    .prepare(
+      `SELECT 'prompt' AS type, id, text, anonymous, created_at FROM prompts
+       UNION ALL
+       SELECT 'answer' AS type, id, text, anonymous, created_at FROM answers
+       ORDER BY created_at DESC LIMIT ?`,
+    )
+    .all(count) as Array<{ type: string; id: number; text: string; anonymous: number; created_at: number }>;
+  for (const row of rows) {
+    const anon = row.anonymous ? ' (anon)' : '';
+    console.log(`${row.type} ${row.id}${anon}  ${when(row.created_at)}  ${preview(row.text)}`);
+  }
+}
+
+function remove(): void {
+  const { itemType, itemId } = parseItem();
+  if (!itemExists(itemType, itemId)) {
+    console.error(`${itemType} ${itemId} not found.`);
+    process.exit(1);
+  }
+  db.exec('BEGIN');
+  try {
+    if (itemType === 'prompt') {
+      db.prepare(
+        `DELETE FROM reports WHERE item_type = 'answer' AND item_id IN (SELECT id FROM answers WHERE prompt_id = ?)`,
+      ).run(itemId);
+      const answers = db.prepare('DELETE FROM answers WHERE prompt_id = ?').run(itemId);
+      db.prepare(`DELETE FROM reports WHERE item_type = 'prompt' AND item_id = ?`).run(itemId);
+      db.prepare('DELETE FROM prompts WHERE id = ?').run(itemId);
+      console.log(`Removed prompt ${itemId} and ${answers.changes} answer(s).`);
+    } else {
+      db.prepare(`DELETE FROM reports WHERE item_type = 'answer' AND item_id = ?`).run(itemId);
+      db.prepare('DELETE FROM answers WHERE id = ?').run(itemId);
+      console.log(`Removed answer ${itemId}.`);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function restore(): void {
+  const { itemType, itemId } = parseItem();
+  if (!itemExists(itemType, itemId)) {
+    console.error(`${itemType} ${itemId} not found.`);
+    process.exit(1);
+  }
+  const cleared = db.prepare('DELETE FROM reports WHERE item_type = ? AND item_id = ?').run(itemType, itemId);
+  console.log(`Cleared ${cleared.changes} report(s) on ${itemType} ${itemId}; it shows on the wall again.`);
+}
+
+interface MemberRow {
+  id: string;
+  name: string | null;
+  invitedBy: string | null;
+  inviterName: string | null;
+  banned: number | null;
+  createdAt: number;
+}
+
+function memberRow(userId: string): MemberRow | undefined {
+  return db
+    .prepare(
+      `SELECT u.id, u.display_name AS name, u.invited_by AS invitedBy, i.display_name AS inviterName,
+              u.banned_at AS banned, u.created_at AS createdAt
+         FROM users u LEFT JOIN users i ON i.id = u.invited_by WHERE u.id = ?`,
+    )
+    .get(userId) as MemberRow | undefined;
+}
+
+function describe(row: MemberRow): string {
+  const inviter = row.invitedBy ? `invited by ${row.inviterName ?? 'Someone'} (${row.invitedBy})` : 'operator invite / pre-launch';
+  return `${row.name ?? '(no name)'}  ${row.id}  ${inviter}${row.banned ? '  BANNED' : ''}`;
+}
+
+function requireUser(): MemberRow {
+  const userId = args[0];
+  const row = userId ? memberRow(userId) : undefined;
+  if (!row) {
+    console.error(userId ? `No user ${userId}.` : 'Expected a user id (find one with: who prompt <id>).');
+    process.exit(1);
+  }
+  return row;
+}
+
+function invite(): void {
+  const count = Math.min(100, Math.max(1, Number(args[0]) || 1));
+  for (const code of createRootInvites(db, count, Date.now())) {
+    console.log(`${appOrigin}/join/${code}`);
+  }
+}
+
+function who(): void {
+  const { itemType, itemId } = parseItem();
+  const table = itemType === 'prompt' ? 'prompts' : 'answers';
+  const item = db.prepare(`SELECT user_id AS userId, anonymous, text FROM ${table} WHERE id = ?`).get(itemId) as
+    | { userId: string; anonymous: number; text: string }
+    | undefined;
+  if (!item) {
+    console.error(`${itemType} ${itemId} not found.`);
+    process.exit(1);
+  }
+  const row = memberRow(item.userId);
+  console.log(`${itemType} ${itemId}${item.anonymous ? ' (posted anonymously)' : ''}: ${preview(item.text)}`);
+  console.log(row ? describe(row) : item.userId);
+}
+
+function user(): void {
+  const row = requireUser();
+  console.log(describe(row));
+  console.log(`joined ${when(row.createdAt)}`);
+  const counts = db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM prompts WHERE user_id = ?) AS prompts,
+              (SELECT COUNT(*) FROM answers WHERE user_id = ?) AS answers`,
+    )
+    .get(row.id, row.id) as { prompts: number; answers: number };
+  console.log(`${counts.prompts} prompt(s), ${counts.answers} answer(s)`);
+  const branch = inviteBranch(db, row.id);
+  console.log(branch.length === 0 ? 'invited nobody who joined' : `invited (directly or further down): ${branch.length}`);
+  for (const id of branch) {
+    const member = memberRow(id);
+    if (member) {
+      console.log(`  ${describe(member)}`);
+    }
+  }
+}
+
+function ban(): void {
+  const row = requireUser();
+  const withBranch = args.includes('--branch');
+  const targets = [row.id, ...(withBranch ? inviteBranch(db, row.id) : [])];
+  let banned = 0;
+  for (const id of targets) {
+    if (banUser(db, id, Date.now())) {
+      banned += 1;
+    }
+  }
+  console.log(`Banned ${banned} account(s). They are signed out and their unused invites stop working.`);
+  console.log('Their posts stay up; remove them with: remove prompt|answer <id> (see recent / who).');
+}
+
+function unban(): void {
+  const row = requireUser();
+  unbanUser(db, row.id);
+  console.log(`Unbanned ${row.name ?? row.id}. They can sign in with their passkey again.`);
+}
+
+switch (command) {
+  case 'reported':
+    listReported();
+    break;
+  case 'recent':
+    listRecent();
+    break;
+  case 'remove':
+    remove();
+    break;
+  case 'restore':
+    restore();
+    break;
+  case 'invite':
+    invite();
+    break;
+  case 'who':
+    who();
+    break;
+  case 'user':
+    user();
+    break;
+  case 'ban':
+    ban();
+    break;
+  case 'unban':
+    unban();
+    break;
+  default:
+    console.log(
+      [
+        'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
+        '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
+      ].join('\n'),
+    );
+    process.exit(command ? 1 : 0);
+}
+
+db.close();
