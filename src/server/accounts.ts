@@ -102,6 +102,36 @@ export function createRootInvites(db: DatabaseSync, count: number, now: number):
   return codes;
 }
 
+/** Reads INITIAL_INVITES: a whole number from 0 to 100, anything else counts as 0. */
+export function parseInviteCount(raw: string | undefined): number {
+  const value = Math.floor(Number(raw?.trim() || 0));
+  return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0;
+}
+
+/**
+ * Startup invites for hosts without a shell (e.g. a free plan whose disk is wiped on restart).
+ * Until anyone has joined, makes sure `count` unused root invites exist and returns them, so a
+ * restart shows the same links instead of minting more. Once someone has joined, members
+ * invite everyone else and this returns nothing.
+ */
+export function ensureStartupInvites(db: DatabaseSync, count: number, now: number): string[] {
+  if (count <= 0) {
+    return [];
+  }
+  const joined = db.prepare('SELECT 1 FROM invites WHERE used_by IS NOT NULL LIMIT 1').get();
+  if (joined) {
+    return [];
+  }
+  const unusedRootInvites = (): string[] =>
+    (
+      db
+        .prepare('SELECT code FROM invites WHERE inviter_id IS NULL AND used_by IS NULL ORDER BY created_at, code')
+        .all() as unknown as Array<{ code: string }>
+    ).map((row) => row.code);
+  createRootInvites(db, Math.max(0, count - unusedRootInvites().length), now);
+  return unusedRootInvites();
+}
+
 export function lookupInvite(db: DatabaseSync, code: string): InviteLookup {
   const row = db
     .prepare(

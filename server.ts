@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureStartupInvites, parseInviteCount } from './src/server/accounts.ts';
 import { createApp } from './src/server/app.ts';
 import { createDatabase, migrate, seedIfEmpty } from './src/server/db.ts';
 
@@ -27,6 +28,16 @@ async function startServer(): Promise<void> {
 
   if (!IS_DEV && !process.env.APP_ORIGIN) {
     console.warn('APP_ORIGIN is not set: passkeys will bind to whatever domain each request uses. Set it to the public https address.');
+  }
+
+  // Hosts without a shell can't run `npm run moderate -- invite`, so print first invites here.
+  const startupInvites = ensureStartupInvites(db, parseInviteCount(process.env.INITIAL_INVITES), Date.now());
+  if (startupInvites.length > 0) {
+    const origin = (process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(/\/+$/, '');
+    console.log(`Nobody has joined yet. Invite links (INITIAL_INVITES):`);
+    for (const code of startupInvites) {
+      console.log(`  ${origin}/join/${code}`);
+    }
   }
 
   const app = createApp({ db, production: !IS_DEV });

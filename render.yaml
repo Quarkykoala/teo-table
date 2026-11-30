@@ -26,3 +26,7 @@ services:
         value: "1"
       - key: APP_ORIGIN
         sync: false
+      # No shell on the free plan: the first invite links are printed in the deploy log
+      # (fresh ones after every wipe). Stops once someone has joined.
+      - key: INITIAL_INVITES
+        value: "5"

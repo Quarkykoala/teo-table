@@ -69,6 +69,7 @@ Set these as environment variables (see `.env.example`):
 | `DATABASE_PATH` | `data/wall.db` | **Must be on a persistent volume in production** |
 | `TRUST_PROXY` | `1` | Proxy hops to trust for client IPs. Use `0` if there is no proxy in front |
 | `APP_ORIGIN` | request origin | **Set in production**, e.g. `https://twotable.app`. Passkeys are bound to this domain |
+| `INITIAL_INVITES` | `0` | For hosts without a shell. Until anyone has joined, the server keeps this many root invites (0–100) and prints their links on startup |
 
 ## Deploy
 
@@ -86,7 +87,9 @@ Railway, Render, Fly or a VPS.
    app on both, or passkeys made on one won't work on the other.
 6. Health check: `GET /api/health` returns `{"ok":true}`.
 7. **Let the first people in.** On the server, run `npm run moderate -- invite 5` and send those
-   links out. Everyone after that is invited by members.
+   links out. Everyone after that is invited by members. On a host with no shell, set
+   `INITIAL_INVITES=5` instead and copy the links from the startup log. Restarts show the same
+   unused links, and the server stops printing them once the first person has joined.
 
 In production the server sends a Content Security Policy, HSTS, `nosniff`, `X-Frame-Options`
 and `Permissions-Policy` (microphone for this site only). It gzips responses and caches hashed
