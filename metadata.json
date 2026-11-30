@@ -1,8 +1,8 @@
 {
-  "name": "Remix TwoTable",
-  "description": "An editorial, science-backed date companion and compatibility blueprint for intentional, marriage-minded connections.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "name": "TwoTable",
+  "description": "Prompts answered by real people, not AI. One shared wall of questions and typed or spoken human answers, under your name or anonymously.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": []
 }

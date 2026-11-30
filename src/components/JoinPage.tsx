@@ -1,0 +1,175 @@
+/** /join/CODE — accept an invite: pick a name, create a passkey, and you are in. */
+
+import { KeyRound } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { errorMessage, lookupInvite } from '../api';
+import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey';
+import type { InviteLookup, WallUser } from '../types';
+import { SketchHero } from './SketchHero';
+
+const MAX_NAME_LENGTH = 40;
+
+type Status = 'checking' | 'valid' | 'invalid' | 'error';
+
+interface JoinPageProps {
+  code: string;
+  me: WallUser | null;
+  onJoined: (user: WallUser) => void;
+}
+
+export function JoinPage({ code, me, onJoined }: JoinPageProps) {
+  const [status, setStatus] = useState<Status>('checking');
+  const [invite, setInvite] = useState<InviteLookup | null>(null);
+  const [name, setName] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setStatus('checking');
+    lookupInvite(code)
+      .then((result) => {
+        if (!cancelled) {
+          setInvite(result);
+          setStatus(result.valid ? 'valid' : 'invalid');
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(errorMessage(err));
+          setStatus('error');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [code]);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (trimmed.length === 0) {
+      setError('Type the name people will see.');
+      return;
+    }
+    if (trimmed.length > MAX_NAME_LENGTH) {
+      setError(`Keep your name under ${MAX_NAME_LENGTH} characters.`);
+      return;
+    }
+    setJoining(true);
+    setError(null);
+    try {
+      onJoined(await joinWithPasskey(code, trimmed));
+    } catch (err) {
+      setError(err instanceof PasskeyCancelled ? null : errorMessage(err));
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  if (me?.signedIn) {
+    return (
+      <div className="wall-column">
+        <div className="state-note">
+          You are already a member{me.displayName ? `, ${me.displayName}` : ''}. <a href="/#/">Go to the wall</a>.
+          If this invite was meant for someone else, pass the link on.
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <SketchHero labelledBy="join-headline">
+        <p className="wall-kicker animate-editorial-up stagger-1">You are invited</p>
+        <h1 className="wall-headline animate-editorial-up stagger-2" id="join-headline">
+          {invite?.inviterName ? (
+            <>
+              {invite.inviterName} saved you <em>a seat at the table.</em>
+            </>
+          ) : (
+            <>
+              Pull up a chair—<em>there is a seat for you.</em>
+            </>
+          )}
+        </h1>
+        <p className="wall-lede animate-editorial-up stagger-3">
+          TwoTable is a wall of questions answered by real people. Members get in by invitation, so
+          everyone here was vouched for by someone.
+        </p>
+
+      {status === 'checking' ? (
+        <div className="state-note" role="status">
+          Checking your invite…
+        </div>
+      ) : null}
+
+      {status === 'invalid' ? (
+        <div className="state-note state-error" role="alert">
+          <p>
+            This invite link has already been used or no longer works. Ask whoever sent it for a new
+            one. You can still <a href="/#/">read the wall</a>.
+          </p>
+        </div>
+      ) : null}
+
+      {status === 'error' ? (
+        <div className="state-note state-error" role="alert">
+          <p>Could not check this invite. {error}</p>
+        </div>
+      ) : null}
+
+      {status === 'valid' && !passkeysSupported() ? (
+        <div className="state-note state-error" role="alert">
+          <p>
+            This browser cannot create passkeys. Open the link in an up-to-date Safari, Chrome, Edge or
+            Firefox, on your phone or computer.
+          </p>
+        </div>
+      ) : null}
+
+      {status === 'valid' && passkeysSupported() ? (
+        <section className="box animate-editorial-up stagger-4" aria-labelledby="join-heading">
+          <h2 className="box-head" id="join-heading">
+            Join TwoTable
+          </h2>
+          <form className="box-body" onSubmit={handleSubmit} noValidate>
+            <label className="field-label" htmlFor="join-name-input">
+              Your name on the wall
+            </label>
+            <input
+              id="join-name-input"
+              className="wall-input"
+              type="text"
+              value={name}
+              maxLength={MAX_NAME_LENGTH}
+              autoComplete="nickname"
+              placeholder="First name or a nickname"
+              onChange={(event) => {
+                setName(event.target.value);
+                if (error) {
+                  setError(null);
+                }
+              }}
+            />
+            <p className="help-text join-help">
+              No password. Your phone or computer saves a passkey and unlocks it with your face,
+              fingerprint or screen lock. You can still post anonymously any time.
+            </p>
+            <div className="form-row form-row-end">
+              <button type="submit" className="button-primary" disabled={joining}>
+                <KeyRound className="button-icon" aria-hidden="true" />
+                {joining ? 'Waiting for your device…' : 'Create passkey and join'}
+              </button>
+            </div>
+            {error ? (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </form>
+        </section>
+      ) : null}
+    </SketchHero>
+  );
+}
