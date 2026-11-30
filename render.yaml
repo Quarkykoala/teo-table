@@ -1,0 +1,18 @@
+# Render Blueprint: free web service running the Express server (serves dist/ + /api/gemini/*).
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo. Set GEMINI_API_KEY when prompted.
+services:
+  - type: web
+    name: twotable
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npx tsx server.ts
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: GEMINI_API_KEY
+        sync: false
