@@ -1,8 +1,8 @@
-/** On My posts: your invite links, who joined with them, and a button to make another. */
+/** On My posts: your invite codes, ready to share, and who joined with them. */
 
 import { Check, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { createInvite, errorMessage, listMyInvites } from '../api';
+import { errorMessage, listMyInvites } from '../api';
 import type { InviteView } from '../types';
 import { formatRelativeTime } from '../utils/time';
 
@@ -10,7 +10,12 @@ export function inviteLink(code: string): string {
   return `${window.location.origin}/join/${code}`;
 }
 
-function CopyButton({ text }: { text: string }) {
+/** ABCDEFGHJK -> ABCDE-FGHJK: easier to read out and type. The dash is optional when joining. */
+export function displayInviteCode(code: string): string {
+  return code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
+}
+
+function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async (): Promise<void> => {
     try {
@@ -18,31 +23,29 @@ function CopyButton({ text }: { text: string }) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard blocked: the link is selectable on screen anyway.
+      // Clipboard blocked: the code is selectable on screen anyway.
     }
   };
   return (
     <button type="button" className="listen-button" onClick={() => void copy()}>
       {copied ? <Check className="listen-icon" aria-hidden="true" /> : <Copy className="listen-icon" aria-hidden="true" />}
-      {copied ? 'Copied' : 'Copy link'}
+      {copied ? 'Copied' : label}
     </button>
   );
 }
 
 export function InvitesPanel() {
   const [invites, setInvites] = useState<InviteView[]>([]);
-  const [left, setLeft] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    // The server makes any codes you have not been given yet, so they are all here at once.
     listMyInvites()
       .then((result) => {
         if (!cancelled) {
           setInvites(result.invites);
-          setLeft(result.invitesLeft);
         }
       })
       .catch((err: unknown) => {
@@ -60,22 +63,7 @@ export function InvitesPanel() {
     };
   }, []);
 
-  const handleCreate = async (): Promise<void> => {
-    setCreating(true);
-    setError(null);
-    try {
-      const made = await createInvite();
-      setLeft(made.invitesLeft);
-      setInvites((previous) => [
-        { code: made.code, createdAt: new Date().toISOString(), joinedName: null, joinedAt: null },
-        ...previous,
-      ]);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setCreating(false);
-    }
-  };
+  const unused = invites.filter((invite) => invite.joinedName === null).length;
 
   return (
     <section className="box invites" aria-labelledby="invites-heading">
@@ -84,7 +72,8 @@ export function InvitesPanel() {
       </h2>
       <div className="box-body">
         <p className="help-text">
-          Each link lets one person join. Invite people you know are real. If someone you invite
+          Share a code with someone you know is real. They type it in on the home page (or open the
+          link), pick a name and make a passkey. Each code lets one person in. If someone you invite
           spams the wall, the people they invited can be removed too.
         </p>
 
@@ -99,8 +88,11 @@ export function InvitesPanel() {
                   </>
                 ) : (
                   <>
-                    <code className="invite-link">{inviteLink(invite.code)}</code>
-                    <CopyButton text={inviteLink(invite.code)} />
+                    <code className="invite-code">{displayInviteCode(invite.code)}</code>
+                    <span className="invite-actions">
+                      <CopyButton text={displayInviteCode(invite.code)} label="Copy code" />
+                      <CopyButton text={inviteLink(invite.code)} label="Copy link" />
+                    </span>
                   </>
                 )}
               </li>
@@ -108,19 +100,9 @@ export function InvitesPanel() {
           </ul>
         ) : null}
 
-        <div className="form-row">
-          <span className="gate-note">
-            {loading ? 'Loading…' : left === 1 ? '1 invite left' : `${left} invites left`}
-          </span>
-          <button
-            type="button"
-            className="button-primary"
-            onClick={() => void handleCreate()}
-            disabled={loading || creating || left <= 0}
-          >
-            {creating ? 'Making a link…' : 'Create an invite link'}
-          </button>
-        </div>
+        <p className="gate-note">
+          {loading ? 'Loading…' : unused === 1 ? '1 code left to share' : `${unused} codes left to share`}
+        </p>
         {error ? (
           <p className="form-error" role="alert">
             {error}
