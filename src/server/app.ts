@@ -7,6 +7,7 @@ import {
   SESSION_TTL_MS,
   canClaimLegacyUser,
   createMemberInvite,
+  ensureMemberInvites,
   createSession,
   deleteSession,
   findCredential,
@@ -360,6 +361,7 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   app.get('/api/invites', requireMember, (_req: Request, res: Response) => {
     const userId = String(res.locals.userId);
+    ensureMemberInvites(db, userId, now());
     res.json({ invites: listInvites(db, userId), invitesLeft: accountView(userId).invitesLeft });
   });
 

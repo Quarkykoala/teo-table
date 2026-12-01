@@ -110,7 +110,7 @@ test('an invite gets exactly one person in, even when two race for it', async ()
       body: { ceremonyId: first.body.ceremonyId, response: fakeResponse('race-1', first.body.options) },
     });
     assert.equal(firstDone.status, 201);
-    assert.deepEqual(firstDone.body, { signedIn: true, displayName: 'First', invitesLeft: 3 });
+    assert.deepEqual(firstDone.body, { signedIn: true, displayName: 'First', invitesLeft: 5 });
 
     const secondDone = await call<{ error: string }>(ctx, 'POST', '/api/auth/register/verify', {
       body: { ceremonyId: second.body.ceremonyId, response: fakeResponse('race-2', second.body.options) },
@@ -154,31 +154,39 @@ test('joining needs a real invite, a name, and a passkey answering this challeng
   });
 });
 
-test('members get three invites, see who joined, and the invite tree is recorded', async () => {
+test('members get five ready-made codes, see who joined, and the invite tree is recorded', async () => {
   await withServer(async (ctx) => {
     const ada = await joinWithInvite(ctx.baseUrl, rootInvite(ctx), 'Ada');
-    const codes: string[] = [];
-    for (let index = 0; index < 3; index += 1) {
-      const made = await call<{ code: string; invitesLeft: number }>(ctx, 'POST', '/api/invites', { cookie: ada.cookie });
-      assert.equal(made.status, 201);
-      assert.equal(made.body.invitesLeft, 2 - index);
-      codes.push(made.body.code);
-    }
-    const fourth = await call<{ error: string }>(ctx, 'POST', '/api/invites', { cookie: ada.cookie });
-    assert.equal(fourth.status, 403);
+    type Listing = { invites: InviteView[]; invitesLeft: number };
+
+    // Opening the list makes all five codes at once, ready to share.
+    const first = await call<Listing>(ctx, 'GET', '/api/invites', { cookie: ada.cookie });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.invites.length, 5);
+    assert.equal(first.body.invitesLeft, 0);
+    const codes = first.body.invites.map((invite) => invite.code);
+    assert.equal(new Set(codes).size, 5);
+
+    // Opening it again shows the same codes and never makes more.
+    const again = await call<Listing>(ctx, 'GET', '/api/invites', { cookie: ada.cookie });
+    assert.deepEqual(
+      again.body.invites.map((invite) => invite.code),
+      codes,
+    );
+    const sixth = await call<{ error: string }>(ctx, 'POST', '/api/invites', { cookie: ada.cookie });
+    assert.equal(sixth.status, 403);
 
     assert.deepEqual((await call(ctx, 'GET', `/api/invites/${codes[0]}`)).body, { valid: true, inviterName: 'Ada' });
-    const grace = await joinWithInvite(ctx.baseUrl, codes[0], 'Grace');
+    // A code typed by hand, lower case with a dash, works the same as the link.
+    const typed = `${codes[0].slice(0, 5)}-${codes[0].slice(5)}`.toLowerCase();
+    const grace = await joinWithInvite(ctx.baseUrl, typed, 'Grace');
 
-    const listed = await call<{ invites: InviteView[]; invitesLeft: number }>(ctx, 'GET', '/api/invites', {
-      cookie: ada.cookie,
-    });
-    assert.equal(listed.body.invitesLeft, 0);
-    assert.equal(listed.body.invites.length, 3);
+    const listed = await call<Listing>(ctx, 'GET', '/api/invites', { cookie: ada.cookie });
+    assert.equal(listed.body.invites.length, 5);
     const used = listed.body.invites.find((invite) => invite.code === codes[0]);
     assert.equal(used?.joinedName, 'Grace');
     assert.ok(used?.joinedAt);
-    assert.equal(listed.body.invites.filter((invite) => invite.joinedName === null).length, 2);
+    assert.equal(listed.body.invites.filter((invite) => invite.joinedName === null).length, 4);
 
     const adaId = userIdOf(ctx, ada.credentialId);
     const graceId = userIdOf(ctx, grace.credentialId);
@@ -211,7 +219,7 @@ test('signing out, then back in with the passkey', async () => {
       body: { ceremonyId: fresh.body.ceremonyId, response: fakeResponse(ada.credentialId, fresh.body.options) },
     });
     assert.equal(signedIn.status, 200);
-    assert.deepEqual(signedIn.body, { signedIn: true, displayName: 'Ada', invitesLeft: 3 });
+    assert.deepEqual(signedIn.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5 });
     const cookie = (signedIn.setCookie ?? '').split(';')[0];
     const posted = await call(ctx, 'POST', '/api/prompts', { cookie, body: typedPost('Back again, who missed me?') });
     assert.equal(posted.status, 201);

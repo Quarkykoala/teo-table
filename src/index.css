@@ -943,6 +943,35 @@
   user-select: all;
 }
 
+.invite-code {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  color: var(--color-ink);
+  user-select: all;
+}
+
+.invite-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+
+.code-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.code-entry .wall-input {
+  width: 11.5rem;
+  font-family: var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 .invite-joined {
   font-size: 14px;
   font-weight: 500;

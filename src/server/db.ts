@@ -104,7 +104,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   // Invite-only accounts: who invited whom, bans, and how many invites each person gets.
   ['users', 'invited_by', 'TEXT'],
   ['users', 'banned_at', 'INTEGER'],
-  ['users', 'invite_quota', 'INTEGER NOT NULL DEFAULT 3'],
+  ['users', 'invite_quota', 'INTEGER NOT NULL DEFAULT 5'],
 ];
 
 export function migrate(db: DatabaseSync): void {

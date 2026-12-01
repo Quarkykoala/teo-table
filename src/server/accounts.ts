@@ -10,7 +10,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 export const SESSION_TTL_MS = 180 * 24 * 60 * 60_000;
-export const DEFAULT_INVITE_QUOTA = 3;
+export const DEFAULT_INVITE_QUOTA = 5;
 
 /** No 0/O, 1/I/L: invite codes get read aloud and typed from phones. */
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -90,6 +90,16 @@ export function createMemberInvite(db: DatabaseSync, userId: string, now: number
   return code;
 }
 
+/**
+ * Makes every invite a member still has, so their codes are ready to share the moment they
+ * open the list. Running it again makes nothing new.
+ */
+export function ensureMemberInvites(db: DatabaseSync, userId: string, now: number): void {
+  for (let left = invitesLeft(db, userId); left > 0; left -= 1) {
+    createMemberInvite(db, userId, now);
+  }
+}
+
 /** Operator invites from the command line: no inviter, no quota. */
 export function createRootInvites(db: DatabaseSync, count: number, now: number): string[] {
   const insert = db.prepare('INSERT INTO invites (code, inviter_id, created_at) VALUES (?, NULL, ?)');
@@ -157,7 +167,7 @@ export function listInvites(db: DatabaseSync, userId: string): InviteView[] {
               i.used_by AS usedBy
          FROM invites i LEFT JOIN users u ON u.id = i.used_by
         WHERE i.inviter_id = ?
-        ORDER BY i.created_at DESC`,
+        ORDER BY i.created_at, i.rowid`,
     )
     .all(userId) as Array<{
     code: string;

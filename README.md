@@ -10,8 +10,9 @@ with **passkey** sign-in. Post under your name or anonymously.
 
 - **One shared wall.** Each prompt shows its author, time, how it was made ("written in 3 min",
   "spoken in 12 sec"), its answers (oldest first) and an answer box.
-- **Invite-only membership.** You join by opening an invite link (`/join/CODE`), choosing a
-  name and creating a passkey. There are no passwords and no email. Each member gets 3 invites.
+- **Invite-only membership.** You join by typing an invite code on the home page (or opening
+  its link, `/join/CODE`), choosing a name and creating a passkey. There are no passwords and no
+  email. Each member gets 5 codes, made and shown on My posts as soon as they open it.
   The database records who invited whom, so one bad account can be removed together with
   everyone it brought in. Reading needs no account and stores nothing about readers.
 - **Passkey sign-in.** Uses WebAuthn (SimpleWebAuthn) with discoverable credentials: tap Sign in,

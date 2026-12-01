@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { errorMessage, getMe, getWall, signOut } from './api';
+import { CodeEntry } from './components/CodeEntry';
 import { Composer } from './components/Composer';
 import { Header, type WallRoute } from './components/Header';
 import { JoinPage } from './components/JoinPage';
@@ -273,7 +274,7 @@ export default function App() {
                   <KeyRound className="button-icon" aria-hidden="true" />
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                 </button>
-                <span className="gate-note">Got an invite link? Open it to join.</span>
+                <CodeEntry />
                 {signInError ? (
                   <p className="form-error" role="alert">
                     {signInError}
