@@ -69,13 +69,46 @@ Set these as environment variables (see `.env.example`):
 | `PORT` | `3000` | Most hosts set this for you |
 | `DATABASE_PATH` | `data/wall.db` | **Must be on a persistent volume in production** |
 | `TRUST_PROXY` | `1` | Proxy hops to trust for client IPs. Use `0` if there is no proxy in front |
-| `APP_ORIGIN` | request origin | **Set in production**, e.g. `https://twotable.app`. Passkeys are bound to this domain |
+| `APP_ORIGIN` | request origin | **Set in production**, e.g. `https://curiousdates.com`. Passkeys are bound to this domain |
 | `INITIAL_INVITES` | `0` | For hosts without a shell. Until anyone has joined, the server keeps this many root invites (0–100) and prints their links on startup |
 
 ## Deploy
 
+### Where it runs now
+
+The live site, **https://curiousdates.com**, runs on **Railway** (Hobby plan) in Singapore
+(`asia-southeast1`), as one service called `twotable`:
+
+| Setting | Value |
+| --- | --- |
+| Source | GitHub `Quarkykoala/teo-table`, branch `main`. Every push to `main` redeploys |
+| Build / start | `npm run build` / `npm start` (Railpack installs dependencies first) |
+| Health check | `/api/health` |
+| Replicas | 1 (see step 4 below) |
+| Volume | Mounted at `/data`, holding the database |
+| Variables | `APP_ORIGIN=https://curiousdates.com`, `DATABASE_PATH=/data/wall.db`, `TRUST_PROXY=1`, `INITIAL_INVITES=5`, `RAILPACK_NODE_VERSION=26` |
+| Temporary address | `twotable-production.up.railway.app` (don't make passkeys here) |
+
+DNS is at Namecheap:
+
+| Type | Host | Value |
+| --- | --- | --- |
+| ALIAS | `@` | the CNAME target Railway shows for the custom domain |
+| TXT | `_railway-verify` | the `railway-verify=…` token Railway shows. Must match exactly, or no HTTPS certificate is issued |
+| URL redirect (301) | `www` | `https://curiousdates.com` |
+
+Hobby allows one custom domain per service, so `www` goes through Namecheap's redirect. That
+works over plain http but not https. Putting Cloudflare's free plan in front would fix `www`,
+and would also cache the 6 MB voice runtime to cut bandwidth.
+
+Costs are usage-based: about $5 a month (the Hobby fee, which includes $5 of usage) until
+traffic grows. Set a usage limit in Railway's billing settings. When the store or people-matching
+needs a real database, add Postgres to the same Railway project.
+
+### Any host
+
 Any host that runs a long-lived Node 26 process with a persistent disk will work, such as
-Railway, Render, Fly or a VPS.
+Railway, Fly or a VPS.
 
 1. Build command: `npm ci && npm run build`. Start command: `npm start`.
 2. Attach a persistent volume (for example at `/data`) and set `DATABASE_PATH=/data/wall.db`.
@@ -84,7 +117,7 @@ Railway, Render, Fly or a VPS.
    `Secure` in production.
 4. Run a **single instance**. SQLite and the in-memory rate limits assume one process.
 5. Set `APP_ORIGIN` to the public address. **Passkeys belong to one domain**: if you point a
-   second domain at the app (curiousdates.com, say), redirect it to the main one. Don't serve the
+   second domain at the app (www, say), redirect it to the main one. Don't serve the
    app on both, or passkeys made on one won't work on the other.
 6. Health check: `GET /api/health` returns `{"ok":true}`.
 7. **Let the first people in.** On the server, run `npm run moderate -- invite 5` and send those
