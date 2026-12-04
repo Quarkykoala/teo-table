@@ -27,10 +27,14 @@ with **passkey** sign-in. Post under your name or anonymously.
   The server rejects a post unless typed plus credited spoken characters reach 50% of its length.
   Spoken credit is capped at 25 characters per second of recording. Posts are 2–280 characters
   for prompts and 2–2000 for answers.
-- **Dictation (Speak).** Speech-to-text runs entirely in the browser: Transformers.js runs
-  Moonshine base, a 64 MB download the first time someone taps Speak. The transcript is not
-  rewritten by AI. Recordings stop after 2 minutes. For more languages, set `DICTATION_MODEL` in
-  `src/dictation/protocol.ts` to Whisper base.
+- **Dictation (Speak).** Speech-to-text runs entirely on-device: on desktop Chrome/Firefox when
+  the browser's own on-device recogniser is already available (`processLocally`), it is used with
+  no model download; otherwise live 15–25 s audio segments are transcribed as you speak using a
+  quantized Moonshine WASM model (base, a one-time ~64 MB download) on a self-hosted ONNX
+  runtime with multiple threads where cross-origin isolated (single-threaded on iOS). Audio and
+  text never leave the device, and the transcript is not rewritten by AI. Recordings stop after
+  2 minutes. Set `localStorage['tt-voice-debug'] = '1'` or append `?voicedebug` to show a
+  diagnostics line under the button.
 - **Listen.** Reads a prompt and its answers aloud using the browser's own voices.
 - **Reports.** An item reported by 3 different people is hidden from everyone except its author.
 - **My posts** (`#/me`) lists your own prompts and answers, including anonymous ones.

@@ -85,9 +85,10 @@ export const AUTH_LIMIT_MAX = 30;
 export const AUTH_LIMIT_WINDOW_MS = 10 * 60_000;
 
 /**
- * Transformers.js fetches the voice model from Hugging Face and runs WebAssembly in a worker,
- * so the policy allows https fetches, wasm compilation, and blob scripts and workers (the ONNX
- * runtime loads its glue code from a blob URL inside the worker). Still no inline script.
+ * The ONNX Runtime is served from our own origin and Transformers.js fetches the voice model
+ * from Hugging Face, running WebAssembly in a worker. The policy allows Hugging Face fetches,
+ * wasm compilation, and blob scripts and workers (the ONNX runtime loads its glue code from a
+ * blob URL inside the worker). Still no inline script.
  */
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -97,7 +98,7 @@ const CONTENT_SECURITY_POLICY = [
   "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
-  "connect-src 'self' https: blob: data:",
+  "connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co blob: data:",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -229,6 +230,10 @@ export function createApp(options: CreateAppOptions): express.Express {
   }
 
   app.use((_req: Request, res: Response, next: NextFunction) => {
+    // ONNX threads need cross-origin isolation; `credentialless` keeps Google Fonts and
+    // Hugging Face working, and Safari ignores it so iOS stays single-threaded on purpose.
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'DENY');
