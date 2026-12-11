@@ -196,7 +196,7 @@ test('www host redirects permanently to canonical apex origin with path, query, 
     });
     assert.equal(rootGet.status, 301);
     assert.equal(rootGet.headers.location, 'https://curiousdates.com/');
-    assert.equal(rootGet.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+    assert.equal(rootGet.headers['strict-transport-security'], 'max-age=31536000');
 
     const rootHead = await rawRequest(baseUrl, '/', {
       method: 'HEAD',
@@ -204,7 +204,7 @@ test('www host redirects permanently to canonical apex origin with path, query, 
     });
     assert.equal(rootHead.status, 301);
     assert.equal(rootHead.headers.location, 'https://curiousdates.com/');
-    assert.equal(rootHead.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+    assert.equal(rootHead.headers['strict-transport-security'], 'max-age=31536000');
 
     const queryHead = await rawRequest(baseUrl, '/test?a=1', {
       method: 'HEAD',
@@ -212,7 +212,7 @@ test('www host redirects permanently to canonical apex origin with path, query, 
     });
     assert.equal(queryHead.status, 301);
     assert.equal(queryHead.headers.location, 'https://curiousdates.com/test?a=1');
-    assert.equal(queryHead.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+    assert.equal(queryHead.headers['strict-transport-security'], 'max-age=31536000');
 
     const wallGet = await rawRequest(baseUrl, '/wall?limit=20', {
       method: 'GET',
@@ -227,7 +227,7 @@ test('www host redirects permanently to canonical apex origin with path, query, 
     });
     assert.equal(apiPost.status, 308);
     assert.equal(apiPost.headers.location, 'https://curiousdates.com/api/auth/signout');
-    assert.equal(apiPost.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+    assert.equal(apiPost.headers['strict-transport-security'], 'max-age=31536000');
   });
 });
 
@@ -239,7 +239,7 @@ test('canonical apex host and other non-www hosts are not redirected (no redirec
     });
     assert.equal(apex.status, 200);
     assert.equal(apex.headers.location, undefined);
-    assert.equal(apex.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+    assert.equal(apex.headers['strict-transport-security'], 'max-age=31536000');
 
     const railwayTemp = await rawRequest(baseUrl, '/api/health', {
       method: 'GET',
