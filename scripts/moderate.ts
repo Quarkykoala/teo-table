@@ -18,10 +18,9 @@
  */
 
 import 'dotenv/config';
-import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import { banUser, createRootInvites, inviteBranch, unbanUser } from '../src/server/accounts.ts';
-import { migrate } from '../src/server/db.ts';
+import { createDatabase } from '../src/server/db.ts';
 
 type ItemType = 'prompt' | 'answer';
 
@@ -31,10 +30,8 @@ if (!fs.existsSync(databasePath)) {
   process.exit(1);
 }
 
-const db = new DatabaseSync(databasePath);
-db.exec('PRAGMA foreign_keys = ON');
 // The tool may run before the server has started on a new release; bring the schema up to date.
-migrate(db);
+const db = createDatabase(databasePath);
 
 const appOrigin = (process.env.APP_ORIGIN || 'http://localhost:3000').replace(/\/+$/, '');
 
@@ -108,7 +105,7 @@ function remove(): void {
     console.error(`${itemType} ${itemId} not found.`);
     process.exit(1);
   }
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     if (itemType === 'prompt') {
       db.prepare(
@@ -237,42 +234,44 @@ function unban(): void {
   console.log(`Unbanned ${row.name ?? row.id}. They can sign in with their passkey again.`);
 }
 
-switch (command) {
-  case 'reported':
-    listReported();
-    break;
-  case 'recent':
-    listRecent();
-    break;
-  case 'remove':
-    remove();
-    break;
-  case 'restore':
-    restore();
-    break;
-  case 'invite':
-    invite();
-    break;
-  case 'who':
-    who();
-    break;
-  case 'user':
-    user();
-    break;
-  case 'ban':
-    ban();
-    break;
-  case 'unban':
-    unban();
-    break;
-  default:
-    console.log(
-      [
-        'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
-        '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
-      ].join('\n'),
-    );
-    process.exit(command ? 1 : 0);
+try {
+  switch (command) {
+    case 'reported':
+      listReported();
+      break;
+    case 'recent':
+      listRecent();
+      break;
+    case 'remove':
+      remove();
+      break;
+    case 'restore':
+      restore();
+      break;
+    case 'invite':
+      invite();
+      break;
+    case 'who':
+      who();
+      break;
+    case 'user':
+      user();
+      break;
+    case 'ban':
+      ban();
+      break;
+    case 'unban':
+      unban();
+      break;
+    default:
+      console.log(
+        [
+          'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
+          '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
+        ].join('\n'),
+      );
+      process.exitCode = command ? 1 : 0;
+  }
+} finally {
+  db.close();
 }
-
-db.close();

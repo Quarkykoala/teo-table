@@ -247,6 +247,15 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   app.use('/api', express.json({ limit: JSON_BODY_LIMIT }));
 
+  app.get('/api/health', (_req: Request, res: Response) => {
+    try {
+      db.prepare('SELECT 1').get();
+      res.json({ ok: true });
+    } catch {
+      res.status(503).json({ ok: false });
+    }
+  });
+
   const sessionCookie = (value: string, maxAgeSeconds: number): string => {
     const cookieOptions: CookieOptions = {
       httpOnly: true,
@@ -335,10 +344,6 @@ export function createApp(options: CreateAppOptions): express.Express {
     const token = createSession(db, userId, now());
     res.setHeader('Set-Cookie', sessionCookie(token, Math.floor(SESSION_TTL_MS / 1000)));
   };
-
-  app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true });
-  });
 
   // ---------- identity ----------
 

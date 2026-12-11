@@ -63,6 +63,7 @@ npm run dev        # http://localhost:3000, with hot reload
 | `npm run lint` | Type-check |
 | `npm test` | Server, component and utility tests |
 | `npm run moderate -- …` | Moderation tool (see below) |
+| `npm run backup` | Create a consistent SQLite backup (`VACUUM INTO`) |
 
 ## Configuration
 
@@ -72,6 +73,7 @@ Set these as environment variables (see `.env.example`):
 | --- | --- | --- |
 | `PORT` | `3000` | Most hosts set this for you |
 | `DATABASE_PATH` | `data/wall.db` | **Must be on a persistent volume in production** |
+| `SQLITE_BUSY_TIMEOUT_MS` | `5000` | How long SQLite waits (in ms) for write locks during concurrent traffic, moderation, or backups |
 | `TRUST_PROXY` | `1` | Proxy hops to trust for client IPs. Use `0` if there is no proxy in front |
 | `APP_ORIGIN` | request origin | **Set in production**, e.g. `https://curiousdates.com`. Passkeys are bound to this domain |
 | `INITIAL_INVITES` | `0` | For hosts without a shell. Until anyone has joined, the server keeps this many root invites (0–100) and prints their links on startup |
@@ -123,7 +125,8 @@ Railway, Fly or a VPS.
 5. Set `APP_ORIGIN` to the public address. **Passkeys belong to one domain**: if you point a
    second domain at the app (www, say), redirect it to the main one. Don't serve the
    app on both, or passkeys made on one won't work on the other.
-6. Health check: `GET /api/health` returns `{"ok":true}`.
+6. Health check: `GET /api/health` checks SQLite connectivity and returns HTTP 200 `{"ok":true}`
+   when healthy, or HTTP 503 `{"ok":false}` when the database is unavailable.
 7. **Let the first people in.** On the server, run `npm run moderate -- invite 5` and send those
    links out. Everyone after that is invited by members. On a host with no shell, set
    `INITIAL_INVITES=5` instead and copy the links from the startup log. Restarts show the same
@@ -157,10 +160,12 @@ A ban leaves the person's posts up; remove those with `remove`.
 
 ## Back up
 
-The whole wall is one SQLite file. To take a consistent copy while the app runs:
+The whole wall is one SQLite file. To take a consistent copy while the app runs (using the shared
+SQLite busy timeout and `VACUUM INTO`):
 
 ```bash
-node -e "new (require('node:sqlite').DatabaseSync)(process.env.DATABASE_PATH).exec(\"VACUUM INTO '/data/backup.db'\")"
+npm run backup                      # writes a timestamped backup next to DATABASE_PATH
+npm run backup -- /data/backup.db   # or write to a specific path
 ```
 
 ## API
@@ -169,7 +174,7 @@ JSON under `/api`:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/health` | Liveness check |
+| GET | `/api/health` | Database readiness check (`200 { ok: true }` or `503 { ok: false }`) |
 | GET | `/api/me` | `{ signedIn, displayName, invitesLeft }` |
 | POST | `/api/me` | Set your display name `{ displayName }` (members) |
 | GET | `/api/invites/:code` | Is this invite usable, and who sent it: `{ valid, inviterName }` |

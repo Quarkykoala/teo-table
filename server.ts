@@ -5,7 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureStartupInvites, parseInviteCount } from './src/server/accounts.ts';
 import { createApp } from './src/server/app.ts';
-import { createDatabase, migrate, seedIfEmpty } from './src/server/db.ts';
+import { createDatabase, seedIfEmpty } from './src/server/db.ts';
+import { createShutdownHandler } from './src/server/shutdown.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -23,7 +24,6 @@ async function startServer(): Promise<void> {
   }
 
   const db = createDatabase(DATABASE_PATH);
-  migrate(db);
   seedIfEmpty(db);
 
   if (!IS_DEV && !process.env.APP_ORIGIN) {
@@ -80,15 +80,7 @@ async function startServer(): Promise<void> {
     console.log(`TwoTable listening on http://localhost:${PORT} (${IS_DEV ? 'development' : 'production'})`);
   });
 
-  const shutdown = (signal: string): void => {
-    console.log(`${signal} received, closing.`);
-    server.close(() => {
-      db.close();
-      process.exit(0);
-    });
-    // Do not hang forever on keep-alive connections.
-    setTimeout(() => process.exit(0), 5000).unref();
-  };
+  const shutdown = createShutdownHandler({ server, db });
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
