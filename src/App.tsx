@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { errorMessage, getMe, getWall, signOut } from './api';
+import { executeSignOut } from './utils/signOut';
 import { CodeEntry } from './components/CodeEntry';
 import { Composer } from './components/Composer';
 import { Header, type WallRoute } from './components/Header';
@@ -63,6 +64,8 @@ export default function App() {
   const [location, setLocation] = useState<Location>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const [me, setMe] = useState<WallUser | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [nameSkipped, setNameSkipped] = useState(false);
@@ -192,6 +195,7 @@ export default function App() {
     setMe(user);
     setMeError(null);
     setSignInError(null);
+    setSignOutError(null);
     // Your own posts may now show as yours; refresh.
     void loadWall(false);
   };
@@ -223,13 +227,23 @@ export default function App() {
   };
 
   const handleSignOut = async (): Promise<void> => {
-    try {
-      setMe(await signOut());
-    } catch {
-      setMe({ signedIn: false, displayName: null, invitesLeft: 0 });
+    if (signingOut) {
+      return;
     }
-    goToWall();
-    setLocation({ route: 'wall', inviteCode: null });
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      const outcome = await executeSignOut({ signOut, getMe });
+      if (outcome.signedOut) {
+        setMe(outcome.user);
+        goToWall();
+        setLocation({ route: 'wall', inviteCode: null });
+      } else {
+        setSignOutError(outcome.error);
+      }
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   return (
@@ -255,7 +269,11 @@ export default function App() {
                 />
               </div>
             ) : null}
-            <MePage onSignOut={() => void handleSignOut()} />
+            <MePage
+              signingOut={signingOut}
+              signOutError={signOutError}
+              onSignOut={() => void handleSignOut()}
+            />
           </>
         ) : (
           <>
