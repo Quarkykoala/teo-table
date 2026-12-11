@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage, getMe, getWall, onUnauthorized, signOut } from './api';
+import { executeSignOut } from './utils/signOut';
 import { CodeEntry } from './components/CodeEntry';
 import { Composer } from './components/Composer';
 import { Header, type WallRoute } from './components/Header';
@@ -10,6 +11,7 @@ import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
 import { SketchHero } from './components/SketchHero';
+import { WaitlistForm } from './components/WaitlistForm';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
@@ -65,6 +67,8 @@ export default function App() {
   const [location, setLocation] = useState<Location>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const [me, setMe] = useState<WallUser | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -74,23 +78,32 @@ export default function App() {
   const [nextBefore, setNextBefore] = useState<number | null>(null);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('loading');
   const [feedError, setFeedError] = useState<string | null>(null);
+  const [retryingWall, setRetryingWall] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
   const wasSignedInRef = useRef(false);
   const promptsRef = useRef<WallPrompt[]>([]);
+  const hasLoadedRef = useRef(false);
+  const wallRequestSeqRef = useRef(0);
 
   useEffect(() => {
     promptsRef.current = prompts;
   }, [prompts]);
 
   const loadWall = async (showLoading: boolean): Promise<void> => {
+    const requestSeq = ++wallRequestSeqRef.current;
     if (showLoading) {
       setFeedStatus('loading');
     }
+    setRetryingWall(true);
     setFeedError(null);
 
     try {
       const page = await getWall(null, WALL_PAGE_SIZE);
+      if (wallRequestSeqRef.current !== requestSeq) {
+        return;
+      }
+      hasLoadedRef.current = true;
       const previous = promptsRef.current;
       if (showLoading || previous.length === 0) {
         promptsRef.current = page.prompts;
@@ -104,8 +117,15 @@ export default function App() {
       }
       setFeedStatus('ready');
     } catch (err) {
+      if (wallRequestSeqRef.current !== requestSeq) {
+        return;
+      }
       setFeedError(errorMessage(err));
-      setFeedStatus(showLoading ? 'error' : 'ready');
+      setFeedStatus(showLoading || !hasLoadedRef.current ? 'error' : 'ready');
+    } finally {
+      if (wallRequestSeqRef.current === requestSeq) {
+        setRetryingWall(false);
+      }
     }
   };
 
@@ -231,6 +251,7 @@ export default function App() {
     }
 
     const created: WallPrompt = posted;
+    hasLoadedRef.current = true;
     setPrompts((previous) => [created, ...previous.filter((prompt) => prompt.id !== created.id)]);
     setFeedError(null);
     setFeedStatus('ready');
@@ -273,6 +294,7 @@ export default function App() {
     setSessionExpired(false);
     setMeError(null);
     setSignInError(null);
+    setSignOutError(null);
     // Your own posts may now show as yours; merge without discarding loaded pages.
     void loadWall(false);
   };
@@ -317,20 +339,30 @@ export default function App() {
   };
 
   const handleSignOut = async (): Promise<void> => {
-    wasSignedInRef.current = false;
-    setSessionExpired(false);
-    try {
-      setMe(await signOut());
-    } catch {
-      setMe({ signedIn: false, displayName: null, invitesLeft: 0 });
+    if (signingOut) {
+      return;
     }
+    setSigningOut(true);
+    setSignOutError(null);
     try {
-      window.localStorage.setItem(SIGN_OUT_STORAGE_KEY, String(Date.now()));
-    } catch {
-      // Ignore storage errors in restricted browsing contexts.
+      const outcome = await executeSignOut({ signOut, getMe });
+      if (outcome.signedOut) {
+        wasSignedInRef.current = false;
+        setSessionExpired(false);
+        setMe(outcome.user);
+        try {
+          window.localStorage.setItem(SIGN_OUT_STORAGE_KEY, String(Date.now()));
+        } catch {
+          // Ignore storage errors in restricted browsing contexts.
+        }
+        goToWall();
+        setLocation({ route: 'wall', inviteCode: null });
+      } else {
+        setSignOutError(outcome.error);
+      }
+    } finally {
+      setSigningOut(false);
     }
-    goToWall();
-    setLocation({ route: 'wall', inviteCode: null });
   };
 
   return (
@@ -358,7 +390,11 @@ export default function App() {
                 />
               </div>
             ) : null}
-            <MePage onSignOut={() => void handleSignOut()} />
+            <MePage
+              signingOut={signingOut}
+              signOutError={signOutError}
+              onSignOut={() => void handleSignOut()}
+            />
           </>
         ) : (
           <>
@@ -383,6 +419,9 @@ export default function App() {
                     {signInError}
                   </p>
                 ) : null}
+              </div>
+              <div className="animate-editorial-up stagger-4">
+                <WaitlistForm showDivider />
               </div>
             </SketchHero>
           ) : null}
@@ -438,6 +477,7 @@ export default function App() {
                   type="button"
                   className="button-secondary"
                   onClick={() => void loadWall(true)}
+                  disabled={retryingWall}
                 >
                   Try again
                 </button>
@@ -445,9 +485,21 @@ export default function App() {
             ) : null}
 
             {feedStatus === 'ready' && feedError ? (
-              <p className="form-error" role="alert">
-                {feedError}
-              </p>
+              <div
+                className="form-error flex flex-wrap items-center justify-between gap-3"
+                style={{ marginBottom: '1.25rem' }}
+                role="alert"
+              >
+                <span>{feedError}</span>
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => void loadWall(false)}
+                  disabled={retryingWall}
+                >
+                  Try again
+                </button>
+              </div>
             ) : null}
 
             {feedStatus === 'ready' && prompts.length === 0 && !feedError ? (
