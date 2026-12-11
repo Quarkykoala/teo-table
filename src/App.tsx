@@ -1,22 +1,16 @@
 /** The Wall: one shared, reverse-chronological feed of human prompts and answers. */
 
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { errorMessage, getMe, getWall, signOut } from './api';
-import { CodeEntry } from './components/CodeEntry';
-import { Composer } from './components/Composer';
 import { Header, type WallRoute } from './components/Header';
-import { JoinPage } from './components/JoinPage';
-import { MePage } from './components/MePage';
-import { NamePrompt } from './components/NamePrompt';
-import { PromptCard } from './components/PromptCard';
-import { SketchHero } from './components/SketchHero';
-import { KeyRound } from 'lucide-react';
-import { PasskeyCancelled, signInWithPasskey } from './passkey';
+import type { FeedStatus } from './components/WallPage';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
 
-const WALL_PAGE_SIZE = 20;
+const JoinPage = lazy(() => import('./components/JoinPage').then((m) => ({ default: m.JoinPage })));
+const MePage = lazy(() => import('./components/MePage').then((m) => ({ default: m.MePage })));
+const WallPage = lazy(() => import('./components/WallPage').then((m) => ({ default: m.WallPage })));
 
-type FeedStatus = 'loading' | 'ready' | 'error';
+const WALL_PAGE_SIZE = 20;
 
 interface Location {
   route: WallRoute;
@@ -73,8 +67,10 @@ export default function App() {
   const [feedError, setFeedError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
+  const wallRequestedRef = useRef(false);
 
   const loadWall = async (showLoading: boolean): Promise<void> => {
+    wallRequestedRef.current = true;
     if (showLoading) {
       setFeedStatus('loading');
     }
@@ -120,10 +116,17 @@ export default function App() {
     };
   }, []);
 
+  const signedIn = me?.signedIn === true;
+  const displayName = me && me.displayName ? me.displayName : 'Someone';
+  // My posts is for members; a reader who lands there sees the wall.
+  const route: WallRoute = location.route === 'me' && me !== null && !signedIn ? 'wall' : location.route;
+
   useEffect(() => {
-    // The wall is loaded once on mount; later refreshes go through the handlers below.
-    void loadWall(true);
-  }, []);
+    // Only fetch the wall when the resolved route is 'wall'; later refreshes go through handlers.
+    if (route === 'wall' && !wallRequestedRef.current) {
+      void loadWall(true);
+    }
+  }, [route]);
 
   const handleLoadOlder = async (): Promise<void> => {
     if (nextBefore === null || loadingOlder) {
@@ -179,21 +182,18 @@ export default function App() {
   const handleNameSaved = (user: WallUser): void => {
     setMe(user);
     setNameSkipped(true);
-    // Your own posts now carry the new name, so pick that up in the feed.
-    void loadWall(false);
+    // Your own posts now carry the new name, so pick that up in the feed if it has been loaded.
+    if (wallRequestedRef.current) {
+      void loadWall(false);
+    }
   };
-
-  const signedIn = me?.signedIn === true;
-  const displayName = me && me.displayName ? me.displayName : 'Someone';
-  // My posts is for members; a reader who lands there sees the wall.
-  const route: WallRoute = location.route === 'me' && me !== null && !signedIn ? 'wall' : location.route;
 
   const handleSignedIn = (user: WallUser): void => {
     setMe(user);
     setMeError(null);
     setSignInError(null);
-    // Your own posts may now show as yours; refresh.
-    void loadWall(false);
+    // Your own posts may now show as yours; load initially if not yet fetched, otherwise refresh.
+    void loadWall(!wallRequestedRef.current);
   };
 
   const handleSignIn = async (): Promise<void> => {
@@ -207,9 +207,14 @@ export default function App() {
       setLocation({ route: 'wall', inviteCode: null });
     }
     try {
-      handleSignedIn(await signInWithPasskey());
+      const { PasskeyCancelled, signInWithPasskey } = await import('./passkey');
+      try {
+        handleSignedIn(await signInWithPasskey());
+      } catch (err) {
+        setSignInError(err instanceof PasskeyCancelled ? null : errorMessage(err));
+      }
     } catch (err) {
-      setSignInError(err instanceof PasskeyCancelled ? null : errorMessage(err));
+      setSignInError(errorMessage(err));
     } finally {
       setSigningIn(false);
     }
@@ -243,135 +248,41 @@ export default function App() {
       />
 
       <main className="wall-main">
-        {route === 'join' && location.inviteCode ? (
-          <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
-        ) : route === 'me' ? (
-          <>
-            {signedIn && me && !me.displayName && !nameSkipped ? (
-              <div className="wall-column">
-                <NamePrompt
-                  onSaved={handleNameSaved}
-                  onSkip={() => setNameSkipped(true)}
-                />
-              </div>
-            ) : null}
-            <MePage onSignOut={() => void handleSignOut()} />
-          </>
-        ) : (
-          <>
-          {me !== null && !signedIn ? (
-            <SketchHero labelledBy="reader-heading">
-              <p className="wall-kicker animate-editorial-up stagger-1">Written by people. Read by people.</p>
-              <h1 className="wall-headline animate-editorial-up stagger-2" id="reader-heading">
-                Ask the table something—<em>and hear real people answer.</em>
-              </h1>
-              <p className="wall-lede animate-editorial-up stagger-3">
-                Anyone can read the wall. To ask or answer you need an invite from a member, so every
-                voice here belongs to a real person someone vouched for.
-              </p>
-              <div className="sketch-hero-actions animate-editorial-up stagger-4">
-                <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={signingIn}>
-                  <KeyRound className="button-icon" aria-hidden="true" />
-                  {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
-                </button>
-                <CodeEntry />
-                {signInError ? (
-                  <p className="form-error" role="alert">
-                    {signInError}
-                  </p>
-                ) : null}
-              </div>
-            </SketchHero>
-          ) : null}
-          <div className="wall-column">
-            {signedIn || me === null ? (
-            <section className="wall-intro">
-              <p className="wall-kicker animate-editorial-up stagger-1">
-                Written by people. Read by people.
-              </p>
-              <h1 className="wall-headline animate-editorial-up stagger-2">
-                Ask the table something—<em>and hear real people answer.</em>
-              </h1>
-              <p className="wall-lede animate-editorial-up stagger-3">
-                Every prompt and answer here is typed or spoken by a person. Read each other’s words, post
-                under your name or anonymously, and take your time.
-              </p>
-            </section>
-            ) : null}
-
-            {meError ? (
-              <p className="notice" role="alert">
-                Could not load your name: {meError}
-              </p>
-            ) : null}
-
-            {signedIn && me && !me.displayName && !nameSkipped ? (
-              <NamePrompt onSaved={handleNameSaved} onSkip={() => setNameSkipped(true)} />
-            ) : null}
-
-            {signedIn ? <Composer onPosted={handlePromptPosted} /> : null}
-
-            {feedStatus === 'loading' ? (
-              <div className="state-note" role="status">
-                Loading the wall…
-              </div>
-            ) : null}
-
-            {feedStatus === 'error' ? (
-              <div className="state-note state-error" role="alert">
-                <p>Could not load the wall. {feedError}</p>
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => void loadWall(true)}
-                >
-                  Try again
-                </button>
-              </div>
-            ) : null}
-
-            {feedStatus === 'ready' && feedError ? (
-              <p className="form-error" role="alert">
-                {feedError}
-              </p>
-            ) : null}
-
-            {feedStatus === 'ready' && prompts.length === 0 && !feedError ? (
-              <div className="state-note">The wall is empty. Ask the first question.</div>
-            ) : null}
-
-            {feedStatus === 'ready'
-              ? prompts.map((prompt) => (
-                  <PromptCard
-                    key={prompt.id}
-                    prompt={prompt}
-                    signedIn={signedIn}
-                    onAnswerPosted={handleAnswerPosted}
-                    onHidden={handleItemHidden}
-                  />
-                ))
-              : null}
-
-            {feedStatus === 'ready' && nextBefore !== null ? (
-              <div className="older-row">
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => void handleLoadOlder()}
-                  disabled={loadingOlder}
-                >
-                  {loadingOlder ? 'Loading older posts…' : 'Show older posts'}
-                </button>
-                {olderError ? (
-                  <p className="form-error" role="alert">
-                    {olderError}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          </>
-        )}
+        <Suspense fallback={null}>
+          {route === 'join' && location.inviteCode ? (
+            <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
+          ) : route === 'me' ? (
+            <MePage
+              showNamePrompt={Boolean(signedIn && me && !me.displayName && !nameSkipped)}
+              onNameSaved={handleNameSaved}
+              onSkipName={() => setNameSkipped(true)}
+              onSignOut={() => void handleSignOut()}
+            />
+          ) : (
+            <WallPage
+              me={me}
+              meError={meError}
+              signedIn={signedIn}
+              signingIn={signingIn}
+              signInError={signInError}
+              nameSkipped={nameSkipped}
+              prompts={prompts}
+              nextBefore={nextBefore}
+              feedStatus={feedStatus}
+              feedError={feedError}
+              loadingOlder={loadingOlder}
+              olderError={olderError}
+              onSignIn={() => void handleSignIn()}
+              onNameSaved={handleNameSaved}
+              onSkipName={() => setNameSkipped(true)}
+              onPromptPosted={handlePromptPosted}
+              onAnswerPosted={handleAnswerPosted}
+              onItemHidden={handleItemHidden}
+              onRetryWall={() => void loadWall(true)}
+              onLoadOlder={() => void handleLoadOlder()}
+            />
+          )}
+        </Suspense>
       </main>
 
       <footer className="wall-footer">

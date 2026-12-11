@@ -2,18 +2,22 @@
 
 import { useEffect, useState } from 'react';
 import { errorMessage, getMyPosts } from '../api';
-import type { MePosts } from '../types';
+import type { MePosts, WallUser } from '../types';
+import { answerCountLabel } from '../utils/labels';
 import { formatCraft, formatFullTime, formatRelativeTime } from '../utils/time';
 import { InvitesPanel } from './InvitesPanel';
-import { answerCountLabel } from './PromptCard';
+import { NamePrompt } from './NamePrompt';
 
 type Status = 'loading' | 'ready' | 'error';
 
 interface MePageProps {
+  showNamePrompt: boolean;
+  onNameSaved: (user: WallUser) => void;
+  onSkipName: () => void;
   onSignOut: () => void;
 }
 
-export function MePage({ onSignOut }: MePageProps) {
+export function MePage({ showNamePrompt, onNameSaved, onSkipName, onSignOut }: MePageProps) {
   const [posts, setPosts] = useState<MePosts>({ prompts: [], answers: [] });
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +44,9 @@ export function MePage({ onSignOut }: MePageProps) {
 
   return (
     <div className="wall-column">
+      {showNamePrompt ? (
+        <NamePrompt onSaved={onNameSaved} onSkip={onSkipName} />
+      ) : null}
       <h1 className="page-title">My posts</h1>
       <p className="page-subtitle">
         Everything you have written on the wall, including anonymous posts. Only you can see this page.

@@ -80,7 +80,7 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
   }
 
   return (
-    <SketchHero labelledBy="join-headline">
+    <SketchHero labelledBy="join-headline" imagePriority="auto">
         <p className="wall-kicker animate-editorial-up stagger-1">You are invited</p>
         <h1 className="wall-headline animate-editorial-up stagger-2" id="join-headline">
           {invite?.inviterName ? (

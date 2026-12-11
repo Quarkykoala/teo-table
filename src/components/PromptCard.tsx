@@ -1,11 +1,14 @@
 /** One prompt on the wall: author, time, text, report link, answers and the answer box. */
 
 import type { WallAnswer, WallPrompt } from '../types';
+import { answerCountLabel } from '../utils/labels';
 import { formatCraft, formatFullTime, formatRelativeTime } from '../utils/time';
 import { AnswerComposer } from './AnswerComposer';
 import { AnswerList } from './AnswerList';
 import { ListenButton } from './ListenButton';
 import { ReportLink } from './ReportLink';
+
+export { answerCountLabel };
 
 interface PromptCardProps {
   prompt: WallPrompt;
@@ -14,17 +17,6 @@ interface PromptCardProps {
   onAnswerPosted: (promptId: number, answer: WallAnswer | null) => void;
   /** Called when a report hides this prompt, so the wall can refresh. */
   onHidden: () => void;
-}
-
-export function answerCountLabel(count: number): string {
-  const safeCount = typeof count === 'number' && count > 0 ? Math.floor(count) : 0;
-  if (safeCount === 0) {
-    return 'No answers yet';
-  }
-  if (safeCount === 1) {
-    return '1 answer';
-  }
-  return `${safeCount} answers`;
 }
 
 export function PromptCard({ prompt, signedIn, onAnswerPosted, onHidden }: PromptCardProps) {

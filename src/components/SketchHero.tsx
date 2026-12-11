@@ -8,10 +8,11 @@ import tableArt from '../assets/images/table-of-three.webp';
 
 interface SketchHeroProps {
   labelledBy: string;
+  imagePriority?: 'high' | 'auto';
   children: ReactNode;
 }
 
-export function SketchHero({ labelledBy, children }: SketchHeroProps) {
+export function SketchHero({ labelledBy, imagePriority = 'high', children }: SketchHeroProps) {
   const [imgError, setImgError] = useState(false);
 
   return (
@@ -21,7 +22,8 @@ export function SketchHero({ labelledBy, children }: SketchHeroProps) {
           src={tableArt}
           alt="A blue-ink drawing of two women and a man talking and smiling across a small café table"
           className="sketch-hero-art"
-          fetchPriority="high"
+          decoding="async"
+          fetchPriority={imagePriority === 'high' ? 'high' : undefined}
           onError={() => setImgError(true)}
         />
       ) : null}
