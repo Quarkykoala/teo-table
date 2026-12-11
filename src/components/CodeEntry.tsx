@@ -5,6 +5,7 @@ import { parseTypedCode } from './inviteCodeInput';
 
 export function CodeEntry() {
   const inputId = useId();
+  const errorId = `${inputId}-error`;
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -33,6 +34,10 @@ export function CodeEntry() {
         autoCapitalize="characters"
         spellCheck={false}
         placeholder="ABCDE-FGHJK"
+        required
+        aria-required="true"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
         onChange={(event) => {
           setValue(event.target.value);
           if (error) {
@@ -44,7 +49,7 @@ export function CodeEntry() {
         Join
       </button>
       {error ? (
-        <p className="form-error" role="alert">
+        <p id={errorId} className="form-error" role="alert">
           {error}
         </p>
       ) : null}
