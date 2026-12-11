@@ -1,10 +1,13 @@
 /** Typed fetch helpers for the wall API. Every call either resolves with typed data or throws ApiError. */
 
 import type {
+  GeneratedRecoveryCodes,
   InviteLookup,
   InviteView,
   MePosts,
+  PasskeyView,
   PostInput,
+  RecoveryCodesStatus,
   ReportItemType,
   ReportResult,
   WallAnswer,
@@ -15,11 +18,13 @@ import type {
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -42,6 +47,16 @@ function readServerError(payload: unknown): string | null {
     }
   }
   return null;
+}
+
+function readServerCode(payload: unknown): string | undefined {
+  if (payload && typeof payload === 'object' && 'code' in payload) {
+    const value = (payload as { code: unknown }).code;
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value;
+    }
+  }
+  return undefined;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -69,7 +84,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const message = readServerError(payload) ?? `Request failed (${response.status}).`;
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, readServerCode(payload));
   }
 
   return payload as T;
@@ -189,5 +204,82 @@ export function finishSignIn(ceremonyId: string, response: unknown): Promise<Wal
   return request<WallUser>('/api/auth/signin/verify', {
     method: 'POST',
     body: JSON.stringify({ ceremonyId, response }),
+  });
+}
+
+// ---------- passkey management & recovery ----------
+
+export function listMyPasskeys(): Promise<{ passkeys: PasskeyView[]; needsReauth: boolean }> {
+  return request<{ passkeys: PasskeyView[]; needsReauth: boolean }>('/api/auth/passkeys');
+}
+
+export function beginReauth(): Promise<{ ceremonyId: string; options: unknown }> {
+  return request('/api/auth/reauth/options', { method: 'POST', body: '{}' });
+}
+
+export function finishReauth(ceremonyId: string, response: unknown): Promise<{ ok: boolean }> {
+  return request('/api/auth/reauth/verify', {
+    method: 'POST',
+    body: JSON.stringify({ ceremonyId, response }),
+  });
+}
+
+export function beginAddPasskey(label?: string): Promise<{ ceremonyId: string; options: unknown }> {
+  return request('/api/auth/passkeys/options', {
+    method: 'POST',
+    body: JSON.stringify(label ? { label } : {}),
+  });
+}
+
+export function finishAddPasskey(
+  ceremonyId: string,
+  response: unknown,
+  label?: string,
+): Promise<{ passkey: PasskeyView }> {
+  return request<{ passkey: PasskeyView }>('/api/auth/passkeys/verify', {
+    method: 'POST',
+    body: JSON.stringify(label ? { ceremonyId, response, label } : { ceremonyId, response }),
+  });
+}
+
+export function renamePasskey(id: string, label: string): Promise<{ passkey: PasskeyView }> {
+  return request<{ passkey: PasskeyView }>(`/api/auth/passkeys/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ label }),
+  });
+}
+
+export function deletePasskey(id: string): Promise<{ deleted: boolean; signedOutCurrent: boolean }> {
+  return request<{ deleted: boolean; signedOutCurrent: boolean }>(
+    `/api/auth/passkeys/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function getRecoveryCodesStatus(): Promise<RecoveryCodesStatus> {
+  return request<RecoveryCodesStatus>('/api/auth/recovery-codes/status');
+}
+
+export function regenerateRecoveryCodes(): Promise<GeneratedRecoveryCodes> {
+  return request<GeneratedRecoveryCodes>('/api/auth/recovery-codes/regenerate', {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+export function beginRecovery(
+  displayName: string,
+  recoveryCode: string,
+): Promise<{ ceremonyId: string; options: unknown; remainingCodes: number }> {
+  return request('/api/auth/recovery/options', {
+    method: 'POST',
+    body: JSON.stringify({ displayName, recoveryCode }),
+  });
+}
+
+export function finishRecovery(ceremonyId: string, response: unknown, label?: string): Promise<WallUser> {
+  return request<WallUser>('/api/auth/recovery/verify', {
+    method: 'POST',
+    body: JSON.stringify(label ? { ceremonyId, response, label } : { ceremonyId, response }),
   });
 }

@@ -6,16 +6,21 @@
  * token is stored, so a database leak does not hand out live sessions.
  */
 
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { GeneratedRecoveryCodes, PasskeyView } from '../types.ts';
 
 export const SESSION_TTL_MS = 180 * 24 * 60 * 60_000;
+export const REAUTH_WINDOW_MS = 15 * 60_000;
+export const RECOVERY_CODE_COUNT = 8;
 export const DEFAULT_INVITE_QUOTA = 5;
 
-/** No 0/O, 1/I/L: invite codes get read aloud and typed from phones. */
+/** No 0/O, 1/I/L: invite and recovery codes get read aloud and typed from phones. */
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const INVITE_LENGTH = 10;
 const INVITE_PATTERN = new RegExp(`^[${INVITE_ALPHABET}]{${INVITE_LENGTH}}$`);
+const RECOVERY_SCRYPT_PARAMS = { N: 4096, r: 8, p: 1 } as const;
+const RECOVERY_HASH_BYTES = 32;
 
 export interface StoredCredential {
   id: string;
@@ -222,6 +227,7 @@ export interface RegisterInput {
   displayName: string;
   inviteCode: string;
   credential: Omit<StoredCredential, 'userId'>;
+  label?: string;
 }
 
 /**
@@ -255,14 +261,15 @@ export function registerAccount(db: DatabaseSync, input: RegisterInput, now: num
     );
 
     db.prepare(
-      `INSERT INTO credentials (id, user_id, public_key, counter, transports, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO credentials (id, user_id, public_key, counter, transports, label, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       input.credential.id,
       input.userId,
       input.credential.publicKey,
       input.credential.counter,
       JSON.stringify(input.credential.transports),
+      input.label ?? 'Passkey',
       now,
     );
 
@@ -275,6 +282,40 @@ export function registerAccount(db: DatabaseSync, input: RegisterInput, now: num
 }
 
 // ---------- credentials ----------
+
+function parseTransports(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function inferDeviceLabel(userAgent: string | undefined): string {
+  if (!userAgent) {
+    return 'Passkey';
+  }
+  if (/iPhone/i.test(userAgent)) {
+    return 'iPhone';
+  }
+  if (/iPad/i.test(userAgent)) {
+    return 'iPad';
+  }
+  if (/Macintosh|Mac OS X/i.test(userAgent)) {
+    return 'Mac';
+  }
+  if (/Android/i.test(userAgent)) {
+    return 'Android phone';
+  }
+  if (/Windows/i.test(userAgent)) {
+    return 'Windows PC';
+  }
+  if (/Linux/i.test(userAgent)) {
+    return 'Linux device';
+  }
+  return 'Passkey';
+}
 
 export function findCredential(db: DatabaseSync, credentialId: string): StoredCredential | null {
   const row = db
@@ -289,24 +330,308 @@ export function findCredential(db: DatabaseSync, credentialId: string): StoredCr
   if (!row) {
     return null;
   }
-  let transports: string[] = [];
-  try {
-    const parsed = JSON.parse(row.transports) as unknown;
-    transports = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
-  } catch {
-    transports = [];
-  }
   return {
     id: row.id,
     userId: row.userId,
     publicKey: new Uint8Array(row.publicKey),
     counter: Number(row.counter),
-    transports,
+    transports: parseTransports(row.transports),
   };
+}
+
+export function listCredentials(
+  db: DatabaseSync,
+  userId: string,
+  currentCredentialId: string | null = null,
+): PasskeyView[] {
+  const rows = db
+    .prepare(
+      `SELECT id, label, created_at AS createdAt, last_used_at AS lastUsedAt
+         FROM credentials
+        WHERE user_id = ?
+        ORDER BY created_at ASC, id ASC`,
+    )
+    .all(userId) as Array<{
+    id: string;
+    label: string | null;
+    createdAt: number;
+    lastUsedAt: number | null;
+  }>;
+  return rows.map((row) => ({
+    id: row.id,
+    label: row.label && row.label.trim().length > 0 ? row.label : 'Passkey',
+    createdAt: new Date(row.createdAt).toISOString(),
+    lastUsedAt: row.lastUsedAt === null ? null : new Date(row.lastUsedAt).toISOString(),
+    current: currentCredentialId !== null && row.id === currentCredentialId,
+  }));
+}
+
+export function listCredentialDescriptors(
+  db: DatabaseSync,
+  userId: string,
+): Array<{ id: string; transports: string[] }> {
+  const rows = db
+    .prepare('SELECT id, transports FROM credentials WHERE user_id = ? ORDER BY created_at ASC')
+    .all(userId) as Array<{ id: string; transports: string }>;
+  return rows.map((row) => ({ id: row.id, transports: parseTransports(row.transports) }));
+}
+
+export function addCredential(
+  db: DatabaseSync,
+  userId: string,
+  credential: Omit<StoredCredential, 'userId'>,
+  label: string,
+  now: number,
+): PasskeyView {
+  db.prepare(
+    `INSERT INTO credentials (id, user_id, public_key, counter, transports, label, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    credential.id,
+    userId,
+    credential.publicKey,
+    credential.counter,
+    JSON.stringify(credential.transports),
+    label,
+    now,
+  );
+  return {
+    id: credential.id,
+    label,
+    createdAt: new Date(now).toISOString(),
+    lastUsedAt: null,
+    current: false,
+  };
+}
+
+export function renameCredential(
+  db: DatabaseSync,
+  userId: string,
+  credentialId: string,
+  label: string,
+  currentCredentialId: string | null = null,
+): PasskeyView | null {
+  const result = db
+    .prepare('UPDATE credentials SET label = ? WHERE id = ? AND user_id = ?')
+    .run(label, credentialId, userId);
+  if (Number(result.changes) === 0) {
+    return null;
+  }
+  const row = db
+    .prepare(
+      'SELECT id, label, created_at AS createdAt, last_used_at AS lastUsedAt FROM credentials WHERE id = ? AND user_id = ?',
+    )
+    .get(credentialId, userId) as
+    | { id: string; label: string | null; createdAt: number; lastUsedAt: number | null }
+    | undefined;
+  if (!row) {
+    return null;
+  }
+  return {
+    id: row.id,
+    label: row.label ?? 'Passkey',
+    createdAt: new Date(row.createdAt).toISOString(),
+    lastUsedAt: row.lastUsedAt === null ? null : new Date(row.lastUsedAt).toISOString(),
+    current: currentCredentialId !== null && row.id === currentCredentialId,
+  };
+}
+
+export type DeleteCredentialResult =
+  | { ok: true }
+  | { ok: false; reason: 'not_found' | 'last_credential' };
+
+/**
+ * Deletes a passkey and terminates any sessions bound to it. Refuses to delete the member's
+ * sole remaining passkey so they cannot lock themselves out.
+ */
+export function deleteCredential(
+  db: DatabaseSync,
+  userId: string,
+  credentialId: string,
+): DeleteCredentialResult {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const owned = db
+      .prepare('SELECT 1 FROM credentials WHERE id = ? AND user_id = ?')
+      .get(credentialId, userId);
+    if (!owned) {
+      db.exec('ROLLBACK');
+      return { ok: false, reason: 'not_found' };
+    }
+    const countRow = db
+      .prepare('SELECT COUNT(*) AS count FROM credentials WHERE user_id = ?')
+      .get(userId) as { count: number } | undefined;
+    if (Number(countRow?.count ?? 0) <= 1) {
+      db.exec('ROLLBACK');
+      return { ok: false, reason: 'last_credential' };
+    }
+    db.prepare('DELETE FROM credentials WHERE id = ? AND user_id = ?').run(credentialId, userId);
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND credential_id = ?').run(userId, credentialId);
+    db.exec('COMMIT');
+    return { ok: true };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function recordCredentialUse(db: DatabaseSync, credentialId: string, counter: number, now: number): void {
   db.prepare('UPDATE credentials SET counter = ?, last_used_at = ? WHERE id = ?').run(counter, now, credentialId);
+}
+
+// ---------- recovery codes ----------
+
+export function normalizeRecoveryCode(raw: unknown): string | null {
+  return normalizeInviteCode(raw);
+}
+
+export function formatRecoveryCode(normalized: string): string {
+  return normalized.length === 10 ? `${normalized.slice(0, 5)}-${normalized.slice(5)}` : normalized;
+}
+
+function hashRecoveryCode(normalizedCode: string, salt: string): Buffer {
+  return scryptSync(normalizedCode, salt, RECOVERY_HASH_BYTES, RECOVERY_SCRYPT_PARAMS);
+}
+
+function verifyRecoveryCodeHash(normalizedCode: string, salt: string, expectedHex: string): boolean {
+  const actual = hashRecoveryCode(normalizedCode, salt);
+  const expected = Buffer.from(expectedHex, 'hex');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+export function getRecoveryCodeCounts(
+  db: DatabaseSync,
+  userId: string,
+): { remaining: number; total: number; generatedAt: string | null } {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN used_at IS NULL THEN 1 ELSE 0 END) AS remaining,
+              MAX(created_at) AS generatedAt
+         FROM recovery_codes
+        WHERE user_id = ?`,
+    )
+    .get(userId) as { total: number; remaining: number | null; generatedAt: number | null } | undefined;
+  const total = Number(row?.total ?? 0);
+  const remaining = Number(row?.remaining ?? 0);
+  const generatedAt = row?.generatedAt != null ? new Date(row.generatedAt).toISOString() : null;
+  return { remaining, total, generatedAt };
+}
+
+/**
+ * Generates 8 unique single-use recovery codes (XXXXX-XXXXX), invalidating any prior codes for
+ * this account. Only salted scrypt hashes are persisted; plaintext is returned once to the caller.
+ */
+export function regenerateRecoveryCodes(
+  db: DatabaseSync,
+  userId: string,
+  now: number,
+): GeneratedRecoveryCodes {
+  const rawSet = new Set<string>();
+  while (rawSet.size < RECOVERY_CODE_COUNT) {
+    rawSet.add(newInviteCode());
+  }
+  const normalizedCodes = [...rawSet];
+  const rows = normalizedCodes.map((code) => {
+    const salt = randomBytes(16).toString('hex');
+    const codeHash = hashRecoveryCode(code, salt).toString('hex');
+    return { salt, codeHash };
+  });
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('DELETE FROM recovery_codes WHERE user_id = ?').run(userId);
+    const insert = db.prepare(
+      'INSERT INTO recovery_codes (user_id, salt, code_hash, created_at) VALUES (?, ?, ?, ?)',
+    );
+    for (const row of rows) {
+      insert.run(userId, row.salt, row.codeHash, now);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
+  return {
+    codes: normalizedCodes.map(formatRecoveryCode),
+    remaining: RECOVERY_CODE_COUNT,
+    generatedAt: new Date(now).toISOString(),
+  };
+}
+
+/**
+ * Validates and atomically consumes one unused recovery code for a non-banned member matching
+ * `displayName` (case-insensitive). Returns the matched userId and remaining unused count, or null.
+ */
+export function consumeRecoveryCode(
+  db: DatabaseSync,
+  displayName: string,
+  rawCode: string,
+  now: number,
+): { userId: string; displayName: string; remaining: number } | null {
+  const normalized = normalizeRecoveryCode(rawCode);
+  if (!normalized) {
+    return null;
+  }
+  const trimmedName = displayName.trim();
+  if (trimmedName.length === 0) {
+    return null;
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const candidates = db
+      .prepare(
+        `SELECT rc.id, rc.user_id AS userId, u.display_name AS displayName, rc.salt, rc.code_hash AS codeHash
+           FROM recovery_codes rc
+           JOIN users u ON u.id = rc.user_id
+          WHERE LOWER(TRIM(u.display_name)) = LOWER(?)
+            AND u.banned_at IS NULL
+            AND rc.used_at IS NULL`,
+      )
+      .all(trimmedName) as Array<{
+      id: number;
+      userId: string;
+      displayName: string;
+      salt: string;
+      codeHash: string;
+    }>;
+
+    let matched: { id: number; userId: string; displayName: string } | null = null;
+    for (const candidate of candidates) {
+      if (verifyRecoveryCodeHash(normalized, candidate.salt, candidate.codeHash)) {
+        matched = { id: candidate.id, userId: candidate.userId, displayName: candidate.displayName };
+      }
+    }
+
+    if (!matched) {
+      db.exec('ROLLBACK');
+      return null;
+    }
+
+    const updated = db
+      .prepare('UPDATE recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL')
+      .run(now, matched.id);
+    if (Number(updated.changes) !== 1) {
+      db.exec('ROLLBACK');
+      return null;
+    }
+
+    const remainingRow = db
+      .prepare('SELECT COUNT(*) AS count FROM recovery_codes WHERE user_id = ? AND used_at IS NULL')
+      .get(matched.userId) as { count: number } | undefined;
+
+    db.exec('COMMIT');
+    return {
+      userId: matched.userId,
+      displayName: matched.displayName,
+      remaining: Number(remainingRow?.count ?? 0),
+    };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 // ---------- sessions ----------
@@ -315,29 +640,61 @@ function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-export function createSession(db: DatabaseSync, userId: string, now: number): string {
+export interface SessionInfo {
+  userId: string;
+  credentialId: string | null;
+  createdAt: number;
+  reauthenticatedAt: number;
+}
+
+export function createSession(
+  db: DatabaseSync,
+  userId: string,
+  now: number,
+  credentialId: string | null = null,
+): string {
   const token = randomBytes(32).toString('base64url');
-  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(
-    hashToken(token),
-    userId,
-    now,
-    now + SESSION_TTL_MS,
-  );
+  db.prepare(
+    'INSERT INTO sessions (token_hash, user_id, credential_id, created_at, reauthenticated_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(hashToken(token), userId, credentialId, now, now, now + SESSION_TTL_MS);
   return token;
 }
 
-/** The signed-in user for a session token, or null if missing, expired or banned. */
-export function userForSession(db: DatabaseSync, token: string | undefined, now: number): string | null {
+/** Full session info for a session token, or null if missing, expired or banned. */
+export function getSessionInfo(db: DatabaseSync, token: string | undefined, now: number): SessionInfo | null {
   if (!token || token.length > 128) {
     return null;
   }
   const row = db
     .prepare(
-      `SELECT s.user_id AS userId FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT s.user_id AS userId, s.credential_id AS credentialId,
+              s.created_at AS createdAt, s.reauthenticated_at AS reauthenticatedAt
+         FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.token_hash = ? AND s.expires_at > ? AND u.banned_at IS NULL`,
     )
-    .get(hashToken(token), now) as { userId: string } | undefined;
-  return row?.userId ?? null;
+    .get(hashToken(token), now) as
+    | { userId: string; credentialId: string | null; createdAt: number; reauthenticatedAt: number | null }
+    | undefined;
+  if (!row) {
+    return null;
+  }
+  return {
+    userId: row.userId,
+    credentialId: row.credentialId,
+    createdAt: Number(row.createdAt),
+    reauthenticatedAt: Number(row.reauthenticatedAt ?? row.createdAt),
+  };
+}
+
+/** The signed-in user for a session token, or null if missing, expired or banned. */
+export function userForSession(db: DatabaseSync, token: string | undefined, now: number): string | null {
+  return getSessionInfo(db, token, now)?.userId ?? null;
+}
+
+export function touchSessionReauth(db: DatabaseSync, token: string | undefined, now: number): void {
+  if (token) {
+    db.prepare('UPDATE sessions SET reauthenticated_at = ? WHERE token_hash = ?').run(now, hashToken(token));
+  }
 }
 
 export function deleteSession(db: DatabaseSync, token: string | undefined): void {

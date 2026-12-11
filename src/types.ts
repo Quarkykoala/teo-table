@@ -21,6 +21,27 @@ export interface InviteLookup {
   inviterName: string | null;
 }
 
+export interface PasskeyView {
+  id: string;
+  label: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  current: boolean;
+}
+
+export interface RecoveryCodesStatus {
+  remaining: number;
+  total: number;
+  generatedAt: string | null;
+  needsReauth: boolean;
+}
+
+export interface GeneratedRecoveryCodes {
+  codes: string[];
+  remaining: number;
+  generatedAt: string;
+}
+
 /** How a post was made: typed, dictated, or a dictation that was then edited by hand. */
 export type InputMethod = 'typed' | 'spoken' | 'mixed';
 

@@ -9,6 +9,7 @@ import { JoinPage } from './components/JoinPage';
 import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
+import { RecoveryFlow } from './components/RecoveryFlow';
 import { SketchHero } from './components/SketchHero';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
@@ -63,6 +64,7 @@ export default function App() {
   const [location, setLocation] = useState<Location>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [showRecovery, setShowRecovery] = useState(false);
   const [me, setMe] = useState<WallUser | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [nameSkipped, setNameSkipped] = useState(false);
@@ -275,12 +277,33 @@ export default function App() {
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                 </button>
                 <CodeEntry />
+                <div className="recovery-link-row">
+                  <button
+                    type="button"
+                    className="link-button recovery-link-button"
+                    onClick={() => {
+                      setShowRecovery((open) => !open);
+                      setSignInError(null);
+                    }}
+                  >
+                    {showRecovery ? 'Hide account recovery' : 'Lost your passkey?'}
+                  </button>
+                </div>
                 {signInError ? (
                   <p className="form-error" role="alert">
                     {signInError}
                   </p>
                 ) : null}
               </div>
+              {showRecovery ? (
+                <RecoveryFlow
+                  onRecovered={(user) => {
+                    setShowRecovery(false);
+                    handleSignedIn(user);
+                  }}
+                  onCancel={() => setShowRecovery(false)}
+                />
+              ) : null}
             </SketchHero>
           ) : null}
           <div className="wall-column">
