@@ -32,6 +32,10 @@ export function CodeEntry() {
         autoCapitalize="characters"
         spellCheck={false}
         placeholder="ABCDE-FGHJK"
+        required
+        aria-required="true"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? 'invite-code-error' : undefined}
         onChange={(event) => {
           setValue(event.target.value);
           if (error) {
@@ -43,7 +47,7 @@ export function CodeEntry() {
         Join
       </button>
       {error ? (
-        <p className="form-error" role="alert">
+        <p id="invite-code-error" className="form-error" role="alert">
           {error}
         </p>
       ) : null}

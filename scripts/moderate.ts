@@ -11,6 +11,9 @@
  *   npm run moderate -- user <userId>       a member: name, inviter, invitees, posts
  *   npm run moderate -- ban <userId> [--branch]   ban someone (and everyone they invited)
  *   npm run moderate -- unban <userId>
+ *   npm run moderate -- waitlist            show waitlist queue counts by state
+ *   npm run moderate -- drip [count]        dispatch a batch of waitlist drip invites now
+ *   npm run moderate -- suppress <email> [reason]  suppress an email from future drip runs
  *
  * Invite links use APP_ORIGIN (e.g. https://twotable.app), else http://localhost:3000.
  *
@@ -21,6 +24,15 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import { banUser, createRootInvites, inviteBranch, unbanUser } from '../src/server/accounts.ts';
 import { createDatabase } from '../src/server/db.ts';
+import { createEmailSenderFromEnv } from '../src/server/email.ts';
+import {
+  dispatchWaitlistDrip,
+  getWaitlistSummary,
+  parseDripBatchSize,
+  parseInviteExpiryDays,
+  suppressWaitlistByEmail,
+  type SuppressionReason,
+} from '../src/server/waitlist.ts';
 
 type ItemType = 'prompt' | 'answer';
 
@@ -234,7 +246,44 @@ function unban(): void {
   console.log(`Unbanned ${row.name ?? row.id}. They can sign in with their passkey again.`);
 }
 
-try {
+function waitlistStatus(): void {
+  const summary = getWaitlistSummary(db);
+  console.log(
+    `Waitlist: ${summary.pending} pending, ${summary.invited} invited, ${summary.joined} joined, ${summary.expired} expired, ${summary.suppressed} suppressed`,
+  );
+}
+
+async function runDrip(): Promise<void> {
+  const count = args[0] !== undefined ? parseDripBatchSize(args[0]) : parseDripBatchSize(process.env.WAITLIST_DRIP_BATCH_SIZE);
+  const inviteExpiryMs = parseInviteExpiryDays(process.env.WAITLIST_INVITE_EXPIRY_DAYS) * 24 * 60 * 60_000;
+  const result = await dispatchWaitlistDrip(db, {
+    batchSize: count,
+    appOrigin,
+    emailSender: createEmailSenderFromEnv(process.env),
+    inviteExpiryMs,
+    encryptionKey: process.env.WAITLIST_ENCRYPTION_KEY,
+  });
+  console.log(
+    `Drip complete: ${result.invitedCount} invited, ${result.bouncedCount} bounced, ${result.failedCount} failed, ${result.expiredCount} expired.`,
+  );
+}
+
+function suppressEmail(): void {
+  const email = args[0];
+  if (!email) {
+    console.error('Expected an email address.');
+    process.exit(1);
+  }
+  const rawReason = args[1];
+  const reason: SuppressionReason =
+    rawReason === 'bounce' || rawReason === 'unsubscribe' ? rawReason : 'manual';
+  suppressWaitlistByEmail(db, email, reason, Date.now(), {
+    encryptionKey: process.env.WAITLIST_ENCRYPTION_KEY,
+  });
+  console.log(`Suppressed ${email.trim().toLowerCase()} (${reason}). Future drip runs will skip it.`);
+}
+
+async function main(): Promise<void> {
   switch (command) {
     case 'reported':
       listReported();
@@ -263,15 +312,29 @@ try {
     case 'unban':
       unban();
       break;
+    case 'waitlist':
+      waitlistStatus();
+      break;
+    case 'drip':
+      await runDrip();
+      break;
+    case 'suppress':
+      suppressEmail();
+      break;
     default:
       console.log(
         [
           'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
           '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
+          '                          waitlist | drip [count] | suppress <email> [reason]',
         ].join('\n'),
       );
       process.exitCode = command ? 1 : 0;
   }
+}
+
+try {
+  await main();
 } finally {
   db.close();
 }
