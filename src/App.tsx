@@ -13,6 +13,7 @@ import { SketchHero } from './components/SketchHero';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
+import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 
 const WALL_PAGE_SIZE = 20;
 
@@ -63,6 +64,7 @@ export default function App() {
   const [location, setLocation] = useState<Location>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [likelySignedIn] = useState<boolean>(() => readSessionHint());
   const [me, setMe] = useState<WallUser | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [nameSkipped, setNameSkipped] = useState(false);
@@ -106,6 +108,7 @@ export default function App() {
     getMe()
       .then((user) => {
         if (!cancelled) {
+          writeSessionHint(user.signedIn === true);
           setMe(user);
           setMeError(null);
         }
@@ -184,11 +187,13 @@ export default function App() {
   };
 
   const signedIn = me?.signedIn === true;
+  const showHero = shouldShowHero(me, likelySignedIn);
   const displayName = me && me.displayName ? me.displayName : 'Someone';
   // My posts is for members; a reader who lands there sees the wall.
   const route: WallRoute = location.route === 'me' && me !== null && !signedIn ? 'wall' : location.route;
 
   const handleSignedIn = (user: WallUser): void => {
+    writeSessionHint(user.signedIn === true);
     setMe(user);
     setMeError(null);
     setSignInError(null);
@@ -224,8 +229,11 @@ export default function App() {
 
   const handleSignOut = async (): Promise<void> => {
     try {
-      setMe(await signOut());
+      const user = await signOut();
+      writeSessionHint(user.signedIn === true);
+      setMe(user);
     } catch {
+      writeSessionHint(false);
       setMe({ signedIn: false, displayName: null, invitesLeft: 0 });
     }
     goToWall();
@@ -259,7 +267,7 @@ export default function App() {
           </>
         ) : (
           <>
-          {me !== null && !signedIn ? (
+          {showHero ? (
             <SketchHero labelledBy="reader-heading">
               <p className="wall-kicker animate-editorial-up stagger-1">Written by people. Read by people.</p>
               <h1 className="wall-headline animate-editorial-up stagger-2" id="reader-heading">
@@ -284,7 +292,7 @@ export default function App() {
             </SketchHero>
           ) : null}
           <div className="wall-column">
-            {signedIn || me === null ? (
+            {!showHero ? (
             <section className="wall-intro">
               <p className="wall-kicker animate-editorial-up stagger-1">
                 Written by people. Read by people.
