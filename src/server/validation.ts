@@ -235,3 +235,40 @@ export function validateUserId(raw: unknown): string | null {
   const userId = raw.trim();
   return USER_ID_PATTERN.test(userId) ? userId : null;
 }
+
+export const WAITLIST_EMAIL_MAX_LENGTH = 254;
+export const WAITLIST_NOTE_MAX_LENGTH = 280;
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function validateWaitlistEmail(raw: unknown): Result<string> {
+  if (typeof raw !== 'string') {
+    return invalid('Enter a valid email address.');
+  }
+  const email = raw.trim().toLowerCase();
+  if (email.length === 0 || email.length > WAITLIST_EMAIL_MAX_LENGTH || !EMAIL_PATTERN.test(email)) {
+    return invalid('Enter a valid email address.');
+  }
+  const [local, domain] = email.split('@');
+  if (!local || !domain || local.length > 64 || domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
+    return invalid('Enter a valid email address.');
+  }
+  return { ok: true, value: email };
+}
+
+export function validateWaitlistNote(raw: unknown): Result<string | null> {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== 'string') {
+    return invalid('Note must be text.');
+  }
+  const note = raw.trim();
+  if (note.length === 0) {
+    return { ok: true, value: null };
+  }
+  if (note.length > WAITLIST_NOTE_MAX_LENGTH) {
+    return invalid(`Keep your note under ${WAITLIST_NOTE_MAX_LENGTH} characters.`);
+  }
+  return { ok: true, value: note };
+}

@@ -8,6 +8,7 @@ import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey
 import type { InviteLookup, WallUser } from '../types';
 import { FormField, focusFirstInvalidField } from './FormField';
 import { SketchHero } from './SketchHero';
+import { WaitlistForm } from './WaitlistForm';
 
 const MAX_NAME_LENGTH = 40;
 
@@ -26,10 +27,12 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setStatus('checking');
+    setError(null);
     lookupInvite(code)
       .then((result) => {
         if (!cancelled) {
@@ -46,7 +49,14 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, retryCount]);
+
+  const handleRetry = (): void => {
+    if (status === 'checking') {
+      return;
+    }
+    setRetryCount((count) => count + 1);
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -109,17 +119,25 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       ) : null}
 
       {status === 'invalid' ? (
-        <div className="state-note state-error" role="alert">
-          <p>
-            This invite link has already been used or no longer works. Ask whoever sent it for a new
-            one. You can still <a href="/#/">read the wall</a>.
-          </p>
-        </div>
+        <>
+          <div className="state-note state-error" role="alert">
+            <p>
+              This invite link has already been used or no longer works. Ask whoever sent it for a new
+              one. You can still <a href="/#/">read the wall</a>.
+            </p>
+          </div>
+          <div className="join-waitlist-wrap">
+            <WaitlistForm heading="Want a fresh invite when the next seat opens?" />
+          </div>
+        </>
       ) : null}
 
       {status === 'error' ? (
         <div className="state-note state-error" role="alert">
           <p>Could not check this invite. {error}</p>
+          <button type="button" className="button-secondary" onClick={handleRetry}>
+            Try again
+          </button>
         </div>
       ) : null}
 
