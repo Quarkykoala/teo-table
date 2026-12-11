@@ -9,6 +9,7 @@ import { JoinPage } from './components/JoinPage';
 import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
+import { PromptPage } from './components/PromptPage';
 import { SketchHero } from './components/SketchHero';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
@@ -22,20 +23,42 @@ interface Location {
   route: WallRoute;
   /** The invite code on /join/CODE. */
   inviteCode: string | null;
+  /** The prompt id on /prompts/:id, or null if missing/invalid. */
+  promptId: number | null;
+  /** Optional answer id targeted via #answer-:answerId. */
+  answerId: number | null;
+}
+
+function parsePositiveInt(raw: string | undefined): number | null {
+  if (!raw || !/^\d+$/.test(raw)) {
+    return null;
+  }
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
 function readLocation(): Location {
   const join = /^\/join\/([^/]+)\/?$/.exec(window.location.pathname);
   if (join) {
-    return { route: 'join', inviteCode: decodeURIComponent(join[1]) };
+    return { route: 'join', inviteCode: decodeURIComponent(join[1]), promptId: null, answerId: null };
+  }
+  const promptMatch = /^\/prompts\/([^/]+)\/?$/.exec(window.location.pathname);
+  if (promptMatch) {
+    const answerMatch = /^#answer-(\d+)$/.exec(window.location.hash);
+    return {
+      route: 'prompt',
+      inviteCode: null,
+      promptId: parsePositiveInt(promptMatch[1]),
+      answerId: answerMatch ? parsePositiveInt(answerMatch[1]) : null,
+    };
   }
   const path = window.location.hash.replace(/^#/, '').replace(/\/+$/, '');
-  return { route: path === '/me' ? 'me' : 'wall', inviteCode: null };
+  return { route: path === '/me' ? 'me' : 'wall', inviteCode: null, promptId: null, answerId: null };
 }
 
 /** Leave /join/CODE for the wall without a reload, so the invite link is not left in the bar. */
 function goToWall(): void {
-  window.history.replaceState(null, '', '/#/');
+  window.history.replaceState(null, '', '/');
 }
 
 function answersOf(prompt: WallPrompt): WallAnswer[] {
@@ -70,6 +93,7 @@ export default function App() {
   const [prompts, setPrompts] = useState<WallPrompt[]>([]);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('loading');
+  const [wallLoaded, setWallLoaded] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
@@ -79,6 +103,7 @@ export default function App() {
       setFeedStatus('loading');
     }
     setFeedError(null);
+    setWallLoaded(true);
 
     try {
       const page = await getWall(null, WALL_PAGE_SIZE);
@@ -121,9 +146,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // The wall is loaded once on mount; later refreshes go through the handlers below.
-    void loadWall(true);
-  }, []);
+    // Only fetch the wall feed when viewing the wall, so /prompts/:id avoids downloading the full feed.
+    if (location.route === 'wall' && !wallLoaded) {
+      void loadWall(true);
+    }
+  }, [location.route, wallLoaded]);
 
   const handleLoadOlder = async (): Promise<void> => {
     if (nextBefore === null || loadingOlder) {
@@ -188,12 +215,31 @@ export default function App() {
   // My posts is for members; a reader who lands there sees the wall.
   const route: WallRoute = location.route === 'me' && me !== null && !signedIn ? 'wall' : location.route;
 
+  const navigateToWall = (): void => {
+    if (window.location.pathname !== '/' || window.location.hash !== '') {
+      window.history.pushState(null, '', '/');
+    }
+    setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
+    window.scrollTo(0, 0);
+  };
+
+  const navigateToPrompt = (promptId: number): void => {
+    const target = `/prompts/${promptId}`;
+    if (window.location.pathname !== target || window.location.hash !== '') {
+      window.history.pushState(null, '', target);
+    }
+    setLocation({ route: 'prompt', inviteCode: null, promptId, answerId: null });
+    window.scrollTo(0, 0);
+  };
+
   const handleSignedIn = (user: WallUser): void => {
     setMe(user);
     setMeError(null);
     setSignInError(null);
-    // Your own posts may now show as yours; refresh.
-    void loadWall(false);
+    // Your own posts may now show as yours; refresh if the wall is already loaded.
+    if (wallLoaded) {
+      void loadWall(false);
+    }
   };
 
   const handleSignIn = async (): Promise<void> => {
@@ -202,9 +248,9 @@ export default function App() {
     }
     setSigningIn(true);
     setSignInError(null);
-    if (location.route !== 'wall') {
+    if (location.route !== 'wall' && location.route !== 'prompt') {
       goToWall();
-      setLocation({ route: 'wall', inviteCode: null });
+      setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
     }
     try {
       handleSignedIn(await signInWithPasskey());
@@ -217,7 +263,7 @@ export default function App() {
 
   const handleJoined = (user: WallUser): void => {
     goToWall();
-    setLocation({ route: 'wall', inviteCode: null });
+    setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
     handleSignedIn(user);
     window.scrollTo(0, 0);
   };
@@ -229,7 +275,7 @@ export default function App() {
       setMe({ signedIn: false, displayName: null, invitesLeft: 0 });
     }
     goToWall();
-    setLocation({ route: 'wall', inviteCode: null });
+    setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
   };
 
   return (
@@ -240,11 +286,34 @@ export default function App() {
         displayName={displayName}
         signingIn={signingIn}
         onSignIn={() => void handleSignIn()}
+        onNavigateWall={navigateToWall}
       />
 
       <main className="wall-main">
         {route === 'join' && location.inviteCode ? (
           <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
+        ) : route === 'prompt' ? (
+          <>
+            {signedIn && me && !me.displayName && !nameSkipped ? (
+              <div className="wall-column">
+                <NamePrompt
+                  onSaved={handleNameSaved}
+                  onSkip={() => setNameSkipped(true)}
+                />
+              </div>
+            ) : null}
+            <PromptPage
+              promptId={location.promptId}
+              answerId={location.answerId}
+              me={me}
+              signedIn={signedIn}
+              signingIn={signingIn}
+              signInError={signInError}
+              onSignIn={() => void handleSignIn()}
+              onBackToWall={navigateToWall}
+              onAnswerPosted={handleAnswerPosted}
+            />
+          </>
         ) : route === 'me' ? (
           <>
             {signedIn && me && !me.displayName && !nameSkipped ? (
@@ -346,6 +415,7 @@ export default function App() {
                     key={prompt.id}
                     prompt={prompt}
                     signedIn={signedIn}
+                    onOpenPrompt={navigateToPrompt}
                     onAnswerPosted={handleAnswerPosted}
                     onHidden={handleItemHidden}
                   />

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureStartupInvites, parseInviteCount } from './src/server/accounts.ts';
 import { createApp } from './src/server/app.ts';
 import { createDatabase, migrate, seedIfEmpty } from './src/server/db.ts';
+import { buildDefaultMeta, injectHtmlMeta, renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -48,6 +49,20 @@ async function startServer(): Promise<void> {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    const devIndexPath = path.resolve(__dirname, 'index.html');
+    app.get('/prompts/:id', async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const rawTemplate = fs.readFileSync(devIndexPath, 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
+        const origin = resolveOrigin(req);
+        const rendered = renderPromptPageHtml(db, String(req.params.id ?? ''), transformed, origin);
+        res.status(rendered.status).setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(rendered.html);
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
@@ -55,6 +70,7 @@ async function startServer(): Promise<void> {
     if (!fs.existsSync(indexPath)) {
       throw new Error('dist/index.html is missing. Run `npm run build` before `npm start`.');
     }
+    const indexHtml = fs.readFileSync(indexPath, 'utf8');
 
     // Hashed build files never change, so browsers can keep them for a year.
     app.use(
@@ -66,9 +82,20 @@ async function startServer(): Promise<void> {
       }),
     );
     app.use(express.static(distPath, { index: false, maxAge: '1h' }));
-    app.get('*', (_req: Request, res: Response) => {
+    app.get('/prompts/:id', (req: Request, res: Response) => {
+      const origin = resolveOrigin(req);
+      const rendered = renderPromptPageHtml(db, String(req.params.id ?? ''), indexHtml, origin);
+      res.status(rendered.status).setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(indexPath);
+      res.send(rendered.html);
+    });
+    app.get('*', (req: Request, res: Response) => {
+      const origin = resolveOrigin(req);
+      const canonicalPath = req.path.startsWith('/join/') ? req.path : '/';
+      const html = injectHtmlMeta(indexHtml, buildDefaultMeta(origin, canonicalPath));
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(html);
     });
     app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
       const status = typeof err === 'object' && err !== null && 'status' in err ? Number(err.status) : 500;

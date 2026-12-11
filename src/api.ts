@@ -117,6 +117,15 @@ export async function getWall(before: number | null = null, limit = 20): Promise
   };
 }
 
+export async function getPrompt(promptId: number): Promise<WallPrompt> {
+  const payload = await request<unknown>(`/api/prompts/${promptId}`);
+  const prompt = unwrapItem<WallPrompt>(payload, 'prompt');
+  if (!prompt || typeof prompt.id !== 'number' || typeof prompt.text !== 'string') {
+    throw new ApiError('Prompt not found.', 404);
+  }
+  return prompt;
+}
+
 export async function postPrompt(input: PostInput): Promise<WallPrompt | null> {
   const payload = await request<unknown>('/api/prompts', {
     method: 'POST',

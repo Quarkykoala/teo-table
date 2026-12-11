@@ -40,7 +40,7 @@ import {
   validatePromptId,
   validateUserId,
 } from './validation.ts';
-import { createAnswer, createPrompt, listOwnPosts, listWall, reportItem } from './wall.ts';
+import { createAnswer, createPrompt, getPromptById, listOwnPosts, listWall, reportItem } from './wall.ts';
 
 export const SESSION_COOKIE = 'tt_session';
 /** The pre-launch cookie identity. Only read, so its posts can move to a new passkey account. */
@@ -530,6 +530,20 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
     const page: WallPage = listWall(db, { before: before.value, limit: parseLimit(req.query.limit) });
     res.json(page);
+  });
+
+  app.get('/api/prompts/:id', (req: Request, res: Response) => {
+    const promptId = validatePromptId(req.params.id);
+    if (!promptId.ok) {
+      res.status(404).json({ error: 'Prompt not found.' });
+      return;
+    }
+    const prompt: WallPrompt | null = getPromptById(db, promptId.value);
+    if (!prompt) {
+      res.status(404).json({ error: 'Prompt not found.' });
+      return;
+    }
+    res.json({ prompt });
   });
 
   app.post('/api/prompts', requireMember, guardWrites, (req: Request, res: Response) => {
