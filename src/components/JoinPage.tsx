@@ -2,10 +2,11 @@
 
 import { KeyRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, MouseEvent } from 'react';
 import { errorMessage, lookupInvite } from '../api';
 import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey';
 import type { InviteLookup, WallUser } from '../types';
+import { parseTypedCode } from './inviteCodeInput';
 import { SketchHero } from './SketchHero';
 
 const MAX_NAME_LENGTH = 40;
@@ -16,18 +17,25 @@ interface JoinPageProps {
   code: string;
   me: WallUser | null;
   onJoined: (user: WallUser) => void;
+  onReplaceCode: (code: string) => void;
+  onGoToWall?: () => void;
 }
 
-export function JoinPage({ code, me, onJoined }: JoinPageProps) {
+export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: JoinPageProps) {
   const [status, setStatus] = useState<Status>('checking');
   const [invite, setInvite] = useState<InviteLookup | null>(null);
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryInput, setRetryInput] = useState('');
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [checkAttempt, setCheckAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setStatus('checking');
+    setInvite(null);
+    setError(null);
     lookupInvite(code)
       .then((result) => {
         if (!cancelled) {
@@ -44,7 +52,37 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, checkAttempt]);
+
+  const handleRetrySubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const parsed = parseTypedCode(retryInput);
+    if (!parsed) {
+      setRetryError('Invite codes are 10 letters and numbers, like ABCDE-FGHJK, or a full invite link.');
+      return;
+    }
+    setRetryError(null);
+    onReplaceCode(parsed);
+    if (parsed === code) {
+      setCheckAttempt((attempt) => attempt + 1);
+    }
+  };
+
+  const handleWallLinkClick = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (
+      !onGoToWall ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onGoToWall();
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -105,12 +143,48 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       ) : null}
 
       {status === 'invalid' ? (
-        <div className="state-note state-error" role="alert">
-          <p>
-            This invite link has already been used or no longer works. Ask whoever sent it for a new
-            one. You can still <a href="/#/">read the wall</a>.
+        <section className="box join-recovery animate-editorial-up stagger-4" aria-label="Try another invite code">
+          <p className="join-recovery-alert" role="alert">
+            This invite link has already been used or no longer works. Check for a typo below, or
+            ask whoever sent it for a new one.
           </p>
-        </div>
+          <hr className="join-recovery-divider" />
+          <form className="join-recovery-form" onSubmit={handleRetrySubmit} noValidate>
+            <label className="field-label" htmlFor="join-retry-code-input">
+              Try another code or paste an invite link
+            </label>
+            <div className="join-recovery-row">
+              <input
+                id="join-retry-code-input"
+                className="wall-input"
+                type="text"
+                value={retryInput}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="ABCDE-FGHJK or https://curiousdates.com/join/..."
+                onChange={(event) => {
+                  setRetryInput(event.target.value);
+                  if (retryError) {
+                    setRetryError(null);
+                  }
+                }}
+              />
+              <button type="submit" className="button-primary">
+                Check code
+              </button>
+            </div>
+            {retryError ? (
+              <p className="form-error" role="alert">
+                {retryError}
+              </p>
+            ) : null}
+          </form>
+          <div className="join-recovery-foot">
+            <a className="join-recovery-link" href="/#/" onClick={handleWallLinkClick}>
+              Or read the wall without an account
+            </a>
+          </div>
+        </section>
       ) : null}
 
       {status === 'error' ? (
