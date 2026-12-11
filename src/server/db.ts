@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS invites (
   code TEXT PRIMARY KEY,
   inviter_id TEXT,
   created_at INTEGER NOT NULL,
+  expires_at INTEGER,
   used_by TEXT,
   used_at INTEGER,
   FOREIGN KEY (inviter_id) REFERENCES users(id),
@@ -94,6 +95,34 @@ CREATE TABLE IF NOT EXISTS email_verifications (
   used_at INTEGER
 );
 
+-- Email waitlist queue, isolated from public wall tables so no PII appears in /api/wall.
+CREATE TABLE IF NOT EXISTS waitlist_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email_hash TEXT NOT NULL UNIQUE,
+  email_encrypted TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  invite_code TEXT UNIQUE,
+  unsubscribe_token TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  invited_at INTEGER,
+  joined_at INTEGER,
+  joined_user_id TEXT,
+  expired_at INTEGER,
+  suppressed_at INTEGER,
+  suppression_reason TEXT,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (invite_code) REFERENCES invites(code),
+  FOREIGN KEY (joined_user_id) REFERENCES users(id)
+);
+
+-- Suppressed waitlist addresses (unsubscribed or bounced) skipped by future drip runs.
+CREATE TABLE IF NOT EXISTS waitlist_suppressions (
+  email_hash TEXT PRIMARY KEY,
+  reason TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_prompts_user ON prompts(user_id);
 CREATE INDEX IF NOT EXISTS idx_credentials_user ON credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -103,6 +132,8 @@ CREATE INDEX IF NOT EXISTS idx_answers_user ON answers(user_id);
 CREATE INDEX IF NOT EXISTS idx_reports_item ON reports(item_type, item_id);
 CREATE INDEX IF NOT EXISTS idx_email_verifications_magic ON email_verifications(magic_token_hash);
 CREATE INDEX IF NOT EXISTS idx_email_verifications_signup ON email_verifications(signup_token_hash);
+CREATE INDEX IF NOT EXISTS idx_waitlist_dispatch ON waitlist_entries(status, suppressed_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_waitlist_invite ON waitlist_entries(invite_code);
 `;
 
 export function createDatabase(filename: string): DatabaseSync {
@@ -126,6 +157,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   // Self-serve accounts: probationary vs vouched tier, and hashed email (never exposed).
   ['users', 'trust_tier', "TEXT NOT NULL DEFAULT 'vouched'"],
   ['users', 'email_hash', 'TEXT'],
+  // Waitlist drip invites can expire if unused.
+  ['invites', 'expires_at', 'INTEGER'],
 ];
 
 export function migrate(db: DatabaseSync): void {
