@@ -44,21 +44,65 @@ function readServerError(payload: unknown): string | null {
   return null;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export const DEFAULT_TIMEOUT_MS = 15_000;
+
+export interface ApiRequestInit extends RequestInit {
+  timeoutMs?: number;
+}
+
+export async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: callerSignal, ...fetchInit } = init ?? {};
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (init?.body !== undefined) {
+  if (fetchInit.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
 
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let onCallerAbort: (() => void) | null = null;
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      onCallerAbort = () => controller.abort(callerSignal.reason);
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+
+  if (!controller.signal.aborted && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  }
+
   let response: Response;
+  let raw: string;
   try {
-    response = await fetch(path, { ...init, headers, credentials: 'same-origin' });
+    response = await fetch(path, {
+      ...fetchInit,
+      headers,
+      signal: controller.signal,
+      credentials: 'same-origin',
+    });
+    raw = await response.text();
   } catch {
+    if (timedOut) {
+      throw new ApiError('The request timed out. Please try again.', 408);
+    }
     throw new ApiError('Could not reach the wall. Check your connection and try again.', 0);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    if (callerSignal && onCallerAbort) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
   }
 
   let payload: unknown = null;
-  const raw = await response.text();
   if (raw.length > 0) {
     try {
       payload = JSON.parse(raw) as unknown;
