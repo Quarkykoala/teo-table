@@ -8,9 +8,13 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { TrustTier } from '../types.ts';
 
 export const SESSION_TTL_MS = 180 * 24 * 60 * 60_000;
 export const DEFAULT_INVITE_QUOTA = 5;
+export const PROBATIONARY_DAILY_ANSWER_LIMIT = 5;
+export const PROBATIONARY_POST_WINDOW_MS = 24 * 60 * 60_000;
+export const DEFAULT_PROBATION_AGE_MS = 7 * 24 * 60 * 60_000;
 
 /** No 0/O, 1/I/L: invite codes get read aloud and typed from phones. */
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -29,6 +33,7 @@ export interface Account {
   id: string;
   displayName: string | null;
   invitesLeft: number;
+  trustTier: TrustTier;
 }
 
 export interface InviteView {
@@ -192,12 +197,13 @@ export function newUserId(): string {
 
 export function getAccount(db: DatabaseSync, userId: string): Account | null {
   const row = db
-    .prepare('SELECT id, display_name AS displayName FROM users WHERE id = ? AND banned_at IS NULL')
-    .get(userId) as { id: string; displayName: string | null } | undefined;
+    .prepare('SELECT id, display_name AS displayName, trust_tier AS trustTier FROM users WHERE id = ? AND banned_at IS NULL')
+    .get(userId) as { id: string; displayName: string | null; trustTier: string } | undefined;
   if (!row) {
     return null;
   }
-  return { id: row.id, displayName: row.displayName, invitesLeft: invitesLeft(db, row.id) };
+  const trustTier: TrustTier = row.trustTier === 'probationary' ? 'probationary' : 'vouched';
+  return { id: row.id, displayName: row.displayName, invitesLeft: invitesLeft(db, row.id), trustTier };
 }
 
 /**
@@ -244,8 +250,8 @@ export function registerAccount(db: DatabaseSync, input: RegisterInput, now: num
     }
 
     db.prepare(
-      `INSERT INTO users (id, display_name, created_at, invited_by, invite_quota) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, invited_by = excluded.invited_by`,
+      `INSERT INTO users (id, display_name, created_at, invited_by, invite_quota, trust_tier) VALUES (?, ?, ?, ?, ?, 'vouched')
+       ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, invited_by = excluded.invited_by, invite_quota = excluded.invite_quota, trust_tier = 'vouched'`,
     ).run(input.userId, input.displayName, now, invite.inviterId, DEFAULT_INVITE_QUOTA);
 
     db.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE code = ?').run(
@@ -272,6 +278,128 @@ export function registerAccount(db: DatabaseSync, input: RegisterInput, now: num
     db.exec('ROLLBACK');
     throw error;
   }
+}
+
+export interface SelfServeRegisterInput {
+  userId: string;
+  displayName: string;
+  emailHash: string;
+  signupTokenHash: string;
+  credential: Omit<StoredCredential, 'userId'>;
+}
+
+export type SelfServeRegisterOutcome = 'ok' | 'token_used' | 'email_taken';
+
+/**
+ * Consumes a verified email signup token and creates a probationary passkey account
+ * in one transaction. Starts with 0 outbound invites until promoted.
+ */
+export function registerSelfServeAccount(
+  db: DatabaseSync,
+  input: SelfServeRegisterInput,
+  now: number,
+): SelfServeRegisterOutcome {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const token = db
+      .prepare(
+        `SELECT id, email_hash AS emailHash FROM email_verifications
+          WHERE signup_token_hash = ? AND used_at IS NULL AND signup_token_expires_at > ?`,
+      )
+      .get(input.signupTokenHash, now) as { id: string; emailHash: string } | undefined;
+    if (!token || token.emailHash !== input.emailHash) {
+      db.exec('ROLLBACK');
+      return 'token_used';
+    }
+
+    const existingEmail = db
+      .prepare('SELECT 1 AS found FROM users WHERE email_hash = ? AND id != ? LIMIT 1')
+      .get(input.emailHash, input.userId);
+    if (existingEmail) {
+      db.exec('ROLLBACK');
+      return 'email_taken';
+    }
+
+    db.prepare('UPDATE email_verifications SET used_at = ? WHERE id = ?').run(now, token.id);
+
+    db.prepare(
+      `INSERT INTO users (id, display_name, created_at, invited_by, invite_quota, trust_tier, email_hash)
+       VALUES (?, ?, ?, NULL, 0, 'probationary', ?)
+       ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, invite_quota = 0, trust_tier = 'probationary', email_hash = excluded.email_hash`,
+    ).run(input.userId, input.displayName, now, input.emailHash);
+
+    db.prepare(
+      `INSERT INTO credentials (id, user_id, public_key, counter, transports, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(
+      input.credential.id,
+      input.userId,
+      input.credential.publicKey,
+      input.credential.counter,
+      JSON.stringify(input.credential.transports),
+      now,
+    );
+
+    db.exec('COMMIT');
+    return 'ok';
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function countRecentAnswers(db: DatabaseSync, userId: string, sinceMs: number): number {
+  const row = db
+    .prepare('SELECT COUNT(*) AS count FROM answers WHERE user_id = ? AND created_at > ?')
+    .get(userId, sinceMs) as { count: number } | undefined;
+  return Number(row?.count ?? 0);
+}
+
+/**
+ * Automatically promotes a probationary account to vouched once it has aged past
+ * `probationAgeMs` without receiving any community reports.
+ */
+export function maybePromoteAccount(
+  db: DatabaseSync,
+  userId: string,
+  now: number,
+  probationAgeMs = DEFAULT_PROBATION_AGE_MS,
+): boolean {
+  const row = db
+    .prepare(
+      `SELECT created_at AS createdAt, trust_tier AS trustTier, banned_at AS bannedAt
+         FROM users WHERE id = ?`,
+    )
+    .get(userId) as { createdAt: number; trustTier: string; bannedAt: number | null } | undefined;
+  if (!row || row.bannedAt !== null || row.trustTier !== 'probationary') {
+    return false;
+  }
+  if (now - Number(row.createdAt) < probationAgeMs) {
+    return false;
+  }
+  const reported = db
+    .prepare(
+      `SELECT 1 AS found FROM reports r
+        WHERE (r.item_type = 'prompt' AND r.item_id IN (SELECT id FROM prompts WHERE user_id = ?))
+           OR (r.item_type = 'answer' AND r.item_id IN (SELECT id FROM answers WHERE user_id = ?))
+        LIMIT 1`,
+    )
+    .get(userId, userId);
+  if (reported) {
+    return false;
+  }
+  return promoteUser(db, userId);
+}
+
+export function promoteUser(db: DatabaseSync, userId: string): boolean {
+  const result = db
+    .prepare(
+      `UPDATE users
+          SET trust_tier = 'vouched', invite_quota = CASE WHEN invite_quota < ? THEN ? ELSE invite_quota END
+        WHERE id = ? AND banned_at IS NULL AND trust_tier = 'probationary'`,
+    )
+    .run(DEFAULT_INVITE_QUOTA, DEFAULT_INVITE_QUOTA, userId);
+  return Number(result.changes) > 0;
 }
 
 // ---------- credentials ----------

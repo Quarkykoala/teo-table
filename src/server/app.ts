@@ -4,8 +4,12 @@ import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { MePosts, ReportResult, WallAnswer, WallPage, WallPrompt, WallUser } from '../types.ts';
 import {
+  DEFAULT_PROBATION_AGE_MS,
+  PROBATIONARY_DAILY_ANSWER_LIMIT,
+  PROBATIONARY_POST_WINDOW_MS,
   SESSION_TTL_MS,
   canClaimLegacyUser,
+  countRecentAnswers,
   createMemberInvite,
   ensureMemberInvites,
   createSession,
@@ -14,13 +18,28 @@ import {
   getAccount,
   listInvites,
   lookupInvite,
+  maybePromoteAccount,
   newUserId,
   normalizeInviteCode,
   recordCredentialUse,
   registerAccount,
+  registerSelfServeAccount,
   userForSession,
 } from './accounts.ts';
 import { parseCookies, serializeCookie, type CookieOptions } from './cookies.ts';
+import {
+  SIGNUP_TOKEN_TTL_MS,
+  VERIFICATION_CODE_TTL_MS,
+  createEmailVerification,
+  defaultEmailSender,
+  emailAlreadyRegistered,
+  hashEmail,
+  lookupSignupToken,
+  validateEmail,
+  verifyEmailCode,
+  verifyEmailMagicToken,
+  type EmailSender,
+} from './email.ts';
 import { credentialIdOf, simpleWebAuthnPasskeys, type PasskeyService, type RelyingParty } from './passkeys.ts';
 import {
   SlidingWindowRateLimiter,
@@ -64,10 +83,22 @@ export interface CreateAppOptions {
   reportRateLimit?: RateLimitOptions;
   /** Per-IP cap on sign-in, sign-up and invite lookups (guessing invite codes). */
   authRateLimit?: RateLimitOptions;
+  /** Per-IP cap on sending verification emails. */
+  emailIpRateLimit?: RateLimitOptions;
+  /** Per-email-address cap on sending verification emails. */
+  emailRateLimit?: RateLimitOptions;
   /** Production adds Secure cookies, HSTS, CSP, and trusts one proxy hop (Railway, Render, Fly…). */
   production?: boolean;
   /** WebAuthn implementation; tests pass a fake. */
   passkeys?: PasskeyService;
+  /** Email delivery implementation; tests pass a fake. */
+  emailSender?: EmailSender;
+  /** Kill-switch for self-serve email signup. Defaults to SELF_SERVE_SIGNUP env var (enabled unless 'false'/'0'). */
+  selfServeSignup?: boolean | (() => boolean);
+  /** Daily answer cap for probationary self-serve accounts (default 5). */
+  probationaryDailyAnswerLimit?: number;
+  /** Age before a clean probationary account auto-promotes to vouched (default 7 days). */
+  probationAgeMs?: number;
   /**
    * The site's public origin, e.g. https://twotable.app. Passkeys are bound to it. Defaults to
    * APP_ORIGIN, then to the origin of each request (fine for localhost and single-domain hosts).
@@ -83,6 +114,11 @@ export const IP_REPORT_LIMIT_WINDOW_MS = 60 * 60_000;
 /** Sign-in / sign-up / invite lookups from one network per 10 minutes. */
 export const AUTH_LIMIT_MAX = 30;
 export const AUTH_LIMIT_WINDOW_MS = 10 * 60_000;
+/** Verification emails from one network per 15 minutes. */
+export const EMAIL_IP_LIMIT_MAX = 5;
+export const EMAIL_LIMIT_WINDOW_MS = 15 * 60_000;
+/** Verification emails to one address per 15 minutes. */
+export const EMAIL_ADDR_LIMIT_MAX = 3;
 
 /**
  * The ONNX Runtime is served from our own origin and Transformers.js fetches the voice model
@@ -118,6 +154,8 @@ interface PendingCeremony {
   userId?: string;
   displayName?: string;
   inviteCode?: string;
+  signupTokenHash?: string;
+  emailHash?: string;
 }
 
 function bodyOf(req: Request): Record<string, unknown> {
@@ -160,10 +198,27 @@ export function createApp(options: CreateAppOptions): express.Express {
     ipRateLimit,
     reportRateLimit,
     authRateLimit,
+    emailIpRateLimit,
+    emailRateLimit,
     production = false,
     passkeys = simpleWebAuthnPasskeys,
+    emailSender = defaultEmailSender,
+    selfServeSignup,
+    probationaryDailyAnswerLimit = PROBATIONARY_DAILY_ANSWER_LIMIT,
+    probationAgeMs = DEFAULT_PROBATION_AGE_MS,
   } = options;
   const fixedRelyingParty = parseOrigin(options.origin ?? process.env.APP_ORIGIN);
+
+  const isSelfServeEnabled = (): boolean => {
+    if (typeof selfServeSignup === 'function') {
+      return selfServeSignup();
+    }
+    if (typeof selfServeSignup === 'boolean') {
+      return selfServeSignup;
+    }
+    const raw = process.env.SELF_SERVE_SIGNUP?.trim().toLowerCase();
+    return raw !== 'false' && raw !== '0';
+  };
 
   const limiter = new SlidingWindowRateLimiter(
     rateLimit?.max ?? WRITE_RATE_LIMIT_MAX,
@@ -180,6 +235,14 @@ export function createApp(options: CreateAppOptions): express.Express {
   const authLimiter = new SlidingWindowRateLimiter(
     authRateLimit?.max ?? AUTH_LIMIT_MAX,
     authRateLimit?.windowMs ?? AUTH_LIMIT_WINDOW_MS,
+  );
+  const emailIpLimiter = new SlidingWindowRateLimiter(
+    emailIpRateLimit?.max ?? EMAIL_IP_LIMIT_MAX,
+    emailIpRateLimit?.windowMs ?? EMAIL_LIMIT_WINDOW_MS,
+  );
+  const emailAddrLimiter = new SlidingWindowRateLimiter(
+    emailRateLimit?.max ?? EMAIL_ADDR_LIMIT_MAX,
+    emailRateLimit?.windowMs ?? EMAIL_LIMIT_WINDOW_MS,
   );
 
   const ceremonies = new Map<string, PendingCeremony>();
@@ -285,7 +348,7 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   const requireMember = (_req: Request, res: Response, next: NextFunction): void => {
     if (typeof res.locals.userId !== 'string') {
-      res.status(401).json({ error: 'Sign in with your passkey to do that. TwoTable is invite-only.' });
+      res.status(401).json({ error: 'Sign in with your passkey or join TwoTable to do that.' });
       return;
     }
     next();
@@ -324,11 +387,19 @@ export function createApp(options: CreateAppOptions): express.Express {
   };
 
   const accountView = (userId: unknown): WallUser => {
+    if (typeof userId === 'string') {
+      maybePromoteAccount(db, userId, now(), probationAgeMs);
+    }
     const account = typeof userId === 'string' ? getAccount(db, userId) : null;
     if (!account) {
       return { signedIn: false, displayName: null, invitesLeft: 0 };
     }
-    return { signedIn: true, displayName: account.displayName, invitesLeft: account.invitesLeft };
+    return {
+      signedIn: true,
+      displayName: account.displayName,
+      invitesLeft: account.invitesLeft,
+      trustTier: account.trustTier,
+    };
   };
 
   const signIn = (res: Response, userId: string): void => {
@@ -380,16 +451,133 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.status(201).json({ code, invitesLeft: accountView(userId).invitesLeft });
   });
 
-  // ---------- passkeys: join with an invite ----------
+  // ---------- self-serve email signup ----------
+
+  const SIGNUP_DISABLED_ERROR =
+    'Self-serve signup is temporarily paused. If you have an invite code from a member, you can still redeem it.';
+
+  app.get('/api/auth/signup/status', (_req: Request, res: Response) => {
+    res.json({ enabled: isSelfServeEnabled() });
+  });
+
+  app.post('/api/auth/signup/start', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!isSelfServeEnabled()) {
+        res.status(503).json({ error: SIGNUP_DISABLED_ERROR, code: 'SIGNUP_DISABLED' });
+        return;
+      }
+
+      const ipVerdict = emailIpLimiter.check(clientIp(req), now());
+      if (!ipVerdict.allowed) {
+        tooMany(res, ipVerdict.retryAfterSeconds, 'verification emails from this network');
+        return;
+      }
+
+      const parsedEmail = validateEmail(bodyOf(req).email);
+      if (!parsedEmail.ok) {
+        res.status(400).json({ error: parsedEmail.error });
+        return;
+      }
+
+      const emailHash = hashEmail(parsedEmail.value);
+      const emailVerdict = emailAddrLimiter.check(emailHash, now());
+      if (!emailVerdict.allowed) {
+        tooMany(res, emailVerdict.retryAfterSeconds, 'verification emails to this address');
+        return;
+      }
+
+      if (emailAlreadyRegistered(db, emailHash)) {
+        res.status(409).json({ error: 'An account with this email already exists. Sign in with your passkey instead.' });
+        return;
+      }
+
+      const created = createEmailVerification(db, emailHash, now());
+      const relyingParty = relyingPartyFor(req);
+      const magicLink = `${relyingParty.origin}/signup?token=${encodeURIComponent(created.magicToken)}`;
+      await emailSender.sendVerificationEmail({
+        to: parsedEmail.value,
+        code: created.code,
+        magicLink,
+        expiresInMinutes: Math.round(VERIFICATION_CODE_TTL_MS / 60_000),
+      });
+
+      res.status(200).json({
+        verificationId: created.verificationId,
+        expiresInSeconds: Math.floor(VERIFICATION_CODE_TTL_MS / 1000),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/auth/signup/verify-email', guardAuth, (req: Request, res: Response) => {
+    if (!isSelfServeEnabled()) {
+      res.status(503).json({ error: SIGNUP_DISABLED_ERROR, code: 'SIGNUP_DISABLED' });
+      return;
+    }
+
+    const body = bodyOf(req);
+    const result =
+      typeof body.token === 'string' && body.token.trim().length > 0
+        ? verifyEmailMagicToken(db, body.token, now())
+        : verifyEmailCode(db, body.verificationId, body.code, now());
+
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+
+    res.status(200).json({
+      signupToken: result.value.signupToken,
+      expiresInSeconds: Math.floor(SIGNUP_TOKEN_TTL_MS / 1000),
+    });
+  });
+
+  // ---------- passkeys: join with an invite or verified email ----------
 
   app.post('/api/auth/register/options', guardAuth, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const body = bodyOf(req);
-      const inviteCode = normalizeInviteCode(body.inviteCode);
-      if (!inviteCode || !lookupInvite(db, inviteCode).valid) {
-        res.status(400).json({ error: 'This invite link has already been used or does not exist.' });
+      const hasInvite = body.inviteCode !== undefined && body.inviteCode !== null && body.inviteCode !== '';
+      const hasSignupToken = body.signupToken !== undefined && body.signupToken !== null && body.signupToken !== '';
+
+      if (hasInvite && hasSignupToken) {
+        res.status(400).json({ error: 'Provide either an invite code or a verified signup token, not both.' });
         return;
       }
+
+      let inviteCode: string | undefined;
+      let signupTokenHash: string | undefined;
+      let emailHash: string | undefined;
+
+      if (hasInvite) {
+        const normalized = normalizeInviteCode(body.inviteCode);
+        if (!normalized || !lookupInvite(db, normalized).valid) {
+          res.status(400).json({ error: 'This invite link has already been used or does not exist.' });
+          return;
+        }
+        inviteCode = normalized;
+      } else if (hasSignupToken) {
+        if (!isSelfServeEnabled()) {
+          res.status(503).json({ error: SIGNUP_DISABLED_ERROR, code: 'SIGNUP_DISABLED' });
+          return;
+        }
+        const verified = lookupSignupToken(db, body.signupToken, now());
+        if (!verified) {
+          res.status(400).json({ error: 'Your email verification has expired. Please verify your email again.' });
+          return;
+        }
+        if (emailAlreadyRegistered(db, verified.emailHash)) {
+          res.status(409).json({ error: 'An account with this email already exists. Sign in with your passkey instead.' });
+          return;
+        }
+        signupTokenHash = verified.signupTokenHash;
+        emailHash = verified.emailHash;
+      } else {
+        res.status(400).json({ error: 'An invite code or verified email is required to join.' });
+        return;
+      }
+
       const displayName = validateDisplayName(body.displayName);
       if (!displayName.ok) {
         res.status(400).json({ error: displayName.error });
@@ -415,6 +603,8 @@ export function createApp(options: CreateAppOptions): express.Express {
         userId,
         displayName: displayName.value,
         inviteCode,
+        signupTokenHash,
+        emailHash,
       });
       res.json({ ceremonyId, options: ceremony.options });
     } catch (error) {
@@ -426,7 +616,12 @@ export function createApp(options: CreateAppOptions): express.Express {
     try {
       const body = bodyOf(req);
       const ceremony = takeCeremony(body.ceremonyId, 'register');
-      if (!ceremony || !ceremony.userId || !ceremony.displayName || !ceremony.inviteCode) {
+      if (
+        !ceremony ||
+        !ceremony.userId ||
+        !ceremony.displayName ||
+        (!ceremony.inviteCode && (!ceremony.signupTokenHash || !ceremony.emailHash))
+      ) {
         res.status(400).json({ error: 'That took too long. Please try again.' });
         return;
       }
@@ -443,20 +638,44 @@ export function createApp(options: CreateAppOptions): express.Express {
         res.status(409).json({ error: 'That passkey is already registered. Sign in instead.' });
         return;
       }
-      const joined = registerAccount(
-        db,
-        {
-          userId: ceremony.userId,
-          displayName: ceremony.displayName,
-          inviteCode: ceremony.inviteCode,
-          credential,
-        },
-        now(),
-      );
-      if (!joined) {
-        res.status(409).json({ error: 'This invite link was just used by someone else.' });
-        return;
+
+      if (ceremony.inviteCode) {
+        const joined = registerAccount(
+          db,
+          {
+            userId: ceremony.userId,
+            displayName: ceremony.displayName,
+            inviteCode: ceremony.inviteCode,
+            credential,
+          },
+          now(),
+        );
+        if (!joined) {
+          res.status(409).json({ error: 'This invite link was just used by someone else.' });
+          return;
+        }
+      } else {
+        const outcome = registerSelfServeAccount(
+          db,
+          {
+            userId: ceremony.userId,
+            displayName: ceremony.displayName,
+            emailHash: ceremony.emailHash!,
+            signupTokenHash: ceremony.signupTokenHash!,
+            credential,
+          },
+          now(),
+        );
+        if (outcome === 'email_taken') {
+          res.status(409).json({ error: 'An account with this email already exists. Sign in with your passkey instead.' });
+          return;
+        }
+        if (outcome === 'token_used') {
+          res.status(409).json({ error: 'Your email verification was already used or expired. Please start again.' });
+          return;
+        }
       }
+
       signIn(res, ceremony.userId);
       res.status(201).json(accountView(ceremony.userId));
     } catch (error) {
@@ -493,7 +712,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       const credentialId = credentialIdOf(body.response);
       const stored = credentialId ? findCredential(db, credentialId) : null;
       if (!stored) {
-        res.status(401).json({ error: 'This passkey is not a TwoTable member. You need an invite to join.' });
+        res.status(401).json({ error: 'This passkey is not registered on TwoTable. Join with your email or an invite code.' });
         return;
       }
       const verified = await passkeys.verifyAuthentication({
@@ -534,17 +753,37 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   app.post('/api/prompts', requireMember, guardWrites, (req: Request, res: Response) => {
     const userId = String(res.locals.userId);
+    const currentNow = now();
+    maybePromoteAccount(db, userId, currentNow, probationAgeMs);
+    const account = getAccount(db, userId);
+    if (!account) {
+      res.status(401).json({ error: 'Sign in with your passkey or join TwoTable to do that.' });
+      return;
+    }
     const parsed = validatePost(bodyOf(req), 'prompt');
     if (!parsed.ok) {
       res.status(400).json({ error: parsed.error });
       return;
     }
-    const prompt: WallPrompt = createPrompt(db, { userId, ...parsed.value }, now());
+    if (account.trustTier === 'probationary') {
+      res.status(403).json({
+        error: 'New accounts can answer prompts right away. Asking new questions unlocks after your probationary period.',
+      });
+      return;
+    }
+    const prompt: WallPrompt = createPrompt(db, { userId, ...parsed.value }, currentNow);
     res.status(201).json({ prompt });
   });
 
   app.post('/api/prompts/:id/answers', requireMember, guardWrites, (req: Request, res: Response) => {
     const userId = String(res.locals.userId);
+    const currentNow = now();
+    maybePromoteAccount(db, userId, currentNow, probationAgeMs);
+    const account = getAccount(db, userId);
+    if (!account) {
+      res.status(401).json({ error: 'Sign in with your passkey or join TwoTable to do that.' });
+      return;
+    }
     const promptId = validatePromptId(req.params.id);
     if (!promptId.ok) {
       res.status(404).json({ error: 'Prompt not found.' });
@@ -555,10 +794,19 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(400).json({ error: parsed.error });
       return;
     }
+    if (account.trustTier === 'probationary') {
+      const recentAnswers = countRecentAnswers(db, userId, currentNow - PROBATIONARY_POST_WINDOW_MS);
+      if (recentAnswers >= probationaryDailyAnswerLimit) {
+        res.status(429).json({
+          error: `New accounts can post up to ${probationaryDailyAnswerLimit} answers per day. Come back tomorrow to write more.`,
+        });
+        return;
+      }
+    }
     const answer: WallAnswer | null = createAnswer(
       db,
       { userId, promptId: promptId.value, ...parsed.value },
-      now(),
+      currentNow,
     );
     if (!answer) {
       res.status(404).json({ error: 'Prompt not found.' });

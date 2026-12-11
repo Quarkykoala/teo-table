@@ -78,6 +78,22 @@ CREATE TABLE IF NOT EXISTS invites (
   FOREIGN KEY (used_by) REFERENCES users(id)
 );
 
+-- Time-limited email verification codes / magic links for self-serve signup.
+-- Raw email addresses are never stored; only SHA-256 hashes of normalized emails and secrets.
+CREATE TABLE IF NOT EXISTS email_verifications (
+  id TEXT PRIMARY KEY,
+  email_hash TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  magic_token_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  verified_at INTEGER,
+  signup_token_hash TEXT,
+  signup_token_expires_at INTEGER,
+  used_at INTEGER
+);
+
 CREATE INDEX IF NOT EXISTS idx_prompts_user ON prompts(user_id);
 CREATE INDEX IF NOT EXISTS idx_credentials_user ON credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -85,6 +101,8 @@ CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id);
 CREATE INDEX IF NOT EXISTS idx_answers_prompt ON answers(prompt_id, id);
 CREATE INDEX IF NOT EXISTS idx_answers_user ON answers(user_id);
 CREATE INDEX IF NOT EXISTS idx_reports_item ON reports(item_type, item_id);
+CREATE INDEX IF NOT EXISTS idx_email_verifications_magic ON email_verifications(magic_token_hash);
+CREATE INDEX IF NOT EXISTS idx_email_verifications_signup ON email_verifications(signup_token_hash);
 `;
 
 export function createDatabase(filename: string): DatabaseSync {
@@ -105,6 +123,9 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['users', 'invited_by', 'TEXT'],
   ['users', 'banned_at', 'INTEGER'],
   ['users', 'invite_quota', 'INTEGER NOT NULL DEFAULT 5'],
+  // Self-serve accounts: probationary vs vouched tier, and hashed email (never exposed).
+  ['users', 'trust_tier', "TEXT NOT NULL DEFAULT 'vouched'"],
+  ['users', 'email_hash', 'TEXT'],
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -116,6 +137,9 @@ export function migrate(db: DatabaseSync): void {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
     }
   }
+  db.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_hash ON users(email_hash) WHERE email_hash IS NOT NULL',
+  );
 }
 
 export function seedIfEmpty(db: DatabaseSync, now = Date.now()): boolean {

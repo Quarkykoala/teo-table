@@ -9,6 +9,7 @@ import { JoinPage } from './components/JoinPage';
 import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
+import { SignupPage } from './components/SignupPage';
 import { SketchHero } from './components/SketchHero';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
@@ -29,11 +30,14 @@ function readLocation(): Location {
   if (join) {
     return { route: 'join', inviteCode: decodeURIComponent(join[1]) };
   }
+  if (/^\/signup\/?$/.test(window.location.pathname)) {
+    return { route: 'signup', inviteCode: null };
+  }
   const path = window.location.hash.replace(/^#/, '').replace(/\/+$/, '');
   return { route: path === '/me' ? 'me' : 'wall', inviteCode: null };
 }
 
-/** Leave /join/CODE for the wall without a reload, so the invite link is not left in the bar. */
+/** Leave /join/CODE or /signup for the wall without a reload. */
 function goToWall(): void {
   window.history.replaceState(null, '', '/#/');
 }
@@ -63,6 +67,7 @@ export default function App() {
   const [location, setLocation] = useState<Location>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [showCodeEntry, setShowCodeEntry] = useState(false);
   const [me, setMe] = useState<WallUser | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [nameSkipped, setNameSkipped] = useState(false);
@@ -215,6 +220,12 @@ export default function App() {
     }
   };
 
+  const goToSignup = (): void => {
+    window.history.pushState(null, '', '/signup');
+    setLocation({ route: 'signup', inviteCode: null });
+    window.scrollTo(0, 0);
+  };
+
   const handleJoined = (user: WallUser): void => {
     goToWall();
     setLocation({ route: 'wall', inviteCode: null });
@@ -245,6 +256,8 @@ export default function App() {
       <main className="wall-main">
         {route === 'join' && location.inviteCode ? (
           <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
+        ) : route === 'signup' ? (
+          <SignupPage me={me} onJoined={handleJoined} />
         ) : route === 'me' ? (
           <>
             {signedIn && me && !me.displayName && !nameSkipped ? (
@@ -255,7 +268,7 @@ export default function App() {
                 />
               </div>
             ) : null}
-            <MePage onSignOut={() => void handleSignOut()} />
+            <MePage trustTier={me?.trustTier} onSignOut={() => void handleSignOut()} />
           </>
         ) : (
           <>
@@ -266,21 +279,39 @@ export default function App() {
                 Ask the table something—<em>and hear real people answer.</em>
               </h1>
               <p className="wall-lede animate-editorial-up stagger-3">
-                Anyone can read the wall. To ask or answer you need an invite from a member, so every
-                voice here belongs to a real person someone vouched for.
+                Anyone can read the wall. Verify your email and create a passkey to ask questions
+                and answer in your own words.
               </p>
               <div className="sketch-hero-actions animate-editorial-up stagger-4">
-                <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={signingIn}>
+                <button type="button" className="button-primary" onClick={goToSignup}>
+                  Join TwoTable
+                </button>
+                <button type="button" className="button-secondary" onClick={() => void handleSignIn()} disabled={signingIn}>
                   <KeyRound className="button-icon" aria-hidden="true" />
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                 </button>
-                <CodeEntry />
                 {signInError ? (
                   <p className="form-error" role="alert">
                     {signInError}
                   </p>
                 ) : null}
               </div>
+              <p className="hero-invite-prompt animate-editorial-up stagger-4">
+                Have an invite code?{' '}
+                <button
+                  type="button"
+                  className="hero-inline-link"
+                  aria-expanded={showCodeEntry}
+                  onClick={() => setShowCodeEntry((open) => !open)}
+                >
+                  Redeem it here
+                </button>
+              </p>
+              {showCodeEntry ? (
+                <div className="hero-code-entry">
+                  <CodeEntry />
+                </div>
+              ) : null}
             </SketchHero>
           ) : null}
           <div className="wall-column">
@@ -309,7 +340,18 @@ export default function App() {
               <NamePrompt onSaved={handleNameSaved} onSkip={() => setNameSkipped(true)} />
             ) : null}
 
-            {signedIn ? <Composer onPosted={handlePromptPosted} /> : null}
+            {signedIn && me?.trustTier === 'probationary' ? (
+              <section className="box probation-notice" aria-label="New account status">
+                <div className="box-body">
+                  <p className="help-text">
+                    Welcome to TwoTable. You can answer up to 5 prompts a day right away—asking new
+                    questions and sharing member invites unlock once your account settles in.
+                  </p>
+                </div>
+              </section>
+            ) : signedIn ? (
+              <Composer onPosted={handlePromptPosted} />
+            ) : null}
 
             {feedStatus === 'loading' ? (
               <div className="state-note" role="status">

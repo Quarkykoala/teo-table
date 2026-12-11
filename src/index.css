@@ -1201,3 +1201,51 @@
     display: none;
   }
 }
+
+/* --- self-serve signup & hero invite link -------------------------------- */
+
+.hero-invite-prompt {
+  margin: 1rem 0 0;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.hero-inline-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: color 150ms;
+}
+
+.hero-inline-link:hover {
+  color: var(--color-ink);
+}
+
+.hero-code-entry {
+  margin-top: 0.75rem;
+}
+
+.signup-code-input {
+  max-width: 12rem;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  letter-spacing: 0.2em;
+  text-align: center;
+}
+
+.signup-secondary-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.probation-notice .help-text {
+  margin-bottom: 0;
+}

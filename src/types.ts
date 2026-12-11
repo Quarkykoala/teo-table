@@ -1,10 +1,13 @@
 /** Shared API + UI types for The Wall. */
 
+export type TrustTier = 'probationary' | 'vouched';
+
 /** Who is looking: a signed-in member, or a reader. Reading the wall needs no account. */
 export interface WallUser {
   signedIn: boolean;
   displayName: string | null;
   invitesLeft: number;
+  trustTier?: TrustTier;
 }
 
 export interface InviteView {

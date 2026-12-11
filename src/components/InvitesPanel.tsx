@@ -3,7 +3,7 @@
 import { Check, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { errorMessage, listMyInvites } from '../api';
-import type { InviteView } from '../types';
+import type { InviteView, TrustTier } from '../types';
 import { formatRelativeTime } from '../utils/time';
 
 export function inviteLink(code: string): string {
@@ -34,7 +34,11 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-export function InvitesPanel() {
+interface InvitesPanelProps {
+  trustTier?: TrustTier;
+}
+
+export function InvitesPanel({ trustTier }: InvitesPanelProps) {
   const [invites, setInvites] = useState<InviteView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +68,7 @@ export function InvitesPanel() {
   }, []);
 
   const unused = invites.filter((invite) => invite.joinedName === null).length;
+  const isProbationary = trustTier === 'probationary' && invites.length === 0;
 
   return (
     <section className="box invites" aria-labelledby="invites-heading">
@@ -71,11 +76,20 @@ export function InvitesPanel() {
         Invite people
       </h2>
       <div className="box-body">
-        <p className="help-text">
-          Share a code with someone you know is real. They type it in on the home page (or open the
-          link), pick a name and make a passkey. Each code lets one person in. If someone you invite
-          spams the wall, the people they invited can be removed too.
-        </p>
+        {isProbationary ? (
+          <p className="help-text">
+            Anyone can join TwoTable by verifying their email, while member invites let friends skip
+            email verification and start with full posting privileges. You&rsquo;ll receive 5
+            vouched invite codes once your account completes its probationary period.
+          </p>
+        ) : (
+          <p className="help-text">
+            Anyone can join with email verification, or you can share a vouched code with someone
+            you know is real so they skip email verification and start with full posting privileges.
+            Each code lets one person in. If someone you vouch for spams the wall, the people they
+            invited can be removed too.
+          </p>
+        )}
 
         {!loading && invites.length > 0 ? (
           <ul className="invite-list">
@@ -101,7 +115,13 @@ export function InvitesPanel() {
         ) : null}
 
         <p className="gate-note">
-          {loading ? 'Loading…' : unused === 1 ? '1 code left to share' : `${unused} codes left to share`}
+          {loading
+            ? 'Loading…'
+            : isProbationary
+              ? '0 codes left to share (unlocks after probation)'
+              : unused === 1
+                ? '1 code left to share'
+                : `${unused} codes left to share`}
         </p>
         {error ? (
           <p className="form-error" role="alert">

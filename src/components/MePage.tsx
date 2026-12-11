@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { errorMessage, getMyPosts } from '../api';
-import type { MePosts } from '../types';
+import type { MePosts, TrustTier } from '../types';
 import { formatCraft, formatFullTime, formatRelativeTime } from '../utils/time';
 import { InvitesPanel } from './InvitesPanel';
 import { answerCountLabel } from './PromptCard';
@@ -10,10 +10,11 @@ import { answerCountLabel } from './PromptCard';
 type Status = 'loading' | 'ready' | 'error';
 
 interface MePageProps {
+  trustTier?: TrustTier;
   onSignOut: () => void;
 }
 
-export function MePage({ onSignOut }: MePageProps) {
+export function MePage({ trustTier, onSignOut }: MePageProps) {
   const [posts, setPosts] = useState<MePosts>({ prompts: [], answers: [] });
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +46,7 @@ export function MePage({ onSignOut }: MePageProps) {
         Everything you have written on the wall, including anonymous posts. Only you can see this page.
       </p>
 
-      <InvitesPanel />
+      <InvitesPanel trustTier={trustTier} />
 
       {status === 'loading' ? (
         <div className="state-note" role="status">

@@ -1,6 +1,6 @@
 /** TwoTable top bar: serif wordmark, tagline, then your name and nav, or Sign in for readers. */
 
-export type WallRoute = 'wall' | 'me' | 'join';
+export type WallRoute = 'wall' | 'me' | 'join' | 'signup';
 
 interface HeaderProps {
   route: WallRoute;

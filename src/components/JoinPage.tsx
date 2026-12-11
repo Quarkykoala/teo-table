@@ -94,8 +94,8 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
           )}
         </h1>
         <p className="wall-lede animate-editorial-up stagger-3">
-          TwoTable is a wall of questions answered by real people. Members get in by invitation, so
-          everyone here was vouched for by someone.
+          TwoTable is a wall of questions answered by real people. An invite from a member lets you
+          skip email verification and start with full posting privileges right away.
         </p>
 
       {status === 'checking' ? (
@@ -107,8 +107,15 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       {status === 'invalid' ? (
         <div className="state-note state-error" role="alert">
           <p>
-            This invite link has already been used or no longer works. Ask whoever sent it for a new
-            one. You can still <a href="/#/">read the wall</a>.
+            This invite link has already been used or no longer works. You can{' '}
+            <a className="hero-inline-link" href="/signup">
+              join with your email instead
+            </a>
+            , ask whoever sent it for a new one, or{' '}
+            <a className="hero-inline-link" href="/#/">
+              read the wall
+            </a>
+            .
           </p>
         </div>
       ) : null}

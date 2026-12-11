@@ -166,11 +166,42 @@ export function createInvite(): Promise<{ code: string; invitesLeft: number }> {
   return request<{ code: string; invitesLeft: number }>('/api/invites', { method: 'POST', body: '{}' });
 }
 
+/** Self-serve email verification and passkey registration. */
+export function getSignupStatus(): Promise<{ enabled: boolean }> {
+  return request<{ enabled: boolean }>('/api/auth/signup/status');
+}
+
+export function startEmailSignup(email: string): Promise<{ verificationId: string; expiresInSeconds: number }> {
+  return request<{ verificationId: string; expiresInSeconds: number }>('/api/auth/signup/start', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function verifySignupEmail(
+  input: { verificationId: string; code: string } | { token: string },
+): Promise<{ signupToken: string; expiresInSeconds: number }> {
+  return request<{ signupToken: string; expiresInSeconds: number }>('/api/auth/signup/verify-email', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
 /** The start and finish of one passkey ceremony; the browser part lives in passkey.ts. */
 export function beginJoin(inviteCode: string, displayName: string): Promise<{ ceremonyId: string; options: unknown }> {
   return request('/api/auth/register/options', {
     method: 'POST',
     body: JSON.stringify({ inviteCode, displayName }),
+  });
+}
+
+export function beginSelfServeJoin(
+  signupToken: string,
+  displayName: string,
+): Promise<{ ceremonyId: string; options: unknown }> {
+  return request('/api/auth/register/options', {
+    method: 'POST',
+    body: JSON.stringify({ signupToken, displayName }),
   });
 }
 

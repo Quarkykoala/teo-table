@@ -84,7 +84,7 @@ test('readers can read but every write needs a signed-in member', async () => {
     ] as const) {
       const response = await call<{ error: string }>(ctx, method, path, { body });
       assert.equal(response.status, 401, `${method} ${path}`);
-      assert.match(response.body.error, /invite-only/);
+      assert.match(response.body.error, /passkey|join/i);
     }
   });
 });
@@ -110,7 +110,7 @@ test('an invite gets exactly one person in, even when two race for it', async ()
       body: { ceremonyId: first.body.ceremonyId, response: fakeResponse('race-1', first.body.options) },
     });
     assert.equal(firstDone.status, 201);
-    assert.deepEqual(firstDone.body, { signedIn: true, displayName: 'First', invitesLeft: 5 });
+    assert.deepEqual(firstDone.body, { signedIn: true, displayName: 'First', invitesLeft: 5, trustTier: 'vouched' });
 
     const secondDone = await call<{ error: string }>(ctx, 'POST', '/api/auth/register/verify', {
       body: { ceremonyId: second.body.ceremonyId, response: fakeResponse('race-2', second.body.options) },
@@ -206,7 +206,7 @@ test('signing out, then back in with the passkey', async () => {
       body: { ceremonyId: started.body.ceremonyId, response: fakeResponse('never-registered', started.body.options) },
     });
     assert.equal(unknown.status, 401);
-    assert.match(unknown.body.error, /invite/);
+    assert.match(unknown.body.error, /email|invite/i);
 
     const again = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/signin/options');
     const wrongChallenge = await call(ctx, 'POST', '/api/auth/signin/verify', {
@@ -219,7 +219,7 @@ test('signing out, then back in with the passkey', async () => {
       body: { ceremonyId: fresh.body.ceremonyId, response: fakeResponse(ada.credentialId, fresh.body.options) },
     });
     assert.equal(signedIn.status, 200);
-    assert.deepEqual(signedIn.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5 });
+    assert.deepEqual(signedIn.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5, trustTier: 'vouched' });
     const cookie = (signedIn.setCookie ?? '').split(';')[0];
     const posted = await call(ctx, 'POST', '/api/prompts', { cookie, body: typedPost('Back again, who missed me?') });
     assert.equal(posted.status, 201);

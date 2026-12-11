@@ -20,7 +20,7 @@
 import 'dotenv/config';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
-import { banUser, createRootInvites, inviteBranch, unbanUser } from '../src/server/accounts.ts';
+import { banUser, createRootInvites, inviteBranch, promoteUser, unbanUser } from '../src/server/accounts.ts';
 import { migrate } from '../src/server/db.ts';
 
 type ItemType = 'prompt' | 'answer';
@@ -147,21 +147,26 @@ interface MemberRow {
   inviterName: string | null;
   banned: number | null;
   createdAt: number;
+  trustTier: string;
 }
 
 function memberRow(userId: string): MemberRow | undefined {
   return db
     .prepare(
       `SELECT u.id, u.display_name AS name, u.invited_by AS invitedBy, i.display_name AS inviterName,
-              u.banned_at AS banned, u.created_at AS createdAt
+              u.banned_at AS banned, u.created_at AS createdAt, u.trust_tier AS trustTier
          FROM users u LEFT JOIN users i ON i.id = u.invited_by WHERE u.id = ?`,
     )
     .get(userId) as MemberRow | undefined;
 }
 
 function describe(row: MemberRow): string {
-  const inviter = row.invitedBy ? `invited by ${row.inviterName ?? 'Someone'} (${row.invitedBy})` : 'operator invite / pre-launch';
-  return `${row.name ?? '(no name)'}  ${row.id}  ${inviter}${row.banned ? '  BANNED' : ''}`;
+  const origin = row.invitedBy
+    ? `invited by ${row.inviterName ?? 'Someone'} (${row.invitedBy})`
+    : row.trustTier === 'probationary'
+      ? 'self-serve (probationary)'
+      : 'operator invite / vouched';
+  return `${row.name ?? '(no name)'}  ${row.id}  ${origin}${row.banned ? '  BANNED' : ''}`;
 }
 
 function requireUser(): MemberRow {
@@ -237,6 +242,15 @@ function unban(): void {
   console.log(`Unbanned ${row.name ?? row.id}. They can sign in with their passkey again.`);
 }
 
+function promote(): void {
+  const row = requireUser();
+  if (promoteUser(db, row.id)) {
+    console.log(`Promoted ${row.name ?? row.id} to vouched member with full posting and invite privileges.`);
+  } else {
+    console.log(`${row.name ?? row.id} is already vouched or banned.`);
+  }
+}
+
 switch (command) {
   case 'reported':
     listReported();
@@ -265,11 +279,14 @@ switch (command) {
   case 'unban':
     unban();
     break;
+  case 'promote':
+    promote();
+    break;
   default:
     console.log(
       [
         'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
-        '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
+        '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId> | promote <userId>',
       ].join('\n'),
     );
     process.exit(command ? 1 : 0);
