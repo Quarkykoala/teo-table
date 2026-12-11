@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import type { Server } from 'node:http';
+import http, { type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { createRootInvites } from './accounts.ts';
@@ -50,6 +50,44 @@ function typedPost(text: string): Record<string, unknown> {
 
 function countUsers(db: Db): number {
   return (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+}
+
+interface RawHttpResponse {
+  status: number;
+  headers: IncomingHttpHeaders;
+  body: string;
+}
+
+function rawRequest(
+  baseUrl: string,
+  path: string,
+  options: { method?: string; headers?: Record<string, string> } = {},
+): Promise<RawHttpResponse> {
+  const { hostname, port } = new URL(baseUrl);
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname,
+        port,
+        path,
+        method: options.method ?? 'GET',
+        headers: options.headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 test('production sends a Secure session cookie and security headers', async () => {
@@ -146,5 +184,78 @@ test('guessing invite codes is rate limited', async () => {
     }
     const blocked = await fetch(`${baseUrl}/api/invites/ABCDEFGHJK`);
     assert.equal(blocked.status, 429);
+  });
+});
+
+test('www host redirects permanently to canonical apex origin with path, query, and HSTS preserved', async () => {
+  await withServer({ production: true, origin: 'https://curiousdates.com' }, async (baseUrl) => {
+    const rootGet = await rawRequest(baseUrl, '/', {
+      method: 'GET',
+      headers: { Host: 'www.curiousdates.com' },
+    });
+    assert.equal(rootGet.status, 301);
+    assert.equal(rootGet.headers.location, 'https://curiousdates.com/');
+    assert.equal(rootGet.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    const rootHead = await rawRequest(baseUrl, '/', {
+      method: 'HEAD',
+      headers: { Host: 'www.curiousdates.com' },
+    });
+    assert.equal(rootHead.status, 301);
+    assert.equal(rootHead.headers.location, 'https://curiousdates.com/');
+    assert.equal(rootHead.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    const queryHead = await rawRequest(baseUrl, '/test?a=1', {
+      method: 'HEAD',
+      headers: { Host: 'www.curiousdates.com' },
+    });
+    assert.equal(queryHead.status, 301);
+    assert.equal(queryHead.headers.location, 'https://curiousdates.com/test?a=1');
+    assert.equal(queryHead.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    const wallGet = await rawRequest(baseUrl, '/wall?limit=20', {
+      method: 'GET',
+      headers: { Host: 'WWW.CURIOUSDATES.COM:443' },
+    });
+    assert.equal(wallGet.status, 301);
+    assert.equal(wallGet.headers.location, 'https://curiousdates.com/wall?limit=20');
+
+    const apiPost = await rawRequest(baseUrl, '/api/auth/signout', {
+      method: 'POST',
+      headers: { Host: 'www.curiousdates.com' },
+    });
+    assert.equal(apiPost.status, 308);
+    assert.equal(apiPost.headers.location, 'https://curiousdates.com/api/auth/signout');
+    assert.equal(apiPost.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+  });
+});
+
+test('canonical apex host and other non-www hosts are not redirected (no redirect loop)', async () => {
+  await withServer({ production: true, origin: 'https://curiousdates.com' }, async (baseUrl) => {
+    const apex = await rawRequest(baseUrl, '/api/health', {
+      method: 'GET',
+      headers: { Host: 'curiousdates.com' },
+    });
+    assert.equal(apex.status, 200);
+    assert.equal(apex.headers.location, undefined);
+    assert.equal(apex.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    const railwayTemp = await rawRequest(baseUrl, '/api/health', {
+      method: 'GET',
+      headers: { Host: 'twotable-production.up.railway.app' },
+    });
+    assert.equal(railwayTemp.status, 200);
+    assert.equal(railwayTemp.headers.location, undefined);
+  });
+});
+
+test('origin already starting with www does not cause a redirect loop', async () => {
+  await withServer({ production: true, origin: 'https://www.curiousdates.com' }, async (baseUrl) => {
+    const response = await rawRequest(baseUrl, '/api/health', {
+      method: 'GET',
+      headers: { Host: 'www.curiousdates.com' },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.location, undefined);
   });
 });
