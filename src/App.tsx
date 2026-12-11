@@ -1,6 +1,6 @@
 /** The Wall: one shared, reverse-chronological feed of human prompts and answers. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { errorMessage, getMe, getWall, signOut } from './api';
 import { CodeEntry } from './components/CodeEntry';
 import { Composer } from './components/Composer';
@@ -12,7 +12,8 @@ import { PromptCard } from './components/PromptCard';
 import { SketchHero } from './components/SketchHero';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
-import type { WallAnswer, WallPrompt, WallUser } from './types';
+import type { WallAnswer, WallPrompt, WallSort, WallUser } from './types';
+import { applyPostedAnswer, parseWallSortParam } from './utils/wallState';
 
 const WALL_PAGE_SIZE = 20;
 
@@ -33,22 +34,19 @@ function readLocation(): Location {
   return { route: path === '/me' ? 'me' : 'wall', inviteCode: null };
 }
 
+function readSortFromSearch(): WallSort {
+  return parseWallSortParam(new URLSearchParams(window.location.search).get('sort'));
+}
+
+function writeSortToUrl(sort: WallSort): void {
+  const url = new URL(window.location.href);
+  url.searchParams.set('sort', sort);
+  window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
 /** Leave /join/CODE for the wall without a reload, so the invite link is not left in the bar. */
 function goToWall(): void {
   window.history.replaceState(null, '', '/#/');
-}
-
-function answersOf(prompt: WallPrompt): WallAnswer[] {
-  return Array.isArray(prompt.answers) ? prompt.answers : [];
-}
-
-function withAnswer(prompt: WallPrompt, answer: WallAnswer): WallPrompt {
-  const answers = answersOf(prompt);
-  if (answers.some((existing) => existing.id === answer.id)) {
-    return prompt;
-  }
-  const answerCount = typeof prompt.answerCount === 'number' ? prompt.answerCount : answers.length;
-  return { ...prompt, answers: [...answers, answer], answerCount: answerCount + 1 };
 }
 
 function isUsablePrompt(value: WallPrompt | null): value is WallPrompt {
@@ -68,31 +66,46 @@ export default function App() {
   const [nameSkipped, setNameSkipped] = useState(false);
 
   const [prompts, setPrompts] = useState<WallPrompt[]>([]);
+  const [sort, setSort] = useState<WallSort>(readSortFromSearch);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('loading');
   const [feedError, setFeedError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
+  const wallRequestIdRef = useRef(0);
 
-  const loadWall = async (showLoading: boolean): Promise<void> => {
+  const loadWall = async (showLoading: boolean, targetSort: WallSort = sort): Promise<void> => {
+    const requestId = ++wallRequestIdRef.current;
     if (showLoading) {
       setFeedStatus('loading');
     }
     setFeedError(null);
+    setOlderError(null);
 
     try {
-      const page = await getWall(null, WALL_PAGE_SIZE);
+      const page = await getWall({ sort: targetSort, limit: WALL_PAGE_SIZE });
+      if (requestId !== wallRequestIdRef.current) {
+        return;
+      }
       setPrompts(page.prompts);
       setNextBefore(page.nextBefore);
+      setNextCursor(page.nextCursor);
       setFeedStatus('ready');
     } catch (err) {
+      if (requestId !== wallRequestIdRef.current) {
+        return;
+      }
       setFeedError(errorMessage(err));
       setFeedStatus(showLoading ? 'error' : 'ready');
     }
   };
 
   useEffect(() => {
-    const handleChange = (): void => setLocation(readLocation());
+    const handleChange = (): void => {
+      setLocation(readLocation());
+      setSort(readSortFromSearch());
+    };
     window.addEventListener('hashchange', handleChange);
     window.addEventListener('popstate', handleChange);
     return () => {
@@ -121,30 +134,58 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // The wall is loaded once on mount; later refreshes go through the handlers below.
-    void loadWall(true);
-  }, []);
+    // Load the wall on mount and whenever the active sort mode changes.
+    setNextBefore(null);
+    setNextCursor(null);
+    setLoadingOlder(false);
+    void loadWall(true, sort);
+  }, [sort]);
+
+  const handleSortChange = (nextSort: WallSort): void => {
+    if (nextSort === sort) {
+      return;
+    }
+    writeSortToUrl(nextSort);
+    setSort(nextSort);
+  };
+
+  const hasOlderPage = nextCursor !== null || (sort === 'newest' && nextBefore !== null);
 
   const handleLoadOlder = async (): Promise<void> => {
-    if (nextBefore === null || loadingOlder) {
+    if (!hasOlderPage || loadingOlder) {
       return;
     }
 
+    const requestId = wallRequestIdRef.current;
     setLoadingOlder(true);
     setOlderError(null);
 
     try {
-      const page = await getWall(nextBefore, WALL_PAGE_SIZE);
+      const page = await getWall({
+        sort,
+        cursor: nextCursor,
+        before: sort === 'newest' ? nextBefore : null,
+        limit: WALL_PAGE_SIZE,
+      });
+      if (requestId !== wallRequestIdRef.current) {
+        return;
+      }
       setPrompts((previous) => {
         const known = new Set(previous.map((prompt) => prompt.id));
         const older = page.prompts.filter((prompt) => !known.has(prompt.id));
         return [...previous, ...older];
       });
       setNextBefore(page.nextBefore);
+      setNextCursor(page.nextCursor);
     } catch (err) {
+      if (requestId !== wallRequestIdRef.current) {
+        return;
+      }
       setOlderError(errorMessage(err));
     } finally {
-      setLoadingOlder(false);
+      if (requestId === wallRequestIdRef.current) {
+        setLoadingOlder(false);
+      }
     }
   };
 
@@ -167,9 +208,7 @@ export default function App() {
     }
 
     const posted: WallAnswer = answer;
-    setPrompts((previous) =>
-      previous.map((prompt) => (prompt.id === promptId ? withAnswer(prompt, posted) : prompt)),
-    );
+    setPrompts((previous) => applyPostedAnswer(previous, promptId, posted, sort));
   };
 
   const handleItemHidden = (): void => {
@@ -311,6 +350,32 @@ export default function App() {
 
             {signedIn ? <Composer onPosted={handlePromptPosted} /> : null}
 
+            <div className="wall-sort-bar">
+              <div className="wall-sort-tabs" role="tablist" aria-label="Sort prompts">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sort === 'activity'}
+                  className={sort === 'activity' ? 'wall-sort-tab is-active' : 'wall-sort-tab'}
+                  onClick={() => handleSortChange('activity')}
+                >
+                  Recent activity
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sort === 'newest'}
+                  className={sort === 'newest' ? 'wall-sort-tab is-active' : 'wall-sort-tab'}
+                  onClick={() => handleSortChange('newest')}
+                >
+                  Newest prompts
+                </button>
+              </div>
+              <p className="wall-sort-caption">
+                {sort === 'activity' ? 'Ordered by latest human answer' : 'Ordered by newest prompt'}
+              </p>
+            </div>
+
             {feedStatus === 'loading' ? (
               <div className="state-note" role="status">
                 Loading the wall…
@@ -352,7 +417,7 @@ export default function App() {
                 ))
               : null}
 
-            {feedStatus === 'ready' && nextBefore !== null ? (
+            {feedStatus === 'ready' && hasOlderPage ? (
               <div className="older-row">
                 <button
                   type="button"

@@ -565,6 +565,54 @@
   text-align: left;
 }
 
+/* --- sort bar ------------------------------------------------------------ */
+
+.wall-sort-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.wall-sort-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.wall-sort-tab {
+  position: relative;
+  padding: 0.375rem 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms, border-color 150ms;
+}
+
+.wall-sort-tab:hover {
+  color: var(--color-ink);
+}
+
+.wall-sort-tab.is-active {
+  color: var(--color-ink);
+  font-weight: 600;
+  border-bottom-color: var(--color-terracotta);
+}
+
+.wall-sort-caption {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-ink-subtle);
+}
+
 /* --- prompts ------------------------------------------------------------- */
 
 .prompt-body {
@@ -590,6 +638,11 @@
   font-size: 12px;
   color: var(--color-ink-subtle);
   font-variant-numeric: tabular-nums;
+}
+
+.prompt-activity {
+  color: var(--color-terracotta);
+  font-weight: 500;
 }
 
 .prompt-text {

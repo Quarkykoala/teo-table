@@ -1,4 +1,9 @@
-import type { PostInput, ReportItemType } from '../types.ts';
+import type { PostInput, ReportItemType, WallSort } from '../types.ts';
+
+export interface WallCursor {
+  lastActivityAt: number;
+  id: number;
+}
 
 export interface Valid<T> {
   ok: true;
@@ -226,6 +231,47 @@ export function parseBefore(raw: unknown): Result<number | undefined> {
     return invalid('before must be a positive integer.');
   }
   return { ok: true, value };
+}
+
+export function parseSort(raw: unknown): Result<WallSort | undefined> {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: undefined };
+  }
+  if (raw === 'activity' || raw === 'newest') {
+    return { ok: true, value: raw };
+  }
+  return invalid('sort must be "activity" or "newest".');
+}
+
+export function encodeWallCursor(lastActivityAt: number, id: number): string {
+  return Buffer.from(`${lastActivityAt}:${id}`, 'utf8').toString('base64url');
+}
+
+const CURSOR_PATTERN = /^(\d+):(\d+)$/;
+
+export function parseCursor(raw: unknown): Result<WallCursor | undefined> {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: undefined };
+  }
+  if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]+$/.test(raw)) {
+    return invalid('cursor is invalid.');
+  }
+  let decoded: string;
+  try {
+    decoded = Buffer.from(raw, 'base64url').toString('utf8');
+  } catch {
+    return invalid('cursor is invalid.');
+  }
+  const match = CURSOR_PATTERN.exec(decoded);
+  if (!match) {
+    return invalid('cursor is invalid.');
+  }
+  const lastActivityAt = Number(match[1]);
+  const id = Number(match[2]);
+  if (!Number.isSafeInteger(lastActivityAt) || lastActivityAt < 0 || !Number.isSafeInteger(id) || id < 1) {
+    return invalid('cursor is invalid.');
+  }
+  return { ok: true, value: { lastActivityAt, id } };
 }
 
 export function validateUserId(raw: unknown): string | null {
