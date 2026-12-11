@@ -80,6 +80,8 @@ test('readers can read but every write needs a signed-in member', async () => {
       ['POST', '/api/me', { displayName: 'Reader' }],
       ['POST', '/api/invites', {}],
       ['GET', '/api/invites', undefined],
+      ['GET', '/api/auth/recovery-codes', undefined],
+      ['POST', '/api/auth/recovery-codes', {}],
       ['GET', '/api/me/posts', undefined],
     ] as const) {
       const response = await call<{ error: string }>(ctx, method, path, { body });
@@ -307,5 +309,181 @@ test('one passkey cannot be registered twice', async () => {
     });
     assert.equal(dup.status, 409);
     assert.equal((await call(ctx, 'GET', `/api/invites/${code2}`)).body.valid, true, 'second invite not spent');
+  });
+});
+
+test('members can generate salted recovery codes and redeem one to add a new passkey', async () => {
+  await withServer(async (ctx) => {
+    const ada = await joinWithInvite(ctx.baseUrl, rootInvite(ctx), 'Ada');
+    const adaId = userIdOf(ctx, ada.credentialId);
+
+    // Initially no recovery codes exist.
+    const initial = await call<{ remaining: number; createdAt: string | null }>(
+      ctx,
+      'GET',
+      '/api/auth/recovery-codes',
+      { cookie: ada.cookie },
+    );
+    assert.equal(initial.status, 200);
+    assert.deepEqual(initial.body, { remaining: 0, createdAt: null });
+
+    // Generate a fresh batch of 6 single-use codes.
+    const generated = await call<{ codes: string[]; remaining: number; createdAt: string }>(
+      ctx,
+      'POST',
+      '/api/auth/recovery-codes',
+      { cookie: ada.cookie },
+    );
+    assert.equal(generated.status, 201);
+    assert.equal(generated.body.codes.length, 6);
+    assert.equal(generated.body.remaining, 6);
+    assert.equal(new Set(generated.body.codes).size, 6);
+    for (const code of generated.body.codes) {
+      assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    }
+
+    // Only salted hashes are stored in the database — never plaintext codes.
+    const storedRows = ctx.db
+      .prepare('SELECT salt, code_hash AS codeHash FROM recovery_codes WHERE user_id = ?')
+      .all(adaId) as Array<{ salt: string; codeHash: string }>;
+    assert.equal(storedRows.length, 6);
+    assert.equal(new Set(storedRows.map((r) => r.salt)).size, 6, 'each code has its own random salt');
+    for (const code of generated.body.codes) {
+      const bare = code.replace(/-/g, '');
+      for (const row of storedRows) {
+        assert.notEqual(row.codeHash, code);
+        assert.notEqual(row.codeHash, bare);
+      }
+    }
+
+    // Redeem the first code (typed lowercase without dashes) on a second device.
+    const looseCode = generated.body.codes[0].replace(/-/g, '').toLowerCase();
+    const started = await call<{ ceremonyId: string; options: unknown }>(
+      ctx,
+      'POST',
+      '/api/auth/recovery/options',
+      { body: { recoveryCode: looseCode } },
+    );
+    assert.equal(started.status, 200);
+
+    const recovered = await call<WallUser>(ctx, 'POST', '/api/auth/recovery/verify', {
+      body: {
+        ceremonyId: started.body.ceremonyId,
+        response: fakeResponse('ada-second-device', started.body.options),
+      },
+    });
+    assert.equal(recovered.status, 201);
+    assert.deepEqual(recovered.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5 });
+    assert.equal(userIdOf(ctx, 'ada-second-device'), adaId);
+
+    // Remaining count dropped to 5, and the redeemed code cannot be reused.
+    const afterStatus = await call<{ remaining: number }>(ctx, 'GET', '/api/auth/recovery-codes', {
+      cookie: ada.cookie,
+    });
+    assert.equal(afterStatus.body.remaining, 5);
+
+    const reuse = await call<{ error: string }>(ctx, 'POST', '/api/auth/recovery/options', {
+      body: { recoveryCode: generated.body.codes[0] },
+    });
+    assert.equal(reuse.status, 400);
+
+    // The new passkey signs into Ada's account.
+    const signInStart = await call<{ ceremonyId: string; options: unknown }>(
+      ctx,
+      'POST',
+      '/api/auth/signin/options',
+    );
+    const signInDone = await call<WallUser>(ctx, 'POST', '/api/auth/signin/verify', {
+      body: {
+        ceremonyId: signInStart.body.ceremonyId,
+        response: fakeResponse('ada-second-device', signInStart.body.options),
+      },
+    });
+    assert.equal(signInDone.status, 200);
+    assert.equal(signInDone.body.displayName, 'Ada');
+
+    // Regenerating codes invalidates the previous unused codes.
+    const regenerated = await call<{ codes: string[]; remaining: number }>(
+      ctx,
+      'POST',
+      '/api/auth/recovery-codes',
+      { cookie: ada.cookie },
+    );
+    assert.equal(regenerated.status, 201);
+    assert.equal(regenerated.body.remaining, 6);
+    const oldUnused = await call(ctx, 'POST', '/api/auth/recovery/options', {
+      body: { recoveryCode: generated.body.codes[1] },
+    });
+    assert.equal(oldUnused.status, 400);
+  });
+});
+
+test('recovery codes enforce single-use under races, reject duplicates, and block banned members', async () => {
+  await withServer(async (ctx) => {
+    const ada = await joinWithInvite(ctx.baseUrl, rootInvite(ctx), 'Ada');
+    const adaId = userIdOf(ctx, ada.credentialId);
+    const generated = await call<{ codes: string[] }>(ctx, 'POST', '/api/auth/recovery-codes', {
+      cookie: ada.cookie,
+    });
+
+    // Invalid codes are rejected cleanly.
+    for (const bad of [undefined, '', 'short', 'AAAA-BBBB-CCCC-DDDD']) {
+      const res = await call(ctx, 'POST', '/api/auth/recovery/options', { body: { recoveryCode: bad } });
+      assert.equal(res.status, 400);
+    }
+
+    // Duplicate passkey credential ID is rejected without spending the recovery code.
+    const dupStart = await call<{ ceremonyId: string; options: unknown }>(
+      ctx,
+      'POST',
+      '/api/auth/recovery/options',
+      { body: { recoveryCode: generated.body.codes[0] } },
+    );
+    const dupVerify = await call(ctx, 'POST', '/api/auth/recovery/verify', {
+      body: {
+        ceremonyId: dupStart.body.ceremonyId,
+        response: fakeResponse(ada.credentialId, dupStart.body.options),
+      },
+    });
+    assert.equal(dupVerify.status, 409);
+
+    // Two concurrent ceremonies racing for the same code: only one succeeds.
+    const race1 = await call<{ ceremonyId: string; options: unknown }>(
+      ctx,
+      'POST',
+      '/api/auth/recovery/options',
+      { body: { recoveryCode: generated.body.codes[0] } },
+    );
+    const race2 = await call<{ ceremonyId: string; options: unknown }>(
+      ctx,
+      'POST',
+      '/api/auth/recovery/options',
+      { body: { recoveryCode: generated.body.codes[0] } },
+    );
+    assert.equal(race1.status, 200);
+    assert.equal(race2.status, 200);
+
+    const win = await call(ctx, 'POST', '/api/auth/recovery/verify', {
+      body: {
+        ceremonyId: race1.body.ceremonyId,
+        response: fakeResponse('race-win', race1.body.options),
+      },
+    });
+    assert.equal(win.status, 201);
+
+    const lose = await call(ctx, 'POST', '/api/auth/recovery/verify', {
+      body: {
+        ceremonyId: race2.body.ceremonyId,
+        response: fakeResponse('race-lose', race2.body.options),
+      },
+    });
+    assert.equal(lose.status, 409);
+
+    // Banned members cannot use recovery codes.
+    assert.equal(banUser(ctx.db, adaId, Date.now()), true);
+    const bannedRes = await call(ctx, 'POST', '/api/auth/recovery/options', {
+      body: { recoveryCode: generated.body.codes[1] },
+    });
+    assert.equal(bannedRes.status, 400);
   });
 });

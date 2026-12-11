@@ -11,12 +11,17 @@ import {
   createSession,
   deleteSession,
   findCredential,
+  findMatchingRecoveryCode,
+  generateRecoveryCodes,
   getAccount,
+  getRecoveryCodeStatus,
   listInvites,
   lookupInvite,
   newUserId,
   normalizeInviteCode,
+  normalizeRecoveryCode,
   recordCredentialUse,
+  redeemRecoveryCode,
   registerAccount,
   userForSession,
 } from './accounts.ts';
@@ -111,13 +116,14 @@ interface HttpErrorLike {
 }
 
 interface PendingCeremony {
-  kind: 'register' | 'signin';
+  kind: 'register' | 'signin' | 'recover';
   challenge: string;
   expiresAt: number;
   relyingParty: RelyingParty;
   userId?: string;
   displayName?: string;
   inviteCode?: string;
+  recoveryCodeId?: number;
 }
 
 function bodyOf(req: Request): Record<string, unknown> {
@@ -518,6 +524,95 @@ export function createApp(options: CreateAppOptions): express.Express {
     deleteSession(db, (res.locals.cookies as Record<string, string>)[SESSION_COOKIE]);
     res.setHeader('Set-Cookie', sessionCookie('', 0));
     res.json({ signedIn: false, displayName: null, invitesLeft: 0 } satisfies WallUser);
+  });
+
+  // ---------- recovery codes: backup access without email ----------
+
+  app.get('/api/auth/recovery-codes', requireMember, (_req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    res.json(getRecoveryCodeStatus(db, userId));
+  });
+
+  app.post('/api/auth/recovery-codes', requireMember, guardWrites, (_req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const createdAt = now();
+    const codes = generateRecoveryCodes(db, userId, createdAt);
+    res.status(201).json({
+      codes,
+      remaining: codes.length,
+      createdAt: new Date(createdAt).toISOString(),
+    });
+  });
+
+  app.post('/api/auth/recovery/options', guardAuth, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const body = bodyOf(req);
+      const normalized = normalizeRecoveryCode(body.recoveryCode);
+      const matched = normalized ? findMatchingRecoveryCode(db, normalized) : null;
+      if (!matched) {
+        res.status(400).json({ error: 'That recovery code is invalid or has already been used.' });
+        return;
+      }
+
+      const relyingParty = relyingPartyFor(req);
+      const ceremony = await passkeys.registrationOptions({
+        ...relyingParty,
+        userId: matched.userId,
+        userName: matched.displayName ?? 'TwoTable member',
+      });
+      const ceremonyId = startCeremony({
+        kind: 'recover',
+        challenge: ceremony.challenge,
+        expiresAt: now() + CEREMONY_TTL_MS,
+        relyingParty,
+        userId: matched.userId,
+        recoveryCodeId: matched.id,
+      });
+      res.json({ ceremonyId, options: ceremony.options });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/auth/recovery/verify', guardAuth, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const body = bodyOf(req);
+      const ceremony = takeCeremony(body.ceremonyId, 'recover');
+      if (!ceremony || !ceremony.userId || ceremony.recoveryCodeId === undefined) {
+        res.status(400).json({ error: 'That took too long. Please try again.' });
+        return;
+      }
+      const credential = await passkeys.verifyRegistration({
+        ...ceremony.relyingParty,
+        response: body.response,
+        challenge: ceremony.challenge,
+      });
+      if (!credential) {
+        res.status(400).json({ error: 'Your passkey could not be verified. Please try again.' });
+        return;
+      }
+      if (findCredential(db, credential.id)) {
+        res.status(409).json({ error: 'That passkey is already registered. Sign in instead.' });
+        return;
+      }
+      const redeemed = redeemRecoveryCode(
+        db,
+        {
+          recoveryCodeId: ceremony.recoveryCodeId,
+          userId: ceremony.userId,
+          credential,
+        },
+        now(),
+      );
+      if (!redeemed) {
+        res.status(409).json({ error: 'This recovery code has already been used.' });
+        return;
+      }
+      signIn(res, ceremony.userId);
+      res.status(201).json(accountView(ceremony.userId));
+    } catch (error) {
+      next(error);
+    }
   });
 
   // ---------- the wall ----------

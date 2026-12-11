@@ -21,6 +21,17 @@ export interface InviteLookup {
   inviterName: string | null;
 }
 
+export interface RecoveryCodeStatus {
+  remaining: number;
+  createdAt: string | null;
+}
+
+export interface GeneratedRecoveryCodes {
+  codes: string[];
+  remaining: number;
+  createdAt: string;
+}
+
 /** How a post was made: typed, dictated, or a dictation that was then edited by hand. */
 export type InputMethod = 'typed' | 'spoken' | 'mixed';
 

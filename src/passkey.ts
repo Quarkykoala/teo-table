@@ -7,7 +7,7 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
-import { beginJoin, beginSignIn, finishJoin, finishSignIn } from './api';
+import { beginJoin, beginRecovery, beginSignIn, finishJoin, finishRecovery, finishSignIn } from './api';
 import type { WallUser } from './types';
 
 export function passkeysSupported(): boolean {
@@ -40,6 +40,12 @@ export class PasskeyCancelled extends Error {
   }
 }
 
+export const PASSKEY_CREATE_CANCELLED_NOTE =
+  'The passkey prompt was closed before finishing. Your face, fingerprint, or screen lock stays on your device—TwoTable never sees it. Tap the button again whenever you’re ready.';
+
+export const PASSKEY_SIGNIN_CANCELLED_NOTE =
+  'The passkey prompt was closed. Your face, fingerprint, or screen lock stays on your device—TwoTable never sees it. Tap “Sign in with passkey” to try again.';
+
 export async function joinWithPasskey(inviteCode: string, displayName: string): Promise<WallUser> {
   const { ceremonyId, options } = await beginJoin(inviteCode, displayName);
   let response: unknown;
@@ -49,6 +55,17 @@ export async function joinWithPasskey(inviteCode: string, displayName: string): 
     throw deviceError(error, 'create') ?? new PasskeyCancelled();
   }
   return finishJoin(ceremonyId, response);
+}
+
+export async function recoverWithPasskey(recoveryCode: string): Promise<WallUser> {
+  const { ceremonyId, options } = await beginRecovery(recoveryCode);
+  let response: unknown;
+  try {
+    response = await startRegistration({ optionsJSON: options as PublicKeyCredentialCreationOptionsJSON });
+  } catch (error) {
+    throw deviceError(error, 'create') ?? new PasskeyCancelled();
+  }
+  return finishRecovery(ceremonyId, response);
 }
 
 export async function signInWithPasskey(): Promise<WallUser> {

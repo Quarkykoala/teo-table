@@ -9,9 +9,11 @@ import { JoinPage } from './components/JoinPage';
 import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
+import { RecoveryCodesPanel } from './components/RecoveryCodesPanel';
+import { RecoveryEntry } from './components/RecoveryEntry';
 import { SketchHero } from './components/SketchHero';
 import { KeyRound } from 'lucide-react';
-import { PasskeyCancelled, signInWithPasskey } from './passkey';
+import { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
 
 const WALL_PAGE_SIZE = 20;
@@ -63,6 +65,9 @@ export default function App() {
   const [location, setLocation] = useState<Location>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [showRecoveryEntry, setShowRecoveryEntry] = useState(false);
+  const [showPostJoinRecovery, setShowPostJoinRecovery] = useState(false);
   const [me, setMe] = useState<WallUser | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [nameSkipped, setNameSkipped] = useState(false);
@@ -192,6 +197,8 @@ export default function App() {
     setMe(user);
     setMeError(null);
     setSignInError(null);
+    setSignInNotice(null);
+    setShowRecoveryEntry(false);
     // Your own posts may now show as yours; refresh.
     void loadWall(false);
   };
@@ -202,6 +209,7 @@ export default function App() {
     }
     setSigningIn(true);
     setSignInError(null);
+    setSignInNotice(null);
     if (location.route !== 'wall') {
       goToWall();
       setLocation({ route: 'wall', inviteCode: null });
@@ -209,7 +217,11 @@ export default function App() {
     try {
       handleSignedIn(await signInWithPasskey());
     } catch (err) {
-      setSignInError(err instanceof PasskeyCancelled ? null : errorMessage(err));
+      if (err instanceof PasskeyCancelled) {
+        setSignInNotice(PASSKEY_SIGNIN_CANCELLED_NOTE);
+      } else {
+        setSignInError(errorMessage(err));
+      }
     } finally {
       setSigningIn(false);
     }
@@ -218,6 +230,7 @@ export default function App() {
   const handleJoined = (user: WallUser): void => {
     goToWall();
     setLocation({ route: 'wall', inviteCode: null });
+    setShowPostJoinRecovery(true);
     handleSignedIn(user);
     window.scrollTo(0, 0);
   };
@@ -275,12 +288,37 @@ export default function App() {
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                 </button>
                 <CodeEntry />
+                <div className="recovery-toggle-row">
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                      setShowRecoveryEntry((open) => !open);
+                      setSignInError(null);
+                      setSignInNotice(null);
+                    }}
+                    aria-expanded={showRecoveryEntry}
+                  >
+                    {showRecoveryEntry ? 'Hide recovery code entry' : 'Lost your device? Use a recovery code'}
+                  </button>
+                </div>
+                {signInNotice ? (
+                  <p className="form-note" role="status">
+                    {signInNotice}
+                  </p>
+                ) : null}
                 {signInError ? (
                   <p className="form-error" role="alert">
                     {signInError}
                   </p>
                 ) : null}
               </div>
+              {showRecoveryEntry ? (
+                <RecoveryEntry
+                  onRecovered={handleSignedIn}
+                  onClose={() => setShowRecoveryEntry(false)}
+                />
+              ) : null}
             </SketchHero>
           ) : null}
           <div className="wall-column">
@@ -307,6 +345,13 @@ export default function App() {
 
             {signedIn && me && !me.displayName && !nameSkipped ? (
               <NamePrompt onSaved={handleNameSaved} onSkip={() => setNameSkipped(true)} />
+            ) : null}
+
+            {signedIn && showPostJoinRecovery ? (
+              <RecoveryCodesPanel
+                heading="Welcome! Save your backup recovery codes"
+                onDismiss={() => setShowPostJoinRecovery(false)}
+              />
             ) : null}
 
             {signedIn ? <Composer onPosted={handlePromptPosted} /> : null}

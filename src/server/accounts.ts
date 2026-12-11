@@ -6,16 +6,20 @@
  * token is stored, so a database leak does not hand out live sessions.
  */
 
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 export const SESSION_TTL_MS = 180 * 24 * 60 * 60_000;
 export const DEFAULT_INVITE_QUOTA = 5;
+export const RECOVERY_CODE_COUNT = 6;
 
-/** No 0/O, 1/I/L: invite codes get read aloud and typed from phones. */
+/** No 0/O, 1/I/L: invite and recovery codes get read aloud and typed from phones. */
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const INVITE_LENGTH = 10;
 const INVITE_PATTERN = new RegExp(`^[${INVITE_ALPHABET}]{${INVITE_LENGTH}}$`);
+const RECOVERY_LENGTH = 16;
+const RECOVERY_PREFIX_LENGTH = 4;
+const RECOVERY_PATTERN = new RegExp(`^[${INVITE_ALPHABET}]{${RECOVERY_LENGTH}}$`);
 
 export interface StoredCredential {
   id: string;
@@ -307,6 +311,173 @@ export function findCredential(db: DatabaseSync, credentialId: string): StoredCr
 
 export function recordCredentialUse(db: DatabaseSync, credentialId: string, counter: number, now: number): void {
   db.prepare('UPDATE credentials SET counter = ?, last_used_at = ? WHERE id = ?').run(counter, now, credentialId);
+}
+
+// ---------- recovery codes ----------
+
+function newRandomCode(length: number): string {
+  let code = '';
+  while (code.length < length) {
+    for (const byte of randomBytes(length * 2)) {
+      if (byte < 248 && code.length < length) {
+        code += INVITE_ALPHABET[byte % INVITE_ALPHABET.length];
+      }
+    }
+  }
+  return code;
+}
+
+export function normalizeRecoveryCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const code = raw.trim().toUpperCase().replace(/[\s-]/g, '');
+  return RECOVERY_PATTERN.test(code) ? code : null;
+}
+
+export function formatRecoveryCode(code: string): string {
+  return code.length === RECOVERY_LENGTH
+    ? `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8, 12)}-${code.slice(12, 16)}`
+    : code;
+}
+
+function hashRecoveryCode(normalizedCode: string, saltHex: string): string {
+  return scryptSync(normalizedCode, Buffer.from(saltHex, 'hex'), 32).toString('hex');
+}
+
+export interface RecoveryCodeStatusView {
+  remaining: number;
+  createdAt: string | null;
+}
+
+export function getRecoveryCodeStatus(db: DatabaseSync, userId: string): RecoveryCodeStatusView {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS remaining, MAX(created_at) AS createdAt
+         FROM recovery_codes
+        WHERE user_id = ? AND used_at IS NULL`,
+    )
+    .get(userId) as { remaining: number; createdAt: number | null } | undefined;
+  return {
+    remaining: Number(row?.remaining ?? 0),
+    createdAt: row?.createdAt != null ? new Date(row.createdAt).toISOString() : null,
+  };
+}
+
+/**
+ * Generates a fresh batch of single-use recovery codes for a member, replacing any previously
+ * unused codes. Plaintext codes are returned once and only salted scrypt hashes are stored.
+ */
+export function generateRecoveryCodes(db: DatabaseSync, userId: string, now: number): string[] {
+  const rawCodes: string[] = [];
+  const entries: Array<{ prefix: string; salt: string; hash: string }> = [];
+  for (let i = 0; i < RECOVERY_CODE_COUNT; i += 1) {
+    const raw = newRandomCode(RECOVERY_LENGTH);
+    const salt = randomBytes(16).toString('hex');
+    const hash = hashRecoveryCode(raw, salt);
+    rawCodes.push(formatRecoveryCode(raw));
+    entries.push({ prefix: raw.slice(0, RECOVERY_PREFIX_LENGTH), salt, hash });
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('DELETE FROM recovery_codes WHERE user_id = ? AND used_at IS NULL').run(userId);
+    const insert = db.prepare(
+      `INSERT INTO recovery_codes (user_id, code_prefix, salt, code_hash, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    for (const entry of entries) {
+      insert.run(userId, entry.prefix, entry.salt, entry.hash, now);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
+  return rawCodes;
+}
+
+export interface MatchedRecoveryCode {
+  id: number;
+  userId: string;
+  displayName: string | null;
+}
+
+/** Finds an unused recovery code for a non-banned member using constant-time hash comparison. */
+export function findMatchingRecoveryCode(db: DatabaseSync, normalizedCode: string): MatchedRecoveryCode | null {
+  const prefix = normalizedCode.slice(0, RECOVERY_PREFIX_LENGTH);
+  const rows = db
+    .prepare(
+      `SELECT r.id, r.user_id AS userId, r.salt, r.code_hash AS codeHash, u.display_name AS displayName
+         FROM recovery_codes r JOIN users u ON u.id = r.user_id
+        WHERE r.code_prefix = ? AND r.used_at IS NULL AND u.banned_at IS NULL`,
+    )
+    .all(prefix) as Array<{
+    id: number;
+    userId: string;
+    salt: string;
+    codeHash: string;
+    displayName: string | null;
+  }>;
+
+  for (const row of rows) {
+    const computed = Buffer.from(hashRecoveryCode(normalizedCode, row.salt), 'hex');
+    const stored = Buffer.from(row.codeHash, 'hex');
+    if (computed.length === stored.length && timingSafeEqual(computed, stored)) {
+      return { id: Number(row.id), userId: row.userId, displayName: row.displayName };
+    }
+  }
+  return null;
+}
+
+export interface RedeemRecoveryInput {
+  recoveryCodeId: number;
+  userId: string;
+  credential: Omit<StoredCredential, 'userId'>;
+}
+
+/**
+ * Atomically marks a recovery code as used and registers a new passkey for the member.
+ * Returns false if the code was already used or the member was banned in the meantime.
+ */
+export function redeemRecoveryCode(db: DatabaseSync, input: RedeemRecoveryInput, now: number): boolean {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const user = db
+      .prepare('SELECT id FROM users WHERE id = ? AND banned_at IS NULL')
+      .get(input.userId) as { id: string } | undefined;
+    if (!user) {
+      db.exec('ROLLBACK');
+      return false;
+    }
+
+    const updated = db
+      .prepare('UPDATE recovery_codes SET used_at = ? WHERE id = ? AND user_id = ? AND used_at IS NULL')
+      .run(now, input.recoveryCodeId, input.userId);
+    if (Number(updated.changes) === 0) {
+      db.exec('ROLLBACK');
+      return false;
+    }
+
+    db.prepare(
+      `INSERT INTO credentials (id, user_id, public_key, counter, transports, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(
+      input.credential.id,
+      input.userId,
+      input.credential.publicKey,
+      input.credential.counter,
+      JSON.stringify(input.credential.transports),
+      now,
+    );
+
+    db.exec('COMMIT');
+    return true;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 // ---------- sessions ----------

@@ -1,10 +1,12 @@
 /** Typed fetch helpers for the wall API. Every call either resolves with typed data or throws ApiError. */
 
 import type {
+  GeneratedRecoveryCodes,
   InviteLookup,
   InviteView,
   MePosts,
   PostInput,
+  RecoveryCodeStatus,
   ReportItemType,
   ReportResult,
   WallAnswer,
@@ -187,6 +189,31 @@ export function beginSignIn(): Promise<{ ceremonyId: string; options: unknown }>
 
 export function finishSignIn(ceremonyId: string, response: unknown): Promise<WallUser> {
   return request<WallUser>('/api/auth/signin/verify', {
+    method: 'POST',
+    body: JSON.stringify({ ceremonyId, response }),
+  });
+}
+
+export function getRecoveryCodeStatus(): Promise<RecoveryCodeStatus> {
+  return request<RecoveryCodeStatus>('/api/auth/recovery-codes');
+}
+
+export function generateRecoveryCodes(): Promise<GeneratedRecoveryCodes> {
+  return request<GeneratedRecoveryCodes>('/api/auth/recovery-codes', {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+export function beginRecovery(recoveryCode: string): Promise<{ ceremonyId: string; options: unknown }> {
+  return request('/api/auth/recovery/options', {
+    method: 'POST',
+    body: JSON.stringify({ recoveryCode }),
+  });
+}
+
+export function finishRecovery(ceremonyId: string, response: unknown): Promise<WallUser> {
+  return request<WallUser>('/api/auth/recovery/verify', {
     method: 'POST',
     body: JSON.stringify({ ceremonyId, response }),
   });

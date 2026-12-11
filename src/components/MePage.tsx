@@ -6,6 +6,7 @@ import type { MePosts } from '../types';
 import { formatCraft, formatFullTime, formatRelativeTime } from '../utils/time';
 import { InvitesPanel } from './InvitesPanel';
 import { answerCountLabel } from './PromptCard';
+import { RecoveryCodesPanel } from './RecoveryCodesPanel';
 
 type Status = 'loading' | 'ready' | 'error';
 
@@ -46,6 +47,7 @@ export function MePage({ onSignOut }: MePageProps) {
       </p>
 
       <InvitesPanel />
+      <RecoveryCodesPanel />
 
       {status === 'loading' ? (
         <div className="state-note" role="status">
