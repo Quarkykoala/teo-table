@@ -1,9 +1,10 @@
 /** "Have a code?" on the home page: type an invite code to get to the join page. */
 
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useId, useState } from 'react';
 import { parseTypedCode } from './inviteCodeInput';
 
 export function CodeEntry() {
+  const inputId = useId();
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -19,11 +20,11 @@ export function CodeEntry() {
 
   return (
     <form className="code-entry" onSubmit={handleSubmit} noValidate>
-      <label className="gate-note" htmlFor="invite-code-input">
+      <label className="gate-note" htmlFor={inputId}>
         Have an invite code?
       </label>
       <input
-        id="invite-code-input"
+        id={inputId}
         className="wall-input"
         type="text"
         value={value}

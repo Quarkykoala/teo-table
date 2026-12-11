@@ -1,6 +1,6 @@
 /** The Wall: one shared, reverse-chronological feed of human prompts and answers. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { errorMessage, getMe, getWall, signOut } from './api';
 import { CodeEntry } from './components/CodeEntry';
 import { Composer } from './components/Composer';
@@ -13,6 +13,7 @@ import { SketchHero } from './components/SketchHero';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
+import { scrollAndFocusJoinTarget } from './utils/focusJoin';
 
 const WALL_PAGE_SIZE = 20;
 
@@ -73,6 +74,7 @@ export default function App() {
   const [feedError, setFeedError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
+  const joinActionsRef = useRef<HTMLDivElement>(null);
 
   const loadWall = async (showLoading: boolean): Promise<void> => {
     if (showLoading) {
@@ -232,6 +234,10 @@ export default function App() {
     setLocation({ route: 'wall', inviteCode: null });
   };
 
+  const handleRequestJoin = (): void => {
+    scrollAndFocusJoinTarget(joinActionsRef.current);
+  };
+
   return (
     <div className="wall-app">
       <Header
@@ -269,7 +275,7 @@ export default function App() {
                 Anyone can read the wall. To ask or answer you need an invite from a member, so every
                 voice here belongs to a real person someone vouched for.
               </p>
-              <div className="sketch-hero-actions animate-editorial-up stagger-4">
+              <div className="sketch-hero-actions animate-editorial-up stagger-4" ref={joinActionsRef}>
                 <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={signingIn}>
                   <KeyRound className="button-icon" aria-hidden="true" />
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
@@ -348,6 +354,7 @@ export default function App() {
                     signedIn={signedIn}
                     onAnswerPosted={handleAnswerPosted}
                     onHidden={handleItemHidden}
+                    onRequestJoin={me !== null && !signedIn ? handleRequestJoin : undefined}
                   />
                 ))
               : null}
@@ -368,6 +375,37 @@ export default function App() {
                   </p>
                 ) : null}
               </div>
+            ) : null}
+
+            {me !== null && !signedIn && feedStatus === 'ready' ? (
+              <section className="box join-card" aria-labelledby="wall-join-heading">
+                <h2 className="box-head" id="wall-join-heading">
+                  Join the table
+                </h2>
+                <div className="box-body">
+                  <p className="help-text">
+                    Have an invite from a member, or already have a passkey? Sign in to ask a
+                    question or answer any prompt.
+                  </p>
+                  <div className="join-card-actions">
+                    <button
+                      type="button"
+                      className="button-primary"
+                      onClick={() => void handleSignIn()}
+                      disabled={signingIn}
+                    >
+                      <KeyRound className="button-icon" aria-hidden="true" />
+                      {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
+                    </button>
+                    <CodeEntry />
+                    {signInError ? (
+                      <p className="form-error" role="alert">
+                        {signInError}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              </section>
             ) : null}
           </div>
           </>
