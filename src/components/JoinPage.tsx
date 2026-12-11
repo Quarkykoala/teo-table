@@ -7,6 +7,7 @@ import { errorMessage, lookupInvite } from '../api';
 import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey';
 import type { InviteLookup, WallUser } from '../types';
 import { SketchHero } from './SketchHero';
+import { WaitlistForm } from './WaitlistForm';
 
 const MAX_NAME_LENGTH = 40;
 
@@ -26,10 +27,12 @@ export function JoinPage({ code, me, signInError = null, onClearSignInError, onJ
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setStatus('checking');
+    setError(null);
     lookupInvite(code)
       .then((result) => {
         if (!cancelled) {
@@ -46,7 +49,14 @@ export function JoinPage({ code, me, signInError = null, onClearSignInError, onJ
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, retryCount]);
+
+  const handleRetry = (): void => {
+    if (status === 'checking') {
+      return;
+    }
+    setRetryCount((count) => count + 1);
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -114,17 +124,25 @@ export function JoinPage({ code, me, signInError = null, onClearSignInError, onJ
       ) : null}
 
       {status === 'invalid' ? (
-        <div className="state-note state-error" role="alert">
-          <p>
-            This invite link has already been used or no longer works. Ask whoever sent it for a new
-            one. You can still <a href="/#/">read the wall</a>.
-          </p>
-        </div>
+        <>
+          <div className="state-note state-error" role="alert">
+            <p>
+              This invite link has already been used or no longer works. Ask whoever sent it for a new
+              one. You can still <a href="/#/">read the wall</a>.
+            </p>
+          </div>
+          <div className="join-waitlist-wrap">
+            <WaitlistForm heading="Want a fresh invite when the next seat opens?" />
+          </div>
+        </>
       ) : null}
 
       {status === 'error' ? (
         <div className="state-note state-error" role="alert">
           <p>Could not check this invite. {error}</p>
+          <button type="button" className="button-secondary" onClick={handleRetry}>
+            Try again
+          </button>
         </div>
       ) : null}
 
@@ -154,6 +172,10 @@ export function JoinPage({ code, me, signInError = null, onClearSignInError, onJ
               maxLength={MAX_NAME_LENGTH}
               autoComplete="nickname"
               placeholder="First name or a nickname"
+              required
+              aria-required="true"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'join-name-error join-name-help' : 'join-name-help'}
               onChange={(event) => {
                 setName(event.target.value);
                 if (error) {
@@ -164,7 +186,7 @@ export function JoinPage({ code, me, signInError = null, onClearSignInError, onJ
                 }
               }}
             />
-            <p className="help-text join-help">
+            <p id="join-name-help" className="help-text join-help">
               No password. Your phone or computer saves a passkey and unlocks it with your face,
               fingerprint or screen lock. You can still post anonymously any time.
             </p>
@@ -175,7 +197,7 @@ export function JoinPage({ code, me, signInError = null, onClearSignInError, onJ
               </button>
             </div>
             {error ? (
-              <p className="form-error" role="alert">
+              <p id="join-name-error" className="form-error" role="alert">
                 {error}
               </p>
             ) : null}

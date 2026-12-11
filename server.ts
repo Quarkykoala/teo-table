@@ -6,6 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { ensureStartupInvites, parseInviteCount } from './src/server/accounts.ts';
 import { createApp } from './src/server/app.ts';
 import { createDatabase, migrate, seedIfEmpty } from './src/server/db.ts';
+import { createEmailSenderFromEnv } from './src/server/email.ts';
+import {
+  dispatchWaitlistDrip,
+  parseDripBatchSize,
+  parseDripIntervalMinutes,
+  parseInviteExpiryDays,
+} from './src/server/waitlist.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -30,14 +37,61 @@ async function startServer(): Promise<void> {
     console.warn('APP_ORIGIN is not set: passkeys will bind to whatever domain each request uses. Set it to the public https address.');
   }
 
+  const origin = (process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(/\/+$/, '');
+
   // Hosts without a shell can't run `npm run moderate -- invite`, so print first invites here.
   const startupInvites = ensureStartupInvites(db, parseInviteCount(process.env.INITIAL_INVITES), Date.now());
   if (startupInvites.length > 0) {
-    const origin = (process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(/\/+$/, '');
     console.log(`Nobody has joined yet. Invite links (INITIAL_INVITES):`);
     for (const code of startupInvites) {
       console.log(`  ${origin}/join/${code}`);
     }
+  }
+
+  if (!IS_DEV && !process.env.WAITLIST_ENCRYPTION_KEY) {
+    console.warn('WAITLIST_ENCRYPTION_KEY is not set: waitlist emails will not be encrypted at rest.');
+  }
+
+  const dripEnabled = /^(1|true|yes)$/i.test((process.env.WAITLIST_DRIP_ENABLED || '').trim());
+  const dripBatchSize = parseDripBatchSize(process.env.WAITLIST_DRIP_BATCH_SIZE);
+  const dripIntervalMinutes = parseDripIntervalMinutes(process.env.WAITLIST_DRIP_INTERVAL_MINUTES);
+  const inviteExpiryMs = parseInviteExpiryDays(process.env.WAITLIST_INVITE_EXPIRY_DAYS) * 24 * 60 * 60_000;
+  let dripTimer: NodeJS.Timeout | null = null;
+  let dripRunning = false;
+
+  if (dripEnabled && dripBatchSize > 0) {
+    const emailSender = createEmailSenderFromEnv(process.env);
+    const runDrip = async (): Promise<void> => {
+      if (dripRunning) {
+        return;
+      }
+      dripRunning = true;
+      try {
+        const result = await dispatchWaitlistDrip(db, {
+          batchSize: dripBatchSize,
+          appOrigin: origin,
+          emailSender,
+          inviteExpiryMs,
+          encryptionKey: process.env.WAITLIST_ENCRYPTION_KEY,
+        });
+        if (result.invitedCount > 0 || result.bouncedCount > 0 || result.failedCount > 0 || result.expiredCount > 0) {
+          console.log(
+            `[waitlist-drip] invited=${result.invitedCount} bounced=${result.bouncedCount} failed=${result.failedCount} expired=${result.expiredCount}`,
+          );
+        }
+      } catch (error) {
+        console.error('[waitlist-drip] failed:', error);
+      } finally {
+        dripRunning = false;
+      }
+    };
+    dripTimer = setInterval(() => {
+      void runDrip();
+    }, dripIntervalMinutes * 60_000);
+    dripTimer.unref();
+    console.log(
+      `Waitlist drip enabled: up to ${dripBatchSize} invite(s) every ${dripIntervalMinutes} minute(s).`,
+    );
   }
 
   const app = createApp({ db, production: !IS_DEV });
@@ -82,6 +136,10 @@ async function startServer(): Promise<void> {
 
   const shutdown = (signal: string): void => {
     console.log(`${signal} received, closing.`);
+    if (dripTimer) {
+      clearInterval(dripTimer);
+      dripTimer = null;
+    }
     server.close(() => {
       db.close();
       process.exit(0);
