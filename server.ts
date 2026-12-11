@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureStartupInvites, parseInviteCount } from './src/server/accounts.ts';
+import { ensureStartupInvites, parseInviteCount, startSessionPurgeSchedule } from './src/server/accounts.ts';
 import { createApp } from './src/server/app.ts';
 import { createDatabase, migrate, seedIfEmpty } from './src/server/db.ts';
 
@@ -24,6 +24,7 @@ async function startServer(): Promise<void> {
 
   const db = createDatabase(DATABASE_PATH);
   migrate(db);
+  const sessionPurge = startSessionPurgeSchedule(db);
   seedIfEmpty(db);
 
   if (!IS_DEV && !process.env.APP_ORIGIN) {
@@ -82,6 +83,7 @@ async function startServer(): Promise<void> {
 
   const shutdown = (signal: string): void => {
     console.log(`${signal} received, closing.`);
+    sessionPurge.stop();
     server.close(() => {
       db.close();
       process.exit(0);

@@ -52,6 +52,7 @@ const MAX_PENDING_CEREMONIES = 5_000;
 export interface RateLimitOptions {
   max?: number;
   windowMs?: number;
+  maxEntries?: number;
 }
 
 export interface CreateAppOptions {
@@ -168,18 +169,22 @@ export function createApp(options: CreateAppOptions): express.Express {
   const limiter = new SlidingWindowRateLimiter(
     rateLimit?.max ?? WRITE_RATE_LIMIT_MAX,
     rateLimit?.windowMs ?? WRITE_RATE_LIMIT_WINDOW_MS,
+    rateLimit?.maxEntries,
   );
   const ipLimiter = new SlidingWindowRateLimiter(
     ipRateLimit?.max ?? IP_WRITE_LIMIT_MAX,
     ipRateLimit?.windowMs ?? WRITE_RATE_LIMIT_WINDOW_MS,
+    ipRateLimit?.maxEntries,
   );
   const reportLimiter = new SlidingWindowRateLimiter(
     reportRateLimit?.max ?? IP_REPORT_LIMIT_MAX,
     reportRateLimit?.windowMs ?? IP_REPORT_LIMIT_WINDOW_MS,
+    reportRateLimit?.maxEntries,
   );
   const authLimiter = new SlidingWindowRateLimiter(
     authRateLimit?.max ?? AUTH_LIMIT_MAX,
     authRateLimit?.windowMs ?? AUTH_LIMIT_WINDOW_MS,
+    authRateLimit?.maxEntries,
   );
 
   const ceremonies = new Map<string, PendingCeremony>();

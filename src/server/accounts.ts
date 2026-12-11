@@ -346,8 +346,39 @@ export function deleteSession(db: DatabaseSync, token: string | undefined): void
   }
 }
 
+export const SESSION_PURGE_INTERVAL_MS = 60 * 60_000;
+
+export interface SessionPurgeSchedule {
+  stop: () => void;
+}
+
 export function purgeExpiredSessions(db: DatabaseSync, now: number): void {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+}
+
+/**
+ * Purges expired sessions immediately and schedules recurring cleanup.
+ * The timer is unref'd so it never keeps the process alive on its own; call `stop()`
+ * before closing the database.
+ */
+export function startSessionPurgeSchedule(
+  db: DatabaseSync,
+  options: { intervalMs?: number; now?: () => number } = {},
+): SessionPurgeSchedule {
+  const intervalMs = options.intervalMs ?? SESSION_PURGE_INTERVAL_MS;
+  const now = options.now ?? Date.now;
+
+  purgeExpiredSessions(db, now());
+  const timer = setInterval(() => {
+    purgeExpiredSessions(db, now());
+  }, intervalMs);
+  timer.unref();
+
+  return {
+    stop: () => {
+      clearInterval(timer);
+    },
+  };
 }
 
 // ---------- moderation ----------
