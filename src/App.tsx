@@ -1,7 +1,8 @@
 /** The Wall: one shared, reverse-chronological feed of human prompts and answers. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { errorMessage, getMe, getWall, signOut } from './api';
+import { executeSignOut } from './utils/signOut';
 import { CodeEntry } from './components/CodeEntry';
 import { Composer } from './components/Composer';
 import { Header, type WallRoute } from './components/Header';
@@ -65,6 +66,8 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
   const [likelySignedIn] = useState<boolean>(() => readSessionHint());
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const [me, setMe] = useState<WallUser | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [nameSkipped, setNameSkipped] = useState(false);
@@ -73,23 +76,39 @@ export default function App() {
   const [nextBefore, setNextBefore] = useState<number | null>(null);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('loading');
   const [feedError, setFeedError] = useState<string | null>(null);
+  const [retryingWall, setRetryingWall] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
+  const wallRequestSeqRef = useRef(0);
 
   const loadWall = async (showLoading: boolean): Promise<void> => {
+    const requestSeq = ++wallRequestSeqRef.current;
     if (showLoading) {
       setFeedStatus('loading');
     }
+    setRetryingWall(true);
     setFeedError(null);
 
     try {
       const page = await getWall(null, WALL_PAGE_SIZE);
+      if (wallRequestSeqRef.current !== requestSeq) {
+        return;
+      }
+      hasLoadedRef.current = true;
       setPrompts(page.prompts);
       setNextBefore(page.nextBefore);
       setFeedStatus('ready');
     } catch (err) {
+      if (wallRequestSeqRef.current !== requestSeq) {
+        return;
+      }
       setFeedError(errorMessage(err));
-      setFeedStatus(showLoading ? 'error' : 'ready');
+      setFeedStatus(showLoading || !hasLoadedRef.current ? 'error' : 'ready');
+    } finally {
+      if (wallRequestSeqRef.current === requestSeq) {
+        setRetryingWall(false);
+      }
     }
   };
 
@@ -158,6 +177,7 @@ export default function App() {
     }
 
     const created: WallPrompt = posted;
+    hasLoadedRef.current = true;
     setPrompts((previous) => [created, ...previous.filter((prompt) => prompt.id !== created.id)]);
     setFeedError(null);
     setFeedStatus('ready');
@@ -197,6 +217,7 @@ export default function App() {
     setMe(user);
     setMeError(null);
     setSignInError(null);
+    setSignOutError(null);
     // Your own posts may now show as yours; refresh.
     void loadWall(false);
   };
@@ -228,16 +249,24 @@ export default function App() {
   };
 
   const handleSignOut = async (): Promise<void> => {
-    try {
-      const user = await signOut();
-      writeSessionHint(user.signedIn === true);
-      setMe(user);
-    } catch {
-      writeSessionHint(false);
-      setMe({ signedIn: false, displayName: null, invitesLeft: 0 });
+    if (signingOut) {
+      return;
     }
-    goToWall();
-    setLocation({ route: 'wall', inviteCode: null });
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      const outcome = await executeSignOut({ signOut, getMe });
+      if (outcome.signedOut) {
+        writeSessionHint(outcome.user.signedIn === true);
+        setMe(outcome.user);
+        goToWall();
+        setLocation({ route: 'wall', inviteCode: null });
+      } else {
+        setSignOutError(outcome.error);
+      }
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   return (
@@ -263,7 +292,11 @@ export default function App() {
                 />
               </div>
             ) : null}
-            <MePage onSignOut={() => void handleSignOut()} />
+            <MePage
+              signingOut={signingOut}
+              signOutError={signOutError}
+              onSignOut={() => void handleSignOut()}
+            />
           </>
         ) : (
           <>
@@ -332,6 +365,7 @@ export default function App() {
                   type="button"
                   className="button-secondary"
                   onClick={() => void loadWall(true)}
+                  disabled={retryingWall}
                 >
                   Try again
                 </button>
@@ -339,9 +373,21 @@ export default function App() {
             ) : null}
 
             {feedStatus === 'ready' && feedError ? (
-              <p className="form-error" role="alert">
-                {feedError}
-              </p>
+              <div
+                className="form-error flex flex-wrap items-center justify-between gap-3"
+                style={{ marginBottom: '1.25rem' }}
+                role="alert"
+              >
+                <span>{feedError}</span>
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => void loadWall(false)}
+                  disabled={retryingWall}
+                >
+                  Try again
+                </button>
+              </div>
             ) : null}
 
             {feedStatus === 'ready' && prompts.length === 0 && !feedError ? (
