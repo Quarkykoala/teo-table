@@ -11,6 +11,7 @@ import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
 import { SketchHero } from './components/SketchHero';
+import { WaitlistForm } from './components/WaitlistForm';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
@@ -315,6 +316,9 @@ export default function App() {
                     {signInError}
                   </p>
                 ) : null}
+              </div>
+              <div className="animate-editorial-up stagger-4">
+                <WaitlistForm showDivider />
               </div>
             </SketchHero>
           ) : null}

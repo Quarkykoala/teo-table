@@ -7,6 +7,7 @@ import { errorMessage, lookupInvite } from '../api';
 import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey';
 import type { InviteLookup, WallUser } from '../types';
 import { SketchHero } from './SketchHero';
+import { WaitlistForm } from './WaitlistForm';
 
 const MAX_NAME_LENGTH = 40;
 
@@ -114,12 +115,17 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       ) : null}
 
       {status === 'invalid' ? (
-        <div className="state-note state-error" role="alert">
-          <p>
-            This invite link has already been used or no longer works. Ask whoever sent it for a new
-            one. You can still <a href="/#/">read the wall</a>.
-          </p>
-        </div>
+        <>
+          <div className="state-note state-error" role="alert">
+            <p>
+              This invite link has already been used or no longer works. Ask whoever sent it for a new
+              one. You can still <a href="/#/">read the wall</a>.
+            </p>
+          </div>
+          <div className="join-waitlist-wrap">
+            <WaitlistForm heading="Want a fresh invite when the next seat opens?" />
+          </div>
+        </>
       ) : null}
 
       {status === 'error' ? (
