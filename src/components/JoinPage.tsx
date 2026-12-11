@@ -15,10 +15,12 @@ type Status = 'checking' | 'valid' | 'invalid' | 'error';
 interface JoinPageProps {
   code: string;
   me: WallUser | null;
+  signInError?: string | null;
+  onClearSignInError?: () => void;
   onJoined: (user: WallUser) => void;
 }
 
-export function JoinPage({ code, me, onJoined }: JoinPageProps) {
+export function JoinPage({ code, me, signInError = null, onClearSignInError, onJoined }: JoinPageProps) {
   const [status, setStatus] = useState<Status>('checking');
   const [invite, setInvite] = useState<InviteLookup | null>(null);
   const [name, setName] = useState('');
@@ -48,6 +50,7 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    onClearSignInError?.();
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError('Type the name people will see.');
@@ -97,6 +100,12 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
           TwoTable is a wall of questions answered by real people. Members get in by invitation, so
           everyone here was vouched for by someone.
         </p>
+
+      {signInError ? (
+        <p className="form-error" role="alert">
+          {signInError}
+        </p>
+      ) : null}
 
       {status === 'checking' ? (
         <div className="state-note" role="status">
@@ -149,6 +158,9 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
                 setName(event.target.value);
                 if (error) {
                   setError(null);
+                }
+                if (signInError) {
+                  onClearSignInError?.();
                 }
               }}
             />

@@ -102,6 +102,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    setSignInError(null);
+  }, [location.route, location.inviteCode]);
+
+  useEffect(() => {
     let cancelled = false;
     getMe()
       .then((user) => {
@@ -202,10 +206,6 @@ export default function App() {
     }
     setSigningIn(true);
     setSignInError(null);
-    if (location.route !== 'wall') {
-      goToWall();
-      setLocation({ route: 'wall', inviteCode: null });
-    }
     try {
       handleSignedIn(await signInWithPasskey());
     } catch (err) {
@@ -244,7 +244,13 @@ export default function App() {
 
       <main className="wall-main">
         {route === 'join' && location.inviteCode ? (
-          <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
+          <JoinPage
+            code={location.inviteCode}
+            me={me}
+            signInError={signInError}
+            onClearSignInError={() => setSignInError(null)}
+            onJoined={handleJoined}
+          />
         ) : route === 'me' ? (
           <>
             {signedIn && me && !me.displayName && !nameSkipped ? (
