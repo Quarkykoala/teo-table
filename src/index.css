@@ -23,9 +23,9 @@
   --color-paper-sketch: #F6EAD0;
   --color-ink: #22314F;
   --color-ink-muted: #545F77;
-  --color-ink-subtle: #7F8697;
+  --color-ink-subtle: #596378;
   --color-ink-blue: #2E4C82;
-  --color-terracotta: #C2563B;
+  --color-terracotta: #B2482E;
   --color-terracotta-dark: #A6442C;
   --color-sage: #5E7461;
   --color-sage-dark: #485B4B;
@@ -342,7 +342,7 @@
   background: var(--color-paper);
   color: var(--color-ink);
   font-family: inherit;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.55;
   transition: border-color 150ms, background-color 150ms;
 }
@@ -360,7 +360,6 @@
 .wall-input:focus {
   border-color: rgba(194, 86, 59, 0.55);
   background: var(--color-paper-card);
-  outline: none;
 }
 
 .wall-textarea:disabled,
@@ -870,7 +869,7 @@
 /* --- membership: sign in, invites ---------------------------------------- */
 
 .wall-signin {
-  min-height: 34px;
+  min-height: 44px;
   padding: 0.3rem 0.95rem;
   border: 1px solid rgba(194, 86, 59, 0.45);
   border-radius: 999px;

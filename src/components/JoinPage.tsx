@@ -145,6 +145,10 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
               maxLength={MAX_NAME_LENGTH}
               autoComplete="nickname"
               placeholder="First name or a nickname"
+              required
+              aria-required="true"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'join-name-error join-name-help' : 'join-name-help'}
               onChange={(event) => {
                 setName(event.target.value);
                 if (error) {
@@ -152,7 +156,7 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
                 }
               }}
             />
-            <p className="help-text join-help">
+            <p id="join-name-help" className="help-text join-help">
               No password. Your phone or computer saves a passkey and unlocks it with your face,
               fingerprint or screen lock. You can still post anonymously any time.
             </p>
@@ -163,7 +167,7 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
               </button>
             </div>
             {error ? (
-              <p className="form-error" role="alert">
+              <p id="join-name-error" className="form-error" role="alert">
                 {error}
               </p>
             ) : null}
