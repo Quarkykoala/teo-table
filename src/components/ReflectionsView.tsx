@@ -157,38 +157,37 @@ export function ReflectionsView({
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 sm:px-6 py-6 sm:py-10">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left: Morning-After Mirror Form */}
-        <section className="animate-editorial-up stagger-1 lg:col-span-7 rounded-3xl border border-[#E6DFD5] bg-white p-6 sm:p-8 editorial-card-shadow">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs text-[#5C574F]">
-              <Lock className="h-3.5 w-3.5 text-[#5E7461]" aria-hidden="true" />
-              <span>Private &amp; local · Reflects your own experience, never scores your date</span>
+    <div className="page-container py-6 sm:py-10">
+      <div className="grid items-start gap-7 lg:grid-cols-12">
+        <section aria-labelledby="reflection-heading" className="paper-card animate-editorial-up p-5 sm:p-8 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm text-accent-strong">
+              <Lock className="size-4" aria-hidden="true" />
+              <span>Saved on this device</span>
             </div>
             {editingPulseId && (
               <button
                 type="button"
                 onClick={resetForm}
-                className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-[#5C574F] hover:text-[#1F1D1A]"
+                className="button button-quiet px-2"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Cancel Edit</span>
+                <span>Cancel edit</span>
               </button>
             )}
           </div>
 
-          <h1 className="mt-2 font-serif text-3xl font-normal text-[#1F1D1A]">
-            {editingPulseId ? 'Edit Reflection' : 'Morning-After Mirror'}
+          <h1 id="reflection-heading" className="page-title mt-3">
+            {editingPulseId ? 'Edit reflection' : 'Write a reflection'}
           </h1>
-          <p className="mt-1.5 text-sm text-[#5C574F]">
-            A quiet, private check-in after a date to notice how you felt and what stood out to you.
+          <p className="mt-2 leading-relaxed text-ink-muted">
+            Take a moment to notice how you felt and what stayed with you after the date.
           </p>
 
           {statusMessage && (
             <div
               role="status"
-              className="mt-4 animate-card-deal flex items-center justify-between gap-3 rounded-xl bg-[#5E7461]/12 px-4 py-3 text-xs font-medium text-[#485B4B]"
+              className="animate-card-deal mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-accent-soft px-4 py-2 text-sm text-accent-strong"
             >
               <span className="flex items-center gap-2">
                 <Check className="h-4 w-4" aria-hidden="true" />
@@ -197,7 +196,7 @@ export function ReflectionsView({
               <button
                 type="button"
                 onClick={onOpenBlueprint}
-                className="underline font-semibold whitespace-nowrap"
+                className="button button-quiet px-2 underline"
               >
                 View Blueprint
               </button>
@@ -212,7 +211,7 @@ export function ReflectionsView({
                   <div>
                     <label
                       htmlFor="mirror-person"
-                      className="block text-xs font-semibold text-[#1F1D1A] mb-1.5"
+                      className="block text-xs font-semibold text-ink mb-1.5"
                     >
                       Link to Connection (Optional)
                     </label>
@@ -220,7 +219,7 @@ export function ReflectionsView({
                       id="mirror-person"
                       value={selectedPersonId}
                       onChange={(e) => setSelectedPersonId(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl border border-[#E6DFD5] bg-[#FAF7F2] px-3.5 py-2 text-sm text-[#1F1D1A] focus:border-[#C85A3F] focus:outline-none"
+                      className="w-full min-h-[44px] rounded-xl border border-hairline bg-paper px-3.5 py-2 text-sm text-ink focus:border-accent focus:outline-none"
                     >
                       <option value="">Not linked to a person</option>
                       {people.map((p) => (
@@ -237,7 +236,7 @@ export function ReflectionsView({
                   <div>
                     <label
                       htmlFor="mirror-session"
-                      className="block text-xs font-semibold text-[#1F1D1A] mb-1.5"
+                      className="block text-xs font-semibold text-ink mb-1.5"
                     >
                       Link to Date Session (Optional)
                     </label>
@@ -245,7 +244,7 @@ export function ReflectionsView({
                       id="mirror-session"
                       value={selectedSessionId}
                       onChange={(e) => handleSelectSession(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl border border-[#E6DFD5] bg-[#FAF7F2] px-3.5 py-2 text-sm text-[#1F1D1A] focus:border-[#C85A3F] focus:outline-none"
+                      className="w-full min-h-[44px] rounded-xl border border-hairline bg-paper px-3.5 py-2 text-sm text-ink focus:border-accent focus:outline-none"
                     >
                       <option value="">Standalone reflection</option>
                       {sessions.map((s) => (
@@ -261,8 +260,8 @@ export function ReflectionsView({
 
             {/* 1. How did you feel afterward? */}
             <fieldset>
-              <legend className="text-xs font-semibold text-[#1F1D1A] mb-2">
-                1. How did you feel afterward?
+              <legend className="mb-2 text-sm font-semibold text-ink">
+                How did you feel afterward?
               </legend>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {ENERGY_OPTIONS.map((opt) => {
@@ -276,10 +275,10 @@ export function ReflectionsView({
                         if (error) setError('');
                       }}
                       aria-pressed={active}
-                      className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-medium transition-all duration-150 active:scale-[0.98] ${
+                      className={`button px-3 ${
                         active
-                          ? 'border-[#C85A3F] bg-[#C85A3F] text-white shadow-xs'
-                          : 'border-[#E6DFD5] bg-[#FAF7F2] text-[#1F1D1A] hover:bg-[#F3EEE6]'
+                          ? 'border-accent bg-accent-soft text-accent-strong'
+                          : 'button-secondary'
                       }`}
                     >
                       {opt.label}
@@ -291,8 +290,8 @@ export function ReflectionsView({
 
             {/* 2. How did the conversation feel? */}
             <fieldset>
-              <legend className="text-xs font-semibold text-[#1F1D1A] mb-2">
-                2. How did the conversation feel?
+              <legend className="mb-2 text-sm font-semibold text-ink">
+                How did the conversation feel?
               </legend>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {RESPONSIVENESS_OPTIONS.map((opt) => {
@@ -306,10 +305,10 @@ export function ReflectionsView({
                         if (error) setError('');
                       }}
                       aria-pressed={active}
-                      className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-medium text-left sm:text-center transition-all duration-150 active:scale-[0.98] ${
+                      className={`button justify-start px-3 text-left sm:justify-center sm:text-center ${
                         active
-                          ? 'border-[#5E7461] bg-[#5E7461] text-white shadow-xs'
-                          : 'border-[#E6DFD5] bg-[#FAF7F2] text-[#1F1D1A] hover:bg-[#F3EEE6]'
+                          ? 'border-accent bg-accent-soft text-accent-strong'
+                          : 'button-secondary'
                       }`}
                     >
                       {opt.label}
@@ -321,8 +320,8 @@ export function ReflectionsView({
 
             {/* 3. What feels right as your next step? */}
             <fieldset>
-              <legend className="text-xs font-semibold text-[#1F1D1A] mb-2">
-                3. What feels right as your next step?
+              <legend className="mb-2 text-sm font-semibold text-ink">
+                What feels right as your next step?
               </legend>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {DECISION_OPTIONS.map((opt) => {
@@ -336,10 +335,10 @@ export function ReflectionsView({
                         if (error) setError('');
                       }}
                       aria-pressed={active}
-                      className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-medium transition-all duration-150 active:scale-[0.98] ${
+                      className={`button px-3 ${
                         active
-                          ? 'border-[#1F1D1A] bg-[#1F1D1A] text-[#FAF7F2] shadow-xs'
-                          : 'border-[#E6DFD5] bg-[#FAF7F2] text-[#1F1D1A] hover:bg-[#F3EEE6]'
+                          ? 'border-accent bg-accent-soft text-accent-strong'
+                          : 'button-secondary'
                       }`}
                     >
                       {opt.label}
@@ -351,8 +350,8 @@ export function ReflectionsView({
 
             {/* 4. Which experiences stood out? */}
             <fieldset>
-              <legend className="text-xs font-semibold text-[#1F1D1A] mb-2">
-                4. Which experiences stood out? (Select any that apply)
+              <legend className="mb-2 text-sm font-semibold text-ink">
+                Which experiences stood out? (Optional)
               </legend>
               <div className="flex flex-wrap gap-2">
                 {REFLECTION_TAGS.map((tag) => {
@@ -365,8 +364,8 @@ export function ReflectionsView({
                       aria-pressed={active}
                       className={`min-h-[40px] rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-150 ${
                         active
-                          ? 'border-[#C85A3F] bg-[#C85A3F]/10 text-[#C85A3F]'
-                          : 'border-[#E6DFD5] bg-white text-[#5C574F] hover:text-[#1F1D1A]'
+                          ? 'border-danger bg-danger/10 text-danger'
+                          : 'border-hairline bg-paper-card text-ink-muted hover:text-ink'
                       }`}
                     >
                       {tag}
@@ -380,7 +379,7 @@ export function ReflectionsView({
             <div>
               <label
                 htmlFor="mirror-note"
-                className="block text-xs font-semibold text-[#1F1D1A] mb-1.5"
+                className="block text-xs font-semibold text-ink mb-1.5"
               >
                 Private Note to Self (Optional)
               </label>
@@ -391,23 +390,23 @@ export function ReflectionsView({
                 value={privateNote}
                 onChange={(e) => setPrivateNote(e.target.value)}
                 placeholder="What surprised you, felt easy, or left you curious?"
-                className="w-full rounded-xl border border-[#E6DFD5] bg-[#FAF7F2] px-3.5 py-2.5 text-sm text-[#1F1D1A] placeholder:text-[#8A8378] focus:border-[#C85A3F] focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-hairline bg-paper px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:bg-paper-card focus:outline-none"
               />
-              <p className="mt-1 text-[11px] text-[#5C574F]">
+              <p className="mt-1 text-[11px] text-ink-muted">
                 Stored only in this browser. Excluded from shared keepsakes and excluded from AI by
                 default.
               </p>
             </div>
 
             {error && (
-              <p role="alert" className="text-xs text-[#C85A3F] font-medium">
+              <p role="alert" className="text-xs text-danger font-medium">
                 {error}
               </p>
             )}
 
             <button
               type="submit"
-              className="w-full min-h-[48px] rounded-xl bg-[#1F1D1A] px-5 py-3 text-sm font-semibold text-[#FAF7F2] hover:bg-[#35322D] transition-colors"
+              className="button button-primary min-h-12 w-full"
             >
               {editingPulseId ? 'Save Updated Reflection' : 'Save Private Reflection'}
             </button>
@@ -417,16 +416,16 @@ export function ReflectionsView({
         {/* Right: Chronological Reflection History with Edit & Delete */}
         <aside className="animate-editorial-up stagger-2 lg:col-span-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-serif text-2xl font-normal text-[#1F1D1A]">
+            <h2 className="font-serif text-2xl font-normal text-ink">
               Reflection History
             </h2>
-            <span className="text-xs text-[#5C574F] tabular-nums">
+            <span className="text-xs text-ink-muted tabular-nums">
               {pulses.length} {pulses.length === 1 ? 'entry' : 'entries'}
             </span>
           </div>
 
           {pulses.length === 0 ? (
-            <div className="rounded-2xl border border-[#E6DFD5] bg-[#F3EEE6]/70 p-6 text-xs leading-relaxed text-[#5C574F]">
+            <div className="rounded-2xl border border-hairline bg-paper-soft/70 p-6 text-xs leading-relaxed text-ink-muted">
               No reflections logged yet. Logging 2–3 private reflections helps you notice recurring
               patterns in your Dating Blueprint.
             </div>
@@ -449,15 +448,15 @@ export function ReflectionsView({
                   return (
                     <li
                       key={pulse.id}
-                      className="rounded-2xl border border-[#E6DFD5] bg-white p-5 space-y-2.5 editorial-card-shadow"
+                      className="paper-card space-y-2.5 p-5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-[#5C574F]">
-                          <span className="font-semibold text-[#1F1D1A]">{energyLabel}</span>
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-ink-muted">
+                          <span className="font-semibold text-ink">{energyLabel}</span>
                           {linkedPerson && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="text-[#1F1D1A]">{linkedPerson.nickname}</span>
+                              <span className="text-ink">{linkedPerson.nickname}</span>
                             </>
                           )}
                           <span aria-hidden="true">·</span>
@@ -465,7 +464,7 @@ export function ReflectionsView({
                           {pulse.isDemo && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-medium text-[#5E7461]">Example</span>
+                              <span className="font-medium text-accent">Example</span>
                             </>
                           )}
                         </div>
@@ -475,7 +474,7 @@ export function ReflectionsView({
                             type="button"
                             onClick={() => handleStartEdit(pulse)}
                             aria-label={`Edit reflection from ${dateText}`}
-                            className="flex h-9 w-9 items-center justify-center rounded-lg text-[#5C574F] hover:bg-[#F3EEE6] hover:text-[#1F1D1A] transition-colors"
+                            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-paper-soft hover:text-ink transition-colors"
                           >
                             <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -483,30 +482,30 @@ export function ReflectionsView({
                             type="button"
                             onClick={() => setConfirmDeleteId(pulse.id)}
                             aria-label={`Delete reflection from ${dateText}`}
-                            className="flex h-9 w-9 items-center justify-center rounded-lg text-[#5C574F] hover:bg-[#C85A3F]/10 hover:text-[#C85A3F] transition-colors"
+                            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-danger/10 hover:text-danger transition-colors"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
 
-                      <p className="text-xs text-[#5C574F]">{decisionLabel}</p>
+                      <p className="text-xs text-ink-muted">{decisionLabel}</p>
 
                       {pulse.tags.length > 0 && (
-                        <p className="text-xs text-[#5E7461] font-medium">
+                        <p className="text-xs text-accent font-medium">
                           {pulse.tags.join(' · ')}
                         </p>
                       )}
 
                       {pulse.privateNote && (
-                        <p className="font-serif italic text-base text-[#1F1D1A] leading-relaxed">
+                        <p className="font-serif italic text-base text-ink leading-relaxed">
                           “{pulse.privateNote}”
                         </p>
                       )}
 
                       {confirmDeleteId === pulse.id && (
-                        <div className="pt-2 border-t border-[#E6DFD5] flex items-center justify-between gap-2 text-xs">
-                          <span className="text-[#5C574F]">Delete this reflection?</span>
+                        <div className="pt-2 border-t border-hairline flex items-center justify-between gap-2 text-xs">
+                          <span className="text-ink-muted">Delete this reflection?</span>
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
@@ -515,14 +514,14 @@ export function ReflectionsView({
                                 setConfirmDeleteId(null);
                                 if (editingPulseId === pulse.id) resetForm();
                               }}
-                              className="min-h-[34px] rounded-lg bg-[#C85A3F] px-3 py-1 font-semibold text-white hover:bg-[#AE4830]"
+                              className="min-h-[34px] rounded-lg bg-danger px-3 py-1 font-semibold text-white hover:bg-danger-strong"
                             >
                               Delete
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="min-h-[34px] rounded-lg border border-[#E6DFD5] bg-[#FAF7F2] px-3 py-1 font-medium text-[#1F1D1A]"
+                              className="min-h-[34px] rounded-lg border border-hairline bg-paper px-3 py-1 font-medium text-ink"
                             >
                               Cancel
                             </button>

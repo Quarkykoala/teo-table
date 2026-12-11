@@ -103,21 +103,21 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1F1D1A]/45 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/45 backdrop-blur-xs p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-title"
     >
-      <div className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-[#FAF7F2] border border-[#E6DFD5] p-6 shadow-xl space-y-6">
-        <div className="flex items-center justify-between pb-4 border-b border-[#E6DFD5]">
-          <h2 id="settings-title" className="font-serif text-xl font-medium text-[#1F1D1A]">
+      <div className="paper-card w-full max-h-[90dvh] space-y-6 overflow-y-auto p-6 sm:max-w-lg">
+        <div className="flex items-center justify-between pb-4 border-b border-hairline">
+          <h2 id="settings-title" className="font-serif text-3xl font-normal">
             Privacy, Preferences &amp; Data
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close preferences and privacy settings"
-            className="flex h-11 w-11 items-center justify-center rounded-full text-[#5C574F] hover:bg-[#F3EEE6] hover:text-[#1F1D1A] transition-colors"
+            className="flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-paper-soft hover:text-ink transition-colors"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -128,8 +128,8 @@ export function SettingsModal({
             role={backupMessage.type === 'error' ? 'alert' : 'status'}
             className={`rounded-xl px-4 py-3 text-xs font-medium flex items-center gap-2 ${
               backupMessage.type === 'success'
-                ? 'bg-[#5E7461]/12 text-[#485B4B]'
-                : 'bg-[#C85A3F]/10 text-[#AE4830]'
+                ? 'bg-accent/12 text-accent-strong'
+                : 'bg-danger/10 text-danger-strong'
             }`}
           >
             {backupMessage.type === 'success' && <Check className="h-4 w-4 shrink-0" />}
@@ -141,7 +141,7 @@ export function SettingsModal({
         <form onSubmit={handleSaveProfile} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="pref-name" className="block text-xs font-semibold text-[#1F1D1A] mb-1.5">
+              <label htmlFor="pref-name" className="block text-xs font-semibold text-ink mb-1.5">
                 First Name (Optional)
               </label>
               <input
@@ -150,12 +150,12 @@ export function SettingsModal({
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
                 placeholder="e.g. Ananya"
-                className="w-full min-h-[44px] rounded-xl border border-[#E6DFD5] bg-white px-3.5 py-2 text-sm text-[#1F1D1A] placeholder:text-[#8A8378] focus:border-[#C85A3F] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-hairline bg-paper-card px-3.5 py-2 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
               />
             </div>
 
             <div>
-              <label htmlFor="pref-city" className="block text-xs font-semibold text-[#1F1D1A] mb-1.5">
+              <label htmlFor="pref-city" className="block text-xs font-semibold text-ink mb-1.5">
                 Your City (Optional)
               </label>
               <input
@@ -165,7 +165,7 @@ export function SettingsModal({
                 value={draftCity}
                 onChange={(e) => setDraftCity(e.target.value)}
                 placeholder="Bangalore"
-                className="w-full min-h-[44px] rounded-xl border border-[#E6DFD5] bg-white px-3.5 py-2 text-sm text-[#1F1D1A] placeholder:text-[#8A8378] focus:border-[#C85A3F] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-hairline bg-paper-card px-3.5 py-2 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
               />
               <datalist id="twotable-cities">
                 {MAJOR_CITIES.map((c) => (
@@ -177,33 +177,33 @@ export function SettingsModal({
 
           <button
             type="submit"
-            className="w-full min-h-[44px] rounded-xl bg-[#1F1D1A] px-4 py-2 text-xs font-semibold text-[#FAF7F2] hover:bg-[#35322D] transition-colors"
+            className="w-full min-h-[44px] rounded-xl bg-ink px-4 py-2 text-xs font-semibold text-paper hover:bg-ink-hover transition-colors"
           >
             Save Preferences
           </button>
         </form>
 
         {/* Transparent AI & Privacy Controls */}
-        <section className="pt-5 border-t border-[#E6DFD5] space-y-3">
-          <h3 className="text-xs font-semibold text-[#1F1D1A]">AI Processing &amp; Consent</h3>
+        <section className="pt-5 border-t border-hairline space-y-3">
+          <h3 className="text-xs font-semibold text-ink">AI Processing &amp; Consent</h3>
 
-          <label className="flex items-start gap-3 rounded-xl border border-[#E6DFD5] bg-white p-3.5 cursor-pointer">
+          <label className="flex items-start gap-3 rounded-xl border border-hairline bg-paper-card p-3.5 cursor-pointer">
             <input
               type="checkbox"
               checked={preferences.aiEnabled}
               onChange={(e) => onUpdatePreferences({ aiEnabled: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded accent-[#5E7461]"
+              className="mt-0.5 h-4 w-4 rounded accent-accent"
             />
-            <span className="text-xs leading-relaxed text-[#1F1D1A]">
+            <span className="text-xs leading-relaxed text-ink">
               <strong>Interactive AI Prompts (Watch &amp; Talk and Go Deeper)</strong>
-              <span className="block text-[#5C574F] mt-0.5">
+              <span className="block text-ink-muted mt-0.5">
                 When enabled and triggered, sends only the movie/show title or current card text and
                 stage to Gemini. Turn off to use built-in offline prompts only.
               </span>
             </span>
           </label>
 
-          <label className="flex items-start gap-3 rounded-xl border border-[#E6DFD5] bg-white p-3.5 cursor-pointer">
+          <label className="flex items-start gap-3 rounded-xl border border-hairline bg-paper-card p-3.5 cursor-pointer">
             <input
               type="checkbox"
               checked={preferences.allowBlueprintAi}
@@ -213,11 +213,11 @@ export function SettingsModal({
                   ...(!e.target.checked ? { includePrivateNotesInAi: false } : {}),
                 })
               }
-              className="mt-0.5 h-4 w-4 rounded accent-[#5E7461]"
+              className="mt-0.5 h-4 w-4 rounded accent-accent"
             />
-            <span className="text-xs leading-relaxed text-[#1F1D1A]">
+            <span className="text-xs leading-relaxed text-ink">
               <strong>Blueprint AI Synthesis (Opt-In)</strong>
-              <span className="block text-[#5C574F] mt-0.5">
+              <span className="block text-ink-muted mt-0.5">
                 Only when you click Synthesize in My Blueprint, sends anonymized spectrum values,
                 bookmarked theme counts, and reflection mood/tag counts to Gemini. Connection names
                 are always stripped.
@@ -226,7 +226,7 @@ export function SettingsModal({
           </label>
 
           <label
-            className={`flex items-start gap-3 rounded-xl border border-[#E6DFD5] bg-white p-3.5 ${
+            className={`flex items-start gap-3 rounded-xl border border-hairline bg-paper-card p-3.5 ${
               preferences.allowBlueprintAi ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
             }`}
           >
@@ -235,11 +235,11 @@ export function SettingsModal({
               disabled={!preferences.allowBlueprintAi}
               checked={preferences.includePrivateNotesInAi}
               onChange={(e) => onUpdatePreferences({ includePrivateNotesInAi: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded accent-[#5E7461]"
+              className="mt-0.5 h-4 w-4 rounded accent-accent"
             />
-            <span className="text-xs leading-relaxed text-[#1F1D1A]">
+            <span className="text-xs leading-relaxed text-ink">
               <strong>Include Short Private Note Excerpts in Blueprint AI (Off by Default)</strong>
-              <span className="block text-[#5C574F] mt-0.5">
+              <span className="block text-ink-muted mt-0.5">
                 Keep off to ensure your free-text Morning-After Mirror notes never leave this
                 device.
               </span>
@@ -248,8 +248,8 @@ export function SettingsModal({
         </section>
 
         {/* Local Data Backup, Example Data & Reset */}
-        <section className="pt-5 border-t border-[#E6DFD5] space-y-3">
-          <h3 className="text-xs font-semibold text-[#1F1D1A]">
+        <section className="pt-5 border-t border-hairline space-y-3">
+          <h3 className="text-xs font-semibold text-ink">
             Local Backup, Example Data &amp; Deletion
           </h3>
 
@@ -263,18 +263,18 @@ export function SettingsModal({
                   text: 'Unencrypted JSON backup downloaded. Store it securely.',
                 });
               }}
-              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#E6DFD5] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F1D1A] hover:bg-[#F3EEE6] transition-colors"
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-hairline bg-paper-card px-3.5 py-2 text-xs font-semibold text-ink hover:bg-paper-soft transition-colors"
             >
-              <Download className="h-4 w-4 text-[#5E7461]" aria-hidden="true" />
+              <Download className="h-4 w-4 text-accent" aria-hidden="true" />
               <span>Export JSON Backup</span>
             </button>
 
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#E6DFD5] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F1D1A] hover:bg-[#F3EEE6] transition-colors"
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-hairline bg-paper-card px-3.5 py-2 text-xs font-semibold text-ink hover:bg-paper-soft transition-colors"
             >
-              <Upload className="h-4 w-4 text-[#5E7461]" aria-hidden="true" />
+              <Upload className="h-4 w-4 text-accent" aria-hidden="true" />
               <span>Import JSON Backup</span>
             </button>
             <input
@@ -287,7 +287,7 @@ export function SettingsModal({
             />
           </div>
 
-          <p className="text-[11px] leading-relaxed text-[#5C574F]">
+          <p className="text-[11px] leading-relaxed text-ink-muted">
             Warning: Exported JSON backups are unencrypted and contain your personal reflections and
             connection history. Keep exported files private.
           </p>
@@ -302,9 +302,9 @@ export function SettingsModal({
                   text: 'Loaded 3 example connections, 3 sessions, and 3 reflections.',
                 });
               }}
-              className="flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#E6DFD5] bg-white px-3.5 py-2 text-xs font-medium text-[#1F1D1A] hover:bg-[#F3EEE6] transition-colors"
+              className="flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl border border-hairline bg-paper-card px-3.5 py-2 text-xs font-medium text-ink hover:bg-paper-soft transition-colors"
             >
-              <Database className="h-4 w-4 text-[#5E7461]" aria-hidden="true" />
+              <Database className="h-4 w-4 text-accent" aria-hidden="true" />
               <span>{demoLoaded ? 'Refresh Example Data' : 'Load Example Data'}</span>
             </button>
 
@@ -318,7 +318,7 @@ export function SettingsModal({
                     text: 'Removed example records while keeping your real data.',
                   });
                 }}
-                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#E6DFD5] bg-white px-3.5 py-2 text-xs font-medium text-[#5C574F] hover:text-[#1F1D1A] hover:bg-[#F3EEE6] transition-colors"
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-hairline bg-paper-card px-3.5 py-2 text-xs font-medium text-ink-muted hover:text-ink hover:bg-paper-soft transition-colors"
               >
                 <span>Clear Examples Only</span>
               </button>
@@ -329,14 +329,14 @@ export function SettingsModal({
             <button
               type="button"
               onClick={() => setConfirmReset(true)}
-              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#E6DFD5] bg-white px-4 py-2 text-xs font-semibold text-[#C85A3F] hover:bg-[#C85A3F]/5 transition-colors"
+              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-hairline bg-paper-card px-4 py-2 text-xs font-semibold text-danger hover:bg-danger/5 transition-colors"
             >
               <Trash2 className="h-4 w-4" aria-hidden="true" />
               <span>Delete All Local Data</span>
             </button>
           ) : (
-            <div className="rounded-xl border border-[#C85A3F]/40 bg-[#C85A3F]/5 p-3.5 space-y-2.5">
-              <p className="text-xs leading-relaxed text-[#1F1D1A]">
+            <div className="rounded-xl border border-danger/40 bg-danger/5 p-3.5 space-y-2.5">
+              <p className="text-xs leading-relaxed text-ink">
                 This permanently erases all connections, sessions, scenario choices, and reflections
                 saved in this browser. Deleting local data does not retroactively erase requests
                 previously sent to Gemini.
@@ -349,14 +349,14 @@ export function SettingsModal({
                     setConfirmReset(false);
                     onClose();
                   }}
-                  className="flex-1 min-h-[40px] rounded-lg bg-[#C85A3F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#AE4830]"
+                  className="flex-1 min-h-[40px] rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-white hover:bg-danger-strong"
                 >
                   Confirm Delete Local Data
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
-                  className="flex-1 min-h-[40px] rounded-lg border border-[#E6DFD5] bg-white px-3 py-1.5 text-xs font-medium text-[#1F1D1A]"
+                  className="flex-1 min-h-[40px] rounded-lg border border-hairline bg-paper-card px-3 py-1.5 text-xs font-medium text-ink"
                 >
                   Cancel
                 </button>
@@ -366,9 +366,9 @@ export function SettingsModal({
         </section>
 
         {/* Honest Privacy, Shared-Device & Safety Disclosures */}
-        <section className="pt-4 border-t border-[#E6DFD5] space-y-2.5 text-[11px] leading-relaxed text-[#5C574F]">
+        <section className="pt-4 border-t border-hairline space-y-2.5 text-[11px] leading-relaxed text-ink-muted">
           <div className="flex items-start gap-2">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-[#5E7461] mt-0.5" aria-hidden="true" />
+            <ShieldCheck className="h-4 w-4 shrink-0 text-accent mt-0.5" aria-hidden="true" />
             <p>
               <strong>Local Storage Notice:</strong> Your data is stored locally in this browser’s{' '}
               <code>localStorage</code> and is not encrypted. Anyone with access to this device or

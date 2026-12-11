@@ -1,4 +1,5 @@
 import { SlidersHorizontal } from 'lucide-react';
+import { m } from 'motion/react';
 import { ActiveTab } from '../types';
 
 interface TopBarProps {
@@ -9,25 +10,25 @@ interface TopBarProps {
 
 export function TopBar({ activeTab, onSelectTab, onOpenSettings }: TopBarProps) {
   const navItems: { id: ActiveTab; label: string }[] = [
-    { id: 'play', label: 'Play' },
+    { id: 'play', label: 'Conversations' },
     { id: 'reflections', label: 'Reflections' },
     { id: 'blueprint', label: 'My Blueprint' },
   ];
 
   return (
-    <header className="sticky top-0 z-30 h-14 border-b border-[#E6DFD5] bg-[#FAF7F2]/95 backdrop-blur-md">
-      <div className="mx-auto flex h-full max-w-5xl items-center justify-between gap-8 px-4 sm:px-6">
+    <header className="sticky top-0 z-30 border-b border-dotted border-paper-edge bg-paper">
+      <div className="page-container grid min-h-16 grid-cols-[1fr_auto] items-center gap-4 md:grid-cols-[1fr_auto_auto]">
         <button
           type="button"
           onClick={() => onSelectTab('play')}
-          className="font-serif text-xl font-medium tracking-tight text-[#1F1D1A] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C85A3F]"
+          className="wordmark min-h-11 justify-self-start text-ink"
         >
           TwoTable
         </button>
 
         <nav
           aria-label="Primary"
-          className="hidden md:flex items-center gap-8 text-sm font-medium"
+          className="hidden items-center gap-4 text-sm font-medium md:flex lg:gap-6"
         >
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
@@ -36,19 +37,22 @@ export function TopBar({ activeTab, onSelectTab, onOpenSettings }: TopBarProps) 
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative py-1 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C85A3F] ${
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative min-h-11 whitespace-nowrap px-1 transition-colors ${
                   isActive
-                    ? 'text-[#1F1D1A] font-semibold'
-                    : 'text-[#5C574F] hover:text-[#1F1D1A]'
+                    ? 'text-ink'
+                    : 'text-ink-muted hover:text-ink'
                 }`}
               >
-                {item.label}
                 {isActive && (
-                  <span
+                  <m.span
+                    layoutId="desktop-navigation-selection"
+                    className="pointer-events-none absolute inset-x-1 bottom-1.5 h-px bg-accent"
+                    transition={{ type: 'spring', stiffness: 375, damping: 29 }}
                     aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-[17px] h-0.5 bg-[#C85A3F]"
                   />
                 )}
+                <span className="relative">{item.label}</span>
               </button>
             );
           })}
@@ -58,10 +62,10 @@ export function TopBar({ activeTab, onSelectTab, onOpenSettings }: TopBarProps) 
           type="button"
           onClick={onOpenSettings}
           aria-label="Privacy, Preferences and Data"
-          className="flex min-h-[44px] items-center gap-2 px-3 text-sm font-medium text-[#5C574F] hover:text-[#1F1D1A] transition-colors whitespace-nowrap shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C85A3F]"
+          className="button button-quiet justify-self-end px-2"
         >
           <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-          <span className="hidden sm:inline">Privacy &amp; Data</span>
+          <span>Privacy<span className="hidden sm:inline"> &amp; Data</span></span>
         </button>
       </div>
     </header>

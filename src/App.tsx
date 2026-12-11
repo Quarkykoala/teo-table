@@ -555,7 +555,7 @@ export default function App() {
     : null;
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-[#1F1D1A] flex flex-col pb-20 md:pb-10">
+    <div className="app-shell flex flex-col bg-paper text-ink">
       <TopBar
         activeTab={activeTab}
         onSelectTab={(tab) => setFlow({ view: 'tab', tab })}
@@ -565,7 +565,7 @@ export default function App() {
       {storageWarning && (
         <div
           role="alert"
-          className="bg-[#C85A3F]/10 border-b border-[#C85A3F]/30 px-4 py-2.5 text-center text-xs text-[#AE4830]"
+          className="bg-danger/10 border-b border-danger/30 px-4 py-2.5 text-center text-xs text-danger-strong"
         >
           {storageWarning}
         </div>
@@ -592,8 +592,6 @@ export default function App() {
         ) : activeTab === 'play' ? (
           <HomeView
             people={store.people}
-            sessionsCount={store.sessions.length}
-            completenessPercent={store.blueprint.completenessPercent}
             demoLoaded={store.demoLoaded}
             activeSession={store.activeSession}
             onQuickStart={() => setFlow({ view: 'deck-selector' })}
@@ -606,7 +604,6 @@ export default function App() {
             onAddPerson={handleAddPerson}
             onLoadDemoData={handleLoadDemoData}
             onClearDemoData={handleClearDemoData}
-            onOpenReflections={() => setFlow({ view: 'tab', tab: 'reflections' })}
           />
         ) : activeTab === 'reflections' ? (
           <ReflectionsView

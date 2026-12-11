@@ -24,19 +24,19 @@ export const STAGE_META: Record<
 > = {
   spark: {
     title: 'Spark & Curiosity',
-    subtitle: 'Playful curiosity and everyday delights without the interview vibe.',
+    subtitle: 'Light questions about interests and daily life.',
     dateRange: 'Dates 1–2',
     researchNote: 'Reciprocal curiosity & lighthearted disclosure',
   },
   story: {
     title: 'Story & Depth',
-    subtitle: 'Warm vulnerability, care styles, and the chapters that shaped you.',
+    subtitle: 'Share stories about what shaped you.',
     dateRange: 'Dates 3–4',
     researchNote: 'Gradual self-disclosure & perceived responsiveness',
   },
   alignment: {
     title: 'Life & Alignment',
-    subtitle: 'Real-world tradeoffs on family, money, conflict, household life, and futures.',
+    subtitle: 'Explore values, family, and future plans.',
     dateRange: 'Dates 5+',
     researchNote: 'Shared life values & intentional decisions',
   },

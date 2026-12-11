@@ -135,18 +135,18 @@ export function Exercise555View({ personName, onExit }: Exercise555ViewProps) {
   const phase = PHASES[phaseIndex]!;
 
   return (
-    <div className="min-h-screen flex flex-col justify-between px-4 sm:px-6 py-6 sm:py-10 bg-[#FAF7F2]">
+    <div className="flex min-h-dvh flex-col justify-between bg-paper-deep px-4 py-6 sm:px-6 sm:py-10">
       <header className="mx-auto w-full max-w-xl flex items-center justify-between gap-4">
         <button
           type="button"
           onClick={onExit}
-          className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-[#5C574F] hover:text-[#1F1D1A] transition-colors"
+          className="button button-quiet -ml-2 px-2"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>Back to Decks</span>
         </button>
 
-        <div className="text-xs font-medium text-[#5C574F] tabular-nums">
+        <div className="text-xs font-medium text-ink-muted tabular-nums">
           <span>5-5-5 Guided Listening</span>
           {personName && (
             <>
@@ -159,14 +159,14 @@ export function Exercise555View({ personName, onExit }: Exercise555ViewProps) {
 
       <main className="mx-auto w-full max-w-xl my-auto py-8">
         {completed ? (
-          <section className="animate-card-deal rounded-3xl border border-[#E6DFD5] bg-white p-8 sm:p-10 editorial-deck-shadow space-y-5 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#5E7461]/12 text-[#5E7461]">
+          <section className="paper-card animate-card-deal space-y-5 p-8 text-center sm:p-10">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/12 text-accent">
               <Check className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h1 className="font-serif text-3xl font-normal text-[#1F1D1A]">
+            <h1 className="page-title">
               5-5-5 Exercise Complete
             </h1>
-            <p className="text-sm leading-relaxed text-[#5C574F] max-w-md mx-auto">
+            <p className="text-sm leading-relaxed text-ink-muted max-w-md mx-auto">
               Thank you for taking 15 unhurried minutes to listen and reflect together. Carry only
               what felt helpful—no pressure to solve everything in one sitting.
             </p>
@@ -178,38 +178,38 @@ export function Exercise555View({ personName, onExit }: Exercise555ViewProps) {
                   setPhaseIndex(0);
                   resetPhaseTimer();
                 }}
-                className="min-h-[46px] rounded-xl border border-[#E6DFD5] bg-[#FAF7F2] px-5 py-2.5 text-sm font-medium text-[#1F1D1A] hover:bg-[#F3EEE6]"
+                className="button button-secondary"
               >
                 Run Again
               </button>
               <button
                 type="button"
                 onClick={onExit}
-                className="min-h-[46px] rounded-xl bg-[#1F1D1A] px-6 py-2.5 text-sm font-semibold text-[#FAF7F2] hover:bg-[#35322D]"
+                className="button button-primary"
               >
                 Return to Decks
               </button>
             </div>
           </section>
         ) : (
-          <article className="animate-card-deal rounded-3xl border border-[#E6DFD5] bg-white p-7 sm:p-10 editorial-deck-shadow space-y-6">
-            <div className="flex items-center justify-between text-xs font-medium text-[#5C574F]">
+          <article className="paper-card animate-card-deal space-y-6 p-6 sm:p-10">
+            <div className="flex items-center justify-between text-xs font-medium text-ink-muted">
               <span>Phase {phase.step} of 3</span>
               <span className="font-mono tabular-nums">5-5-5 Method</span>
             </div>
 
             <div>
-              <h1 className="font-serif text-2xl sm:text-3xl font-normal text-[#1F1D1A] leading-snug">
+              <h1 className="page-title">
                 {phase.title}
               </h1>
-              <p className="mt-2 text-sm text-[#5E7461] font-medium">{phase.subtitle}</p>
-              <p className="mt-3 text-sm sm:text-base leading-relaxed text-[#5C574F]">
+              <p className="ink-note mt-2">{phase.subtitle}</p>
+              <p className="mt-3 text-sm sm:text-base leading-relaxed text-ink-muted">
                 {phase.guidance}
               </p>
             </div>
 
             {/* Timestamp-accurate 5-minute countdown */}
-            <div className="rounded-2xl border border-[#E6DFD5] bg-[#FAF7F2] p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="rounded-2xl border border-hairline bg-paper p-5 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-4">
                 <svg
                   width="68"
@@ -218,13 +218,13 @@ export function Exercise555View({ personName, onExit }: Exercise555ViewProps) {
                   aria-hidden="true"
                   className="-rotate-90 shrink-0"
                 >
-                  <circle cx="34" cy="34" r="30" fill="none" stroke="#E6DFD5" strokeWidth="4" />
+                  <circle cx="34" cy="34" r="30" fill="none" stroke="var(--color-hairline)" strokeWidth="4" />
                   <circle
                     cx="34"
                     cy="34"
                     r="30"
                     fill="none"
-                    stroke="#5E7461"
+                    stroke="var(--color-accent)"
                     strokeWidth="4"
                     strokeLinecap="round"
                     strokeDasharray={ringCircumference}
@@ -233,11 +233,11 @@ export function Exercise555View({ personName, onExit }: Exercise555ViewProps) {
                   />
                 </svg>
                 <div>
-                  <div className="text-xs text-[#5C574F]">Phase Timer</div>
+                  <div className="text-xs text-ink-muted">Phase Timer</div>
                   <div
                     role="timer"
                     aria-live="off"
-                    className="mt-0.5 font-mono text-3xl font-medium tabular-nums text-[#1F1D1A]"
+                    className="mt-0.5 font-mono text-3xl font-medium tabular-nums text-ink"
                   >
                     {formattedTime}
                   </div>
@@ -248,7 +248,7 @@ export function Exercise555View({ personName, onExit }: Exercise555ViewProps) {
                 <button
                   type="button"
                   onClick={handleToggleRun}
-                  className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C85A3F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#AE4830] transition-colors whitespace-nowrap"
+                  className="button button-primary px-3 text-xs whitespace-nowrap"
                 >
                   {isRunning ? (
                     <>
@@ -266,14 +266,14 @@ export function Exercise555View({ personName, onExit }: Exercise555ViewProps) {
                   type="button"
                   onClick={resetPhaseTimer}
                   aria-label="Reset 5-minute phase timer"
-                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E6DFD5] bg-white text-[#5C574F] hover:text-[#1F1D1A] transition-colors"
+                  className="button button-secondary size-11 px-0"
                 >
                   <RotateCcw className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
 
-            <p className="text-xs text-[#8A8378] leading-relaxed">
+            <p className="text-xs text-ink-subtle leading-relaxed">
               This is a lightweight structured listening aid—not a validated standalone therapy
               protocol. Pause or skip anytime if a topic feels uncomfortable.
             </p>
@@ -287,7 +287,7 @@ export function Exercise555View({ personName, onExit }: Exercise555ViewProps) {
             type="button"
             onClick={handlePrevPhase}
             disabled={phaseIndex === 0}
-            className="inline-flex min-h-[46px] items-center gap-1.5 rounded-xl border border-[#E6DFD5] bg-white px-4 py-2.5 text-sm font-medium text-[#1F1D1A] hover:bg-[#F3EEE6] disabled:opacity-40 transition-colors"
+            className="inline-flex min-h-[46px] items-center gap-1.5 rounded-xl border border-hairline bg-paper-card px-4 py-2.5 text-sm font-medium text-ink hover:bg-paper-soft disabled:opacity-40 transition-colors"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             <span>Previous</span>
@@ -296,7 +296,7 @@ export function Exercise555View({ personName, onExit }: Exercise555ViewProps) {
           <button
             type="button"
             onClick={handleNextPhase}
-            className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#1F1D1A] px-5 py-2.5 text-sm font-semibold text-[#FAF7F2] hover:bg-[#35322D] transition-colors"
+            className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-ink px-5 py-2.5 text-sm font-semibold text-paper hover:bg-ink-hover transition-colors"
           >
             <span>{phaseIndex + 1 >= PHASES.length ? 'Finish Exercise' : 'Next Phase'}</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
