@@ -97,13 +97,15 @@ DNS is at Namecheap:
 
 | Type | Host | Value |
 | --- | --- | --- |
-| ALIAS | `@` | the CNAME target Railway shows for the custom domain |
+| ALIAS | `@` | the CNAME target Railway shows for `curiousdates.com` |
+| CNAME | `www` | the CNAME target Railway shows for `www.curiousdates.com` |
 | TXT | `_railway-verify` | the `railway-verify=…` token Railway shows. Must match exactly, or no HTTPS certificate is issued |
-| URL redirect (301) | `www` | `https://curiousdates.com` |
 
-Hobby allows one custom domain per service, so `www` goes through Namecheap's redirect. That
-works over plain http but not https. Putting Cloudflare's free plan in front would fix `www`,
-and would also cache the 6 MB voice runtime to cut bandwidth.
+Attach both `curiousdates.com` and `www.curiousdates.com` as custom domains on the Railway service
+so Railway provisions managed TLS for both hostnames (avoiding port 443 timeouts under apex HSTS
+`includeSubDomains`). With `APP_ORIGIN=https://curiousdates.com`, the server automatically returns
+a `301` redirect (or `308` for non-GET/HEAD requests) from `www.curiousdates.com` to
+`https://curiousdates.com` with path, query string, and HSTS headers preserved.
 
 Costs are usage-based: about $5 a month (the Hobby fee, which includes $5 of usage) until
 traffic grows. Set a usage limit in Railway's billing settings. When the store or people-matching
