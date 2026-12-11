@@ -23,6 +23,32 @@ export class ApiError extends Error {
   }
 }
 
+export type UnauthorizedListener = () => void;
+
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+/** Registers a listener invoked whenever an API request returns HTTP 401. */
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+function notifyUnauthorized(): void {
+  for (const listener of unauthorizedListeners) {
+    try {
+      listener();
+    } catch {
+      // Keep notifying other listeners even if one throws.
+    }
+  }
+}
+
+export function isUnauthorizedError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
 /** Turns any thrown value into a short, human message safe to render inline. */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -68,7 +94,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    const message = readServerError(payload) ?? `Request failed (${response.status}).`;
+    if (response.status === 401) {
+      notifyUnauthorized();
+    }
+    const fallback =
+      response.status === 401
+        ? 'Your session expired. Sign in with your passkey to continue.'
+        : 'Something went wrong. Please try again.';
+    const message = readServerError(payload) ?? fallback;
     throw new ApiError(message, response.status);
   }
 

@@ -17,6 +17,7 @@ interface HumanTextareaProps {
   rows?: number;
   placeholder?: string;
   hint?: string;
+  draftNote?: string | null;
   disabled?: boolean;
   tracker: ComposeStatsTracker;
 }
@@ -31,6 +32,7 @@ export function HumanTextarea({
   rows = 3,
   placeholder,
   hint,
+  draftNote = null,
   disabled = false,
   tracker,
 }: HumanTextareaProps) {
@@ -84,10 +86,25 @@ export function HumanTextarea({
       />
       <div className="field-foot">
         <MicButton disabled={disabled} onTranscript={handleTranscript} />
-        <span className="char-count">
-          {value.length}/{maxLength}
+        <span className="field-meta">
+          <span className="char-count">
+            {value.length}/{maxLength}
+          </span>
+          {draftNote ? (
+            <>
+              <span className="field-sep" aria-hidden="true">·</span>
+              <span className="draft-note" role="status">
+                {draftNote}
+              </span>
+            </>
+          ) : null}
+          {hint ? (
+            <>
+              <span className="field-sep field-hint" aria-hidden="true">·</span>
+              <span className="field-hint">{hint}</span>
+            </>
+          ) : null}
         </span>
-        {hint ? <span className="field-hint">{hint}</span> : null}
       </div>
       {pasteBlocked ? (
         <p className="form-note" id={noteId} role="status">

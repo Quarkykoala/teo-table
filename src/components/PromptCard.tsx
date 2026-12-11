@@ -11,6 +11,8 @@ interface PromptCardProps {
   prompt: WallPrompt;
   /** Members can answer and report; readers can read and listen. */
   signedIn: boolean;
+  sessionExpired: boolean;
+  onReauth: () => Promise<boolean>;
   onAnswerPosted: (promptId: number, answer: WallAnswer | null) => void;
   /** Called when a report hides this prompt, so the wall can refresh. */
   onHidden: () => void;
@@ -27,7 +29,14 @@ export function answerCountLabel(count: number): string {
   return `${safeCount} answers`;
 }
 
-export function PromptCard({ prompt, signedIn, onAnswerPosted, onHidden }: PromptCardProps) {
+export function PromptCard({
+  prompt,
+  signedIn,
+  sessionExpired,
+  onReauth,
+  onAnswerPosted,
+  onHidden,
+}: PromptCardProps) {
   const answers = Array.isArray(prompt.answers) ? prompt.answers : [];
   const answerCount = typeof prompt.answerCount === 'number' ? prompt.answerCount : answers.length;
 
@@ -52,13 +61,34 @@ export function PromptCard({ prompt, signedIn, onAnswerPosted, onHidden }: Promp
           <span className="answer-count">{answerCountLabel(answerCount)}</span>
           <span className="prompt-actions">
             <ListenButton prompt={prompt} />
-            {signedIn ? <ReportLink itemType="prompt" itemId={prompt.id} onHidden={onHidden} /> : null}
+            {signedIn ? (
+              <ReportLink
+                itemType="prompt"
+                itemId={prompt.id}
+                onHidden={onHidden}
+                sessionExpired={sessionExpired}
+                onReauth={onReauth}
+              />
+            ) : null}
           </span>
         </div>
       </div>
 
-      <AnswerList answers={answers} signedIn={signedIn} onHidden={onHidden} />
-      {signedIn ? <AnswerComposer promptId={prompt.id} onPosted={onAnswerPosted} /> : null}
+      <AnswerList
+        answers={answers}
+        signedIn={signedIn}
+        sessionExpired={sessionExpired}
+        onReauth={onReauth}
+        onHidden={onHidden}
+      />
+      {signedIn ? (
+        <AnswerComposer
+          promptId={prompt.id}
+          onPosted={onAnswerPosted}
+          sessionExpired={sessionExpired}
+          onReauth={onReauth}
+        />
+      ) : null}
     </article>
   );
 }

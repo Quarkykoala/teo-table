@@ -54,13 +54,41 @@ export function typedUnits(inputType: string | undefined, data: string | null | 
   return 1;
 }
 
-export function useComposeStats(): ComposeStatsTracker {
+export function sanitizeInitialStats(initial?: Partial<ComposeStats> | null): ComposeStats {
+  const nonNegative = (value: number | undefined, max?: number): number => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      return 0;
+    }
+    const rounded = Math.round(value);
+    return max !== undefined ? Math.min(max, rounded) : rounded;
+  };
+  return {
+    composeMs: nonNegative(initial?.composeMs, MAX_COMPOSE_MS),
+    keystrokes: nonNegative(initial?.keystrokes),
+    spokenMs: nonNegative(initial?.spokenMs, MAX_COMPOSE_MS),
+    spokenChars: nonNegative(initial?.spokenChars),
+  };
+}
+
+export function computeComposeMs(
+  baseComposeMs: number,
+  startedAt: number | null,
+  now: number,
+): number {
+  const elapsed = startedAt === null ? 0 : Math.max(0, Math.round(now - startedAt));
+  return Math.min(MAX_COMPOSE_MS, Math.max(0, Math.round(baseComposeMs)) + elapsed);
+}
+
+export function useComposeStats(initial?: Partial<ComposeStats> | null): ComposeStatsTracker {
+  const initialStats = sanitizeInitialStats(initial);
+  const baseComposeMsRef = useRef(initialStats.composeMs);
   const startedAtRef = useRef<number | null>(null);
-  const keystrokesRef = useRef(0);
-  const spokenMsRef = useRef(0);
-  const spokenCharsRef = useRef(0);
+  const keystrokesRef = useRef(initialStats.keystrokes);
+  const spokenMsRef = useRef(initialStats.spokenMs);
+  const spokenCharsRef = useRef(initialStats.spokenChars);
 
   const reset = (): void => {
+    baseComposeMsRef.current = 0;
     startedAtRef.current = null;
     keystrokesRef.current = 0;
     spokenMsRef.current = 0;
@@ -87,18 +115,12 @@ export function useComposeStats(): ComposeStatsTracker {
     keystrokesRef.current += units;
   };
 
-  const snapshot = (): ComposeStats => {
-    const startedAt = startedAtRef.current;
-    return {
-      composeMs:
-        startedAt === null
-          ? 0
-          : Math.min(MAX_COMPOSE_MS, Math.max(0, Math.round(Date.now() - startedAt))),
-      keystrokes: keystrokesRef.current,
-      spokenMs: spokenMsRef.current,
-      spokenChars: spokenCharsRef.current,
-    };
-  };
+  const snapshot = (): ComposeStats => ({
+    composeMs: computeComposeMs(baseComposeMsRef.current, startedAtRef.current, Date.now()),
+    keystrokes: keystrokesRef.current,
+    spokenMs: spokenMsRef.current,
+    spokenChars: spokenCharsRef.current,
+  });
 
   return { handleInput, addSpoken, snapshot, reset };
 }
