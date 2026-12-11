@@ -20,6 +20,7 @@ import {
   MODEL_APPROX_MB,
   preloadModel,
   recordDebugError,
+  resetDictationCrashes,
   setDebugAudioSeconds,
   setDebugSampleRate,
   subscribeDebugInfo,
@@ -296,6 +297,12 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
     }
   };
 
+  const handleResetAndRetry = (): void => {
+    resetDictationCrashes();
+    setError(null);
+    void start();
+  };
+
   const downloading = engine !== 'browser' && model.state === 'downloading';
   let label: string;
   if (phase === 'recording') {
@@ -351,6 +358,16 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
         <span className="mic-error" role="alert">
           {error}
         </span>
+      ) : null}
+      {error && getCrashCount() >= 2 ? (
+        <button
+          type="button"
+          className="mic-reset"
+          onClick={handleResetAndRetry}
+          disabled={disabled || phase !== 'idle'}
+        >
+          Reset and try again
+        </button>
       ) : null}
     </span>
   );
