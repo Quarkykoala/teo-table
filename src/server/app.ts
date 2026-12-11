@@ -152,6 +152,24 @@ function parseOrigin(raw: string | undefined): RelyingParty | null {
   }
 }
 
+function wwwAliasFor(rp: RelyingParty | null): string | null {
+  if (!rp) {
+    return null;
+  }
+  const host = rp.rpID.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.startsWith('www.') ||
+    !host.includes('.') ||
+    /^[\d.]+$/.test(host) ||
+    host.includes(':')
+  ) {
+    return null;
+  }
+  return `www.${host}`;
+}
+
 export function createApp(options: CreateAppOptions): express.Express {
   const {
     db,
@@ -164,6 +182,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     passkeys = simpleWebAuthnPasskeys,
   } = options;
   const fixedRelyingParty = parseOrigin(options.origin ?? process.env.APP_ORIGIN);
+  const wwwAliasHost = wwwAliasFor(fixedRelyingParty);
 
   const limiter = new SlidingWindowRateLimiter(
     rateLimit?.max ?? WRITE_RATE_LIMIT_MAX,
@@ -245,6 +264,19 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
     next();
   });
+
+  if (fixedRelyingParty && wwwAliasHost) {
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      const requestHost = (req.hostname ?? '').toLowerCase().replace(/\.$/, '');
+      if (requestHost === wwwAliasHost) {
+        const pathAndQuery = req.originalUrl.startsWith('/') ? req.originalUrl : `/${req.originalUrl}`;
+        const status = req.method === 'GET' || req.method === 'HEAD' ? 301 : 308;
+        res.redirect(status, `${fixedRelyingParty.origin}${pathAndQuery}`);
+        return;
+      }
+      next();
+    });
+  }
 
   app.use('/api', express.json({ limit: JSON_BODY_LIMIT }));
 
