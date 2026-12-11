@@ -1,17 +1,20 @@
 /** "Have a code?" on the home page: type an invite code to get to the join page. */
 
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
+import { FormField, focusFirstInvalidField } from './FormField';
 import { parseTypedCode } from './inviteCodeInput';
 
 export function CodeEntry() {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const code = parseTypedCode(value);
     if (!code) {
       setError('Invite codes are 10 letters and numbers, like ABCDE-FGHJK.');
+      focusFirstInvalidField(event.currentTarget, inputRef.current);
       return;
     }
     window.location.assign(`/join/${code}`);
@@ -19,34 +22,31 @@ export function CodeEntry() {
 
   return (
     <form className="code-entry" onSubmit={handleSubmit} noValidate>
-      <label className="gate-note" htmlFor="invite-code-input">
-        Have an invite code?
-      </label>
-      <input
+      <FormField
         id="invite-code-input"
-        className="wall-input"
-        type="text"
+        label="Have an invite code?"
+        labelClassName="gate-note"
         value={value}
+        required
+        error={error}
         maxLength={16}
         autoComplete="off"
         autoCapitalize="characters"
         spellCheck={false}
         placeholder="ABCDE-FGHJK"
-        onChange={(event) => {
-          setValue(event.target.value);
+        inputRef={inputRef}
+        onChange={(nextValue) => {
+          setValue(nextValue);
           if (error) {
             setError(null);
           }
         }}
+        inlineAction={
+          <button type="submit" className="listen-button">
+            Join
+          </button>
+        }
       />
-      <button type="submit" className="listen-button">
-        Join
-      </button>
-      {error ? (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
     </form>
   );
 }
