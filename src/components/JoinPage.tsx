@@ -24,10 +24,12 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setStatus('checking');
+    setError(null);
     lookupInvite(code)
       .then((result) => {
         if (!cancelled) {
@@ -44,7 +46,14 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, retryCount]);
+
+  const handleRetry = (): void => {
+    if (status === 'checking') {
+      return;
+    }
+    setRetryCount((count) => count + 1);
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -116,6 +125,9 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       {status === 'error' ? (
         <div className="state-note state-error" role="alert">
           <p>Could not check this invite. {error}</p>
+          <button type="button" className="button-secondary" onClick={handleRetry}>
+            Try again
+          </button>
         </div>
       ) : null}
 
