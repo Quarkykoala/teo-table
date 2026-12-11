@@ -21,6 +21,7 @@ interface WallPageProps {
   nextBefore: number | null;
   feedStatus: FeedStatus;
   feedError: string | null;
+  retryingWall: boolean;
   loadingOlder: boolean;
   olderError: string | null;
   onSignIn: () => void;
@@ -30,6 +31,7 @@ interface WallPageProps {
   onAnswerPosted: (promptId: number, answer: WallAnswer | null) => void;
   onItemHidden: () => void;
   onRetryWall: () => void;
+  onRetryRefresh: () => void;
   onLoadOlder: () => void;
 }
 
@@ -44,6 +46,7 @@ export function WallPage({
   nextBefore,
   feedStatus,
   feedError,
+  retryingWall,
   loadingOlder,
   olderError,
   onSignIn,
@@ -53,6 +56,7 @@ export function WallPage({
   onAnswerPosted,
   onItemHidden,
   onRetryWall,
+  onRetryRefresh,
   onLoadOlder,
 }: WallPageProps) {
   return (
@@ -122,6 +126,7 @@ export function WallPage({
               type="button"
               className="button-secondary"
               onClick={onRetryWall}
+              disabled={retryingWall}
             >
               Try again
             </button>
@@ -129,9 +134,21 @@ export function WallPage({
         ) : null}
 
         {feedStatus === 'ready' && feedError ? (
-          <p className="form-error" role="alert">
-            {feedError}
-          </p>
+          <div
+            className="form-error flex flex-wrap items-center justify-between gap-3"
+            style={{ marginBottom: '1.25rem' }}
+            role="alert"
+          >
+            <span>{feedError}</span>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={onRetryRefresh}
+              disabled={retryingWall}
+            >
+              Try again
+            </button>
+          </div>
         ) : null}
 
         {feedStatus === 'ready' && prompts.length === 0 && !feedError ? (

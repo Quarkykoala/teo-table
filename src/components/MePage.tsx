@@ -12,12 +12,21 @@ type Status = 'loading' | 'ready' | 'error';
 
 interface MePageProps {
   showNamePrompt: boolean;
+  signingOut: boolean;
+  signOutError: string | null;
   onNameSaved: (user: WallUser) => void;
   onSkipName: () => void;
   onSignOut: () => void;
 }
 
-export function MePage({ showNamePrompt, onNameSaved, onSkipName, onSignOut }: MePageProps) {
+export function MePage({
+  showNamePrompt,
+  signingOut,
+  signOutError,
+  onNameSaved,
+  onSkipName,
+  onSignOut,
+}: MePageProps) {
   const [posts, setPosts] = useState<MePosts>({ prompts: [], answers: [] });
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -125,10 +134,29 @@ export function MePage({ showNamePrompt, onNameSaved, onSkipName, onSignOut }: M
         </>
       ) : null}
       <div className="signout-row">
-        <button type="button" className="link-button" onClick={onSignOut}>
-          Sign out on this device
+        <button
+          type="button"
+          className="link-button"
+          onClick={onSignOut}
+          disabled={signingOut}
+        >
+          {signingOut ? 'Signing out…' : 'Sign out on this device'}
         </button>
       </div>
+
+      {signOutError ? (
+        <div className="state-note state-error" role="alert">
+          <p>Could not sign out. {signOutError}</p>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={onSignOut}
+            disabled={signingOut}
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
