@@ -342,3 +342,60 @@ test('transient email failure keeps entry pending and removes unused minted invi
     assert.equal(decryptWaitlistEmail(enc, TEST_ENCRYPTION_KEY), 'retry@example.com');
   });
 });
+
+test('unsubscribe link GET only shows a confirm form; the POST from that form unsubscribes', async () => {
+  await withServer(async (ctx) => {
+    await call(ctx, 'POST', '/api/waitlist', { body: { email: 'scanner@example.com' } });
+    const token = (
+      ctx.db.prepare('SELECT unsubscribe_token AS token FROM waitlist_entries ORDER BY id ASC LIMIT 1').get() as {
+        token: string;
+      }
+    ).token;
+    const suppressed = (): boolean =>
+      (ctx.db.prepare('SELECT suppressed_at AS at FROM waitlist_entries WHERE unsubscribe_token = ?').get(token) as {
+        at: number | null;
+      }).at !== null;
+    const url = `${ctx.baseUrl}/api/waitlist/unsubscribe?token=${encodeURIComponent(token)}`;
+
+    // A browser, link preview or email security scanner opening the link must not unsubscribe.
+    for (const accept of ['text/html,application/xhtml+xml', '*/*']) {
+      await fetch(url, { headers: { Accept: accept } }).then((r) => r.text());
+    }
+    const page = await fetch(url, { headers: { Accept: 'text/html' } });
+    const html = await page.text();
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('cache-control'), 'no-store');
+    assert.match(html, /<form method="post" action="\/api\/waitlist\/unsubscribe\?token=/);
+    assert.equal(suppressed(), false, 'GET must not unsubscribe');
+
+    // Submitting the confirm form (urlencoded, token in the query string) unsubscribes.
+    const submit = await fetch(url, {
+      method: 'POST',
+      headers: { Accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded' },
+      body: '',
+    });
+    assert.equal(submit.status, 200);
+    assert.match(await submit.text(), /unsubscribed/i);
+    assert.equal(suppressed(), true);
+
+    // RFC 8058 one-click POST from a mail client also works and returns JSON.
+    const oneClick = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'List-Unsubscribe=One-Click',
+    });
+    assert.equal(oneClick.status, 200);
+    assert.equal(((await oneClick.json()) as { ok: boolean }).ok, true);
+
+    // Tokens can't be probed: an unknown token gets the same success response.
+    const unknown = await call<{ ok: boolean }>(ctx, 'POST', '/api/waitlist/unsubscribe?token=nope');
+    assert.equal(unknown.status, 200);
+    assert.equal(unknown.body.ok, true);
+
+    // Markup in the token is escaped in the form action.
+    const hostile = await fetch(`${ctx.baseUrl}/api/waitlist/unsubscribe?token=${encodeURIComponent('"><script>x</script>')}`, {
+      headers: { Accept: 'text/html' },
+    }).then((r) => r.text());
+    assert.doesNotMatch(hostile, /<script>/);
+  });
+});

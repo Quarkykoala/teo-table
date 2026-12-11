@@ -140,6 +140,14 @@ interface PendingCeremony {
   inviteCode?: string;
 }
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function bodyOf(req: Request): Record<string, unknown> {
   return isPlainObject(req.body) ? req.body : {};
 }
@@ -449,30 +457,63 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json({ ok: true, message: WAITLIST_CONFIRMATION_MESSAGE } satisfies WaitlistResponse);
   });
 
-  const handleWaitlistUnsubscribe = (req: Request, res: Response): void => {
+  const unsubscribePage = (title: string, body: string): string =>
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<meta name="robots" content="noindex"><title>${title} — TwoTable</title></head>` +
+    `<body style="font-family:Georgia,serif;background:#F7F0E1;color:#22314F;padding:3rem 1.5rem;max-width:34rem;margin:0 auto;">` +
+    `<h1 style="font-weight:400;">${title}</h1>${body}` +
+    `<p><a href="/" style="color:#B2482E;">Back to TwoTable</a></p></body></html>`;
+
+  const unsubscribeTokenOf = (req: Request): string => {
     const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
     const bodyToken = typeof bodyOf(req).token === 'string' ? String(bodyOf(req).token).trim() : '';
-    const token = queryToken || bodyToken;
+    return queryToken || bodyToken;
+  };
+
+  // GET never changes state: email security scanners and link previews fetch every link in a
+  // message, so a GET that unsubscribed would silently remove people who never clicked. It only
+  // shows a confirm button that POSTs back to the same URL (token in the query string, so no
+  // form-body parser is needed). Mail clients' RFC 8058 one-click POST hits the same handler.
+  app.get('/api/waitlist/unsubscribe', (req: Request, res: Response) => {
+    const token = unsubscribeTokenOf(req);
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.accepts(['html', 'json']) !== 'html') {
+      res.status(405).set('Allow', 'POST').json({ error: 'Use POST to unsubscribe.' });
+      return;
+    }
+    if (!token) {
+      res.status(400).type('html').send(unsubscribePage('Link incomplete', '<p>This unsubscribe link is missing its token. Please use the link from your invite email.</p>'));
+      return;
+    }
+    const action = `/api/waitlist/unsubscribe?token=${encodeURIComponent(token)}`;
+    res
+      .status(200)
+      .type('html')
+      .send(
+        unsubscribePage(
+          'Unsubscribe from TwoTable invites?',
+          `<p>You will not receive any more waitlist emails from TwoTable.</p>` +
+            `<form method="post" action="${escapeHtmlAttr(action)}">` +
+            `<button type="submit" style="font:inherit;font-size:1rem;min-height:44px;padding:0.6rem 1.4rem;border:0;border-radius:999px;background:#22314F;color:#F7F0E1;cursor:pointer;">Unsubscribe</button>` +
+            `</form>`,
+        ),
+      );
+  });
+
+  app.post('/api/waitlist/unsubscribe', (req: Request, res: Response) => {
+    const token = unsubscribeTokenOf(req);
     if (token) {
       suppressWaitlistByToken(db, token, now());
     }
+    // Same response whether or not the token matched, so tokens cannot be probed.
     const message = 'You have been unsubscribed from TwoTable waitlist emails.';
-    if (req.method === 'GET' && req.accepts(['html', 'json']) === 'html') {
-      res
-        .status(200)
-        .type('html')
-        .send(
-          `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Unsubscribed — TwoTable</title></head>` +
-            `<body style="font-family:Georgia,serif;background:#F7F0E1;color:#22314F;padding:3rem 1.5rem;max-width:34rem;margin:0 auto;">` +
-            `<h1 style="font-weight:400;">Unsubscribed</h1><p>${message}</p><p><a href="/" style="color:#C2563B;">Back to TwoTable</a></p></body></html>`,
-        );
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.accepts(['json', 'html']) === 'html' && !req.is('application/json')) {
+      res.status(200).type('html').send(unsubscribePage('Unsubscribed', `<p>${message}</p>`));
       return;
     }
     res.json({ ok: true, message });
-  };
-
-  app.get('/api/waitlist/unsubscribe', handleWaitlistUnsubscribe);
-  app.post('/api/waitlist/unsubscribe', handleWaitlistUnsubscribe);
+  });
 
   app.post('/api/waitlist/bounce', (req: Request, res: Response) => {
     if (!waitlistWebhookSecret) {
