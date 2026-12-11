@@ -29,7 +29,7 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
   const [error, setError] = useState<string | null>(null);
   const [retryInput, setRetryInput] = useState('');
   const [retryError, setRetryError] = useState<string | null>(null);
-  const [checkAttempt, setCheckAttempt] = useState(0);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,7 +52,14 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
     return () => {
       cancelled = true;
     };
-  }, [code, checkAttempt]);
+  }, [code, retryCount]);
+
+  const handleRetry = (): void => {
+    if (status === 'checking') {
+      return;
+    }
+    setRetryCount((count) => count + 1);
+  };
 
   const handleRetrySubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -64,7 +71,7 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
     setRetryError(null);
     onReplaceCode(parsed);
     if (parsed === code) {
-      setCheckAttempt((attempt) => attempt + 1);
+      setRetryCount((count) => count + 1);
     }
   };
 
@@ -162,6 +169,10 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="ABCDE-FGHJK or https://curiousdates.com/join/..."
+                required
+                aria-required="true"
+                aria-invalid={retryError ? true : undefined}
+                aria-describedby={retryError ? 'join-retry-code-error' : undefined}
                 onChange={(event) => {
                   setRetryInput(event.target.value);
                   if (retryError) {
@@ -174,7 +185,7 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
               </button>
             </div>
             {retryError ? (
-              <p className="form-error" role="alert">
+              <p id="join-retry-code-error" className="form-error" role="alert">
                 {retryError}
               </p>
             ) : null}
@@ -190,6 +201,9 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
       {status === 'error' ? (
         <div className="state-note state-error" role="alert">
           <p>Could not check this invite. {error}</p>
+          <button type="button" className="button-secondary" onClick={handleRetry}>
+            Try again
+          </button>
         </div>
       ) : null}
 
@@ -219,6 +233,10 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
               maxLength={MAX_NAME_LENGTH}
               autoComplete="nickname"
               placeholder="First name or a nickname"
+              required
+              aria-required="true"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'join-name-error join-name-help' : 'join-name-help'}
               onChange={(event) => {
                 setName(event.target.value);
                 if (error) {
@@ -226,7 +244,7 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
                 }
               }}
             />
-            <p className="help-text join-help">
+            <p id="join-name-help" className="help-text join-help">
               No password. Your phone or computer saves a passkey and unlocks it with your face,
               fingerprint or screen lock. You can still post anonymously any time.
             </p>
@@ -237,7 +255,7 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
               </button>
             </div>
             {error ? (
-              <p className="form-error" role="alert">
+              <p id="join-name-error" className="form-error" role="alert">
                 {error}
               </p>
             ) : null}

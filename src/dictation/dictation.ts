@@ -127,6 +127,17 @@ export function getCrashCount(): number {
   return crashLedger.crashes();
 }
 
+export function resetDictationCrashes(): void {
+  crashLedger.resetCrashes();
+  updateDebug({
+    modelId: crashLedger.modelChoice()?.modelId ?? null,
+    lastErrorKind: null,
+  });
+  if (modelStatus.state === 'error') {
+    setStatus({ state: 'idle' });
+  }
+}
+
 function clearLoadStallTimer(): void {
   if (loadStallTimer !== null) {
     clearTimeout(loadStallTimer);
@@ -239,17 +250,8 @@ function getWorker(): Worker {
           clearLoadStallTimer();
           const loadError = new DictationError('download', message.message);
           recordDebugError(loadError);
-          if (message.id !== undefined) {
-            const entry = pending.get(message.id);
-            if (entry) {
-              clearPendingTimer(entry);
-              pending.delete(message.id);
-              entry.reject(loadError);
-            }
-          } else {
-            rejectAllPending(loadError);
-            setStatus({ state: 'error', message: message.message });
-          }
+          rejectAllPending(loadError);
+          setStatus({ state: 'error', message: message.message });
           break;
         }
         {
