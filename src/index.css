@@ -781,6 +781,29 @@
   color: var(--color-terracotta-dark);
 }
 
+.mic-reset {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-terracotta-dark);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: color 150ms;
+}
+
+.mic-reset:hover:not(:disabled) {
+  color: var(--color-terracotta);
+}
+
+.mic-reset:disabled {
+  color: var(--color-ink-subtle);
+  cursor: default;
+}
+
 /* --- report link --------------------------------------------------------- */
 
 .report-wrap {
