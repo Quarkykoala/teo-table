@@ -78,6 +78,35 @@ CREATE TABLE IF NOT EXISTS invites (
   FOREIGN KEY (used_by) REFERENCES users(id)
 );
 
+-- Guest trial answers held until passkey registration completes or a moderator approves.
+CREATE TABLE IF NOT EXISTS trial_answers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  prompt_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  anonymous INTEGER NOT NULL DEFAULT 0,
+  compose_ms INTEGER NOT NULL DEFAULT 0,
+  keystrokes INTEGER NOT NULL DEFAULT 0,
+  spoken_ms INTEGER NOT NULL DEFAULT 0,
+  spoken_chars INTEGER NOT NULL DEFAULT 0,
+  email TEXT,
+  status TEXT NOT NULL DEFAULT 'pending_passkey',
+  registration_token_hash TEXT,
+  registration_expires_at INTEGER,
+  invite_code TEXT,
+  ip_hash TEXT,
+  device_hash TEXT,
+  published_answer_id INTEGER,
+  published_user_id TEXT,
+  created_at INTEGER NOT NULL,
+  reviewed_at INTEGER,
+  published_at INTEGER,
+  FOREIGN KEY (prompt_id) REFERENCES prompts(id),
+  FOREIGN KEY (invite_code) REFERENCES invites(code),
+  FOREIGN KEY (published_answer_id) REFERENCES answers(id),
+  FOREIGN KEY (published_user_id) REFERENCES users(id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_prompts_user ON prompts(user_id);
 CREATE INDEX IF NOT EXISTS idx_credentials_user ON credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -85,6 +114,9 @@ CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id);
 CREATE INDEX IF NOT EXISTS idx_answers_prompt ON answers(prompt_id, id);
 CREATE INDEX IF NOT EXISTS idx_answers_user ON answers(user_id);
 CREATE INDEX IF NOT EXISTS idx_reports_item ON reports(item_type, item_id);
+CREATE INDEX IF NOT EXISTS idx_trial_answers_status ON trial_answers(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_trial_answers_token ON trial_answers(registration_token_hash);
+CREATE INDEX IF NOT EXISTS idx_trial_answers_invite ON trial_answers(invite_code);
 `;
 
 export function createDatabase(filename: string): DatabaseSync {

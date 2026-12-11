@@ -1,7 +1,7 @@
 /** A textarea that refuses pasted text, counts real typing, and accepts on-device dictation. */
 
 import { useState } from 'react';
-import type { ChangeEvent, ClipboardEvent, DragEvent } from 'react';
+import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from 'react';
 import { MicButton } from './MicButton';
 import type { ComposeStatsTracker } from './useComposeStats';
 
@@ -17,6 +17,10 @@ interface HumanTextareaProps {
   rows?: number;
   placeholder?: string;
   hint?: string;
+  /** Quiet helper line shown directly beneath the textarea. */
+  helperText?: string;
+  /** Optional primary action rendered on the right side of the Speak + counter row. */
+  action?: ReactNode;
   disabled?: boolean;
   tracker: ComposeStatsTracker;
 }
@@ -31,6 +35,8 @@ export function HumanTextarea({
   rows = 3,
   placeholder,
   hint,
+  helperText,
+  action,
   disabled = false,
   tracker,
 }: HumanTextareaProps) {
@@ -82,12 +88,16 @@ export function HumanTextarea({
         onInput={tracker.handleInput}
         aria-describedby={pasteBlocked ? noteId : undefined}
       />
-      <div className="field-foot">
-        <MicButton disabled={disabled} onTranscript={handleTranscript} />
-        <span className="char-count">
-          {value.length}/{maxLength}
-        </span>
+      {helperText ? <p className="field-helper-line">{helperText}</p> : null}
+      <div className={action ? 'field-foot field-foot-with-action' : 'field-foot'}>
+        <div className="field-foot-meta">
+          <MicButton disabled={disabled} onTranscript={handleTranscript} />
+          <span className="char-count">
+            {value.length}/{maxLength}
+          </span>
+        </div>
         {hint ? <span className="field-hint">{hint}</span> : null}
+        {action ? <div className="field-foot-action">{action}</div> : null}
       </div>
       {pasteBlocked ? (
         <p className="form-note" id={noteId} role="status">

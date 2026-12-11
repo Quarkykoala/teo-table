@@ -1,7 +1,7 @@
 /** The Wall: one shared, reverse-chronological feed of human prompts and answers. */
 
 import { useEffect, useState } from 'react';
-import { errorMessage, getMe, getWall, signOut } from './api';
+import { errorMessage, getMe, getTrialConfig, getWall, signOut } from './api';
 import { CodeEntry } from './components/CodeEntry';
 import { Composer } from './components/Composer';
 import { Header, type WallRoute } from './components/Header';
@@ -12,7 +12,7 @@ import { PromptCard } from './components/PromptCard';
 import { SketchHero } from './components/SketchHero';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
-import type { WallAnswer, WallPrompt, WallUser } from './types';
+import type { JoinResult, TrialAdmissionMode, WallAnswer, WallPrompt, WallUser } from './types';
 
 const WALL_PAGE_SIZE = 20;
 
@@ -65,6 +65,7 @@ export default function App() {
   const [signInError, setSignInError] = useState<string | null>(null);
   const [me, setMe] = useState<WallUser | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
+  const [trialMode, setTrialMode] = useState<TrialAdmissionMode>('instant');
   const [nameSkipped, setNameSkipped] = useState(false);
 
   const [prompts, setPrompts] = useState<WallPrompt[]>([]);
@@ -123,6 +124,15 @@ export default function App() {
   useEffect(() => {
     // The wall is loaded once on mount; later refreshes go through the handlers below.
     void loadWall(true);
+    getTrialConfig()
+      .then((cfg) => {
+        if (cfg && (cfg.mode === 'instant' || cfg.mode === 'review')) {
+          setTrialMode(cfg.mode);
+        }
+      })
+      .catch(() => {
+        // Default to instant mode if config endpoint is unavailable.
+      });
   }, []);
 
   const handleLoadOlder = async (): Promise<void> => {
@@ -215,11 +225,21 @@ export default function App() {
     }
   };
 
-  const handleJoined = (user: WallUser): void => {
+  const handleJoined = (result: JoinResult): void => {
+    if (result.publishedAnswer && typeof result.publishedPromptId === 'number') {
+      handleAnswerPosted(result.publishedPromptId, result.publishedAnswer);
+    }
     goToWall();
     setLocation({ route: 'wall', inviteCode: null });
-    handleSignedIn(user);
+    handleSignedIn(result);
     window.scrollTo(0, 0);
+  };
+
+  const handleTrialJoined = (result: JoinResult): void => {
+    if (result.publishedAnswer && typeof result.publishedPromptId === 'number') {
+      handleAnswerPosted(result.publishedPromptId, result.publishedAnswer);
+    }
+    handleSignedIn(result);
   };
 
   const handleSignOut = async (): Promise<void> => {
@@ -266,8 +286,8 @@ export default function App() {
                 Ask the table something—<em>and hear real people answer.</em>
               </h1>
               <p className="wall-lede animate-editorial-up stagger-3">
-                Anyone can read the wall. To ask or answer you need an invite from a member, so every
-                voice here belongs to a real person someone vouched for.
+                Anyone can read the wall. Answer a question below in your own words to earn a seat
+                at the table, or sign in if you already have one.
               </p>
               <div className="sketch-hero-actions animate-editorial-up stagger-4">
                 <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={signingIn}>
@@ -341,12 +361,15 @@ export default function App() {
             ) : null}
 
             {feedStatus === 'ready'
-              ? prompts.map((prompt) => (
+              ? prompts.map((prompt, index) => (
                   <PromptCard
                     key={prompt.id}
                     prompt={prompt}
                     signedIn={signedIn}
+                    defaultTrialOpen={!signedIn && index === 0}
+                    trialMode={trialMode}
                     onAnswerPosted={handleAnswerPosted}
+                    onTrialJoined={handleTrialJoined}
                     onHidden={handleItemHidden}
                   />
                 ))

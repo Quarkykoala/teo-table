@@ -3,10 +3,14 @@
 import type {
   InviteLookup,
   InviteView,
+  JoinResult,
   MePosts,
   PostInput,
   ReportItemType,
   ReportResult,
+  TrialAdmissionMode,
+  TrialAnswerInput,
+  TrialAnswerResponse,
   WallAnswer,
   WallPage,
   WallPrompt,
@@ -174,10 +178,31 @@ export function beginJoin(inviteCode: string, displayName: string): Promise<{ ce
   });
 }
 
-export function finishJoin(ceremonyId: string, response: unknown): Promise<WallUser> {
-  return request<WallUser>('/api/auth/register/verify', {
+export function beginTrialJoin(
+  trialToken: string,
+  displayName?: string,
+): Promise<{ ceremonyId: string; options: unknown }> {
+  return request('/api/auth/register/options', {
+    method: 'POST',
+    body: JSON.stringify(displayName ? { trialToken, displayName } : { trialToken }),
+  });
+}
+
+export function finishJoin(ceremonyId: string, response: unknown): Promise<JoinResult> {
+  return request<JoinResult>('/api/auth/register/verify', {
     method: 'POST',
     body: JSON.stringify({ ceremonyId, response }),
+  });
+}
+
+export function getTrialConfig(): Promise<{ mode: TrialAdmissionMode }> {
+  return request<{ mode: TrialAdmissionMode }>('/api/trial-config');
+}
+
+export function submitTrialAnswer(input: TrialAnswerInput): Promise<TrialAnswerResponse> {
+  return request<TrialAnswerResponse>('/api/trial-answers', {
+    method: 'POST',
+    body: JSON.stringify(input),
   });
 }
 

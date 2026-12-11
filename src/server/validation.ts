@@ -26,7 +26,16 @@ export const DEFAULT_WALL_LIMIT = 20;
 export const MIN_WALL_LIMIT = 1;
 export const MAX_WALL_LIMIT = 50;
 
+/** Stricter human-composition thresholds for unauthenticated trial answers. */
+export const TRIAL_MIN_COMPOSE_MS = 1_500;
+export const TRIAL_MS_PER_CHAR = 30;
+export const TRIAL_MAX_MIN_COMPOSE_MS = 5_000;
+export const TRIAL_MIN_SPOKEN_MS = 500;
+export const EMAIL_MAX_LENGTH = 254;
+export const DEVICE_ID_MAX_LENGTH = 128;
+
 const USER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const TEXT_LIMITS = {
   prompt: { min: PROMPT_MIN_LENGTH, max: PROMPT_MAX_LENGTH, label: 'Prompt' },
@@ -234,4 +243,98 @@ export function validateUserId(raw: unknown): string | null {
   }
   const userId = raw.trim();
   return USER_ID_PATTERN.test(userId) ? userId : null;
+}
+
+export function minimumTrialComposeMs(textLength: number): number {
+  return Math.max(TRIAL_MIN_COMPOSE_MS, Math.min(textLength * TRIAL_MS_PER_CHAR, TRIAL_MAX_MIN_COMPOSE_MS));
+}
+
+export function validateEmail(raw: unknown, required: boolean): Result<string | null> {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+    return required ? invalid('Enter your email so we can send your invite link.') : { ok: true, value: null };
+  }
+  if (typeof raw !== 'string') {
+    return invalid('Email must be text.');
+  }
+  const email = raw.trim();
+  if (email.length > EMAIL_MAX_LENGTH || !EMAIL_PATTERN.test(email)) {
+    return invalid('Enter a valid email address.');
+  }
+  return { ok: true, value: email };
+}
+
+export function validateDeviceId(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length < 8 || trimmed.length > DEVICE_ID_MAX_LENGTH) {
+    return null;
+  }
+  return trimmed;
+}
+
+export interface ValidatedTrialAnswer extends PostInput {
+  promptId: number;
+  displayName: string;
+  spokenMs: number;
+  spokenChars: number;
+  email: string | null;
+  preferReview: boolean;
+  deviceId: string | null;
+}
+
+export function validateTrialAnswer(
+  raw: unknown,
+  options: { requireEmail: boolean },
+): Result<ValidatedTrialAnswer> {
+  const body = isPlainObject(raw) ? raw : {};
+
+  const promptId = validatePromptId(body.promptId);
+  if (!promptId.ok) {
+    return promptId;
+  }
+
+  const displayName = validateDisplayName(body.displayName);
+  if (!displayName.ok) {
+    return displayName;
+  }
+
+  const post = validatePost(body, 'answer');
+  if (!post.ok) {
+    return post;
+  }
+
+  const spokenMs = post.value.spokenMs ?? 0;
+  const spokenChars = post.value.spokenChars ?? 0;
+
+  // Trial answers require explicit human typing or dictation duration proportional to text length.
+  if (post.value.keystrokes <= 0 && (spokenMs < TRIAL_MIN_SPOKEN_MS || spokenChars <= 0)) {
+    return invalid('Type or speak your answer directly — automated or pasted answers are not accepted.');
+  }
+
+  const minCompose = minimumTrialComposeMs(post.value.text.length);
+  if (Math.max(post.value.composeMs, spokenMs) < minCompose) {
+    return invalid('Take a moment to write or speak your answer in your own words before submitting.');
+  }
+
+  const preferReview = body.preferReview === true;
+  const email = validateEmail(body.email, options.requireEmail || preferReview);
+  if (!email.ok) {
+    return email;
+  }
+
+  return {
+    ok: true,
+    value: {
+      ...post.value,
+      promptId: promptId.value,
+      displayName: displayName.value,
+      spokenMs,
+      spokenChars,
+      email: email.value,
+      preferReview,
+      deviceId: validateDeviceId(body.deviceId),
+    },
+  };
 }

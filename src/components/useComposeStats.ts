@@ -28,6 +28,8 @@ export interface ComposeStatsTracker {
   addSpoken: (chars: number, spokenMs: number) => void;
   /** Current stats, without resetting the tracker. */
   snapshot: () => ComposeStats;
+  /** Restores previously saved stats (e.g. from sessionStorage after a refresh). */
+  hydrate: (stats: Partial<ComposeStats>) => void;
   reset: () => void;
 }
 
@@ -56,15 +58,26 @@ export function typedUnits(inputType: string | undefined, data: string | null | 
 
 export function useComposeStats(): ComposeStatsTracker {
   const startedAtRef = useRef<number | null>(null);
+  const baseComposeMsRef = useRef(0);
   const keystrokesRef = useRef(0);
   const spokenMsRef = useRef(0);
   const spokenCharsRef = useRef(0);
 
   const reset = (): void => {
     startedAtRef.current = null;
+    baseComposeMsRef.current = 0;
     keystrokesRef.current = 0;
     spokenMsRef.current = 0;
     spokenCharsRef.current = 0;
+  };
+
+  const hydrate = (stats: Partial<ComposeStats>): void => {
+    const composeMs = Math.min(MAX_COMPOSE_MS, Math.max(0, Math.round(stats.composeMs ?? 0)));
+    baseComposeMsRef.current = composeMs;
+    startedAtRef.current = composeMs > 0 ? Date.now() : null;
+    keystrokesRef.current = Math.max(0, Math.round(stats.keystrokes ?? 0));
+    spokenMsRef.current = Math.min(MAX_COMPOSE_MS, Math.max(0, Math.round(stats.spokenMs ?? 0)));
+    spokenCharsRef.current = Math.max(0, Math.round(stats.spokenChars ?? 0));
   };
 
   const addSpoken = (chars: number, spokenMs: number): void => {
@@ -89,16 +102,14 @@ export function useComposeStats(): ComposeStatsTracker {
 
   const snapshot = (): ComposeStats => {
     const startedAt = startedAtRef.current;
+    const elapsed = startedAt === null ? 0 : Math.max(0, Math.round(Date.now() - startedAt));
     return {
-      composeMs:
-        startedAt === null
-          ? 0
-          : Math.min(MAX_COMPOSE_MS, Math.max(0, Math.round(Date.now() - startedAt))),
+      composeMs: Math.min(MAX_COMPOSE_MS, baseComposeMsRef.current + elapsed),
       keystrokes: keystrokesRef.current,
       spokenMs: spokenMsRef.current,
       spokenChars: spokenCharsRef.current,
     };
   };
 
-  return { handleInput, addSpoken, snapshot, reset };
+  return { handleInput, addSpoken, snapshot, hydrate, reset };
 }

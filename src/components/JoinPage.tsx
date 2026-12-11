@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage, lookupInvite } from '../api';
 import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey';
-import type { InviteLookup, WallUser } from '../types';
+import type { InviteLookup, JoinResult, WallUser } from '../types';
 import { SketchHero } from './SketchHero';
 
 const MAX_NAME_LENGTH = 40;
@@ -15,7 +15,7 @@ type Status = 'checking' | 'valid' | 'invalid' | 'error';
 interface JoinPageProps {
   code: string;
   me: WallUser | null;
-  onJoined: (user: WallUser) => void;
+  onJoined: (result: JoinResult) => void;
 }
 
 export function JoinPage({ code, me, onJoined }: JoinPageProps) {
@@ -32,6 +32,9 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       .then((result) => {
         if (!cancelled) {
           setInvite(result);
+          if (result.valid && result.trialAnswer?.displayName) {
+            setName(result.trialAnswer.displayName);
+          }
           setStatus(result.valid ? 'valid' : 'invalid');
         }
       })
@@ -107,8 +110,13 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       {status === 'invalid' ? (
         <div className="state-note state-error" role="alert">
           <p>
-            This invite link has already been used or no longer works. Ask whoever sent it for a new
-            one. You can still <a href="/#/">read the wall</a>.
+            This invite link has already been used or no longer works. You can still earn a seat at
+            the table by answering any prompt on the wall in your own words.
+          </p>
+          <p>
+            <a className="button-primary" href="/#/">
+              Answer a prompt on the wall
+            </a>
           </p>
         </div>
       ) : null}
@@ -134,6 +142,12 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
             Join TwoTable
           </h2>
           <form className="box-body" onSubmit={handleSubmit} noValidate>
+            {invite?.trialAnswer ? (
+              <div className="form-note join-trial-note" role="status">
+                Your answer to “{invite.trialAnswer.promptText}” is approved and will be published
+                as soon as you create your passkey.
+              </div>
+            ) : null}
             <label className="field-label" htmlFor="join-name-input">
               Your name on the wall
             </label>

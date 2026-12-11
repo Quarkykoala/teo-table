@@ -11,6 +11,9 @@
  *   npm run moderate -- user <userId>       a member: name, inviter, invitees, posts
  *   npm run moderate -- ban <userId> [--branch]   ban someone (and everyone they invited)
  *   npm run moderate -- unban <userId>
+ *   npm run moderate -- trials                    list pending guest trial answers awaiting review
+ *   npm run moderate -- approve-trial <id>        approve a trial answer and mint its /join/:code link
+ *   npm run moderate -- reject-trial <id>         reject a pending trial answer
  *
  * Invite links use APP_ORIGIN (e.g. https://twotable.app), else http://localhost:3000.
  *
@@ -22,6 +25,11 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import { banUser, createRootInvites, inviteBranch, unbanUser } from '../src/server/accounts.ts';
 import { migrate } from '../src/server/db.ts';
+import {
+  approveTrialAnswer,
+  listPendingTrialAnswers,
+  rejectTrialAnswer,
+} from '../src/server/trialAnswers.ts';
 
 type ItemType = 'prompt' | 'answer';
 
@@ -237,6 +245,54 @@ function unban(): void {
   console.log(`Unbanned ${row.name ?? row.id}. They can sign in with their passkey again.`);
 }
 
+function listTrials(): void {
+  const rows = listPendingTrialAnswers(db);
+  if (rows.length === 0) {
+    console.log('No trial answers waiting for review.');
+    return;
+  }
+  for (const row of rows) {
+    const anon = row.anonymous ? ' (anon)' : '';
+    const email = row.email ? `  <${row.email}>` : '';
+    console.log(
+      `trial ${row.id}  prompt ${row.promptId}  ${row.displayName}${anon}${email}  ${when(row.createdAt)}`,
+    );
+    console.log(`  Q: ${preview(row.promptText)}`);
+    console.log(`  A: ${preview(row.text)}`);
+  }
+}
+
+async function approveTrial(): Promise<void> {
+  const trialId = Number(args[0]);
+  if (!Number.isInteger(trialId) || trialId < 1) {
+    console.error('Expected: approve-trial <id>');
+    process.exit(1);
+  }
+  const result = await approveTrialAnswer(db, trialId, Date.now(), appOrigin);
+  if (!result) {
+    console.error(`Pending trial answer ${trialId} not found.`);
+    process.exit(1);
+  }
+  console.log(`Approved trial ${result.trialId} (${result.displayName}).`);
+  console.log(`Join link: ${result.joinUrl}`);
+  if (result.email) {
+    console.log(`Send to:   ${result.email}`);
+  }
+}
+
+function rejectTrial(): void {
+  const trialId = Number(args[0]);
+  if (!Number.isInteger(trialId) || trialId < 1) {
+    console.error('Expected: reject-trial <id>');
+    process.exit(1);
+  }
+  if (!rejectTrialAnswer(db, trialId, Date.now())) {
+    console.error(`Pending trial answer ${trialId} not found.`);
+    process.exit(1);
+  }
+  console.log(`Rejected trial ${trialId}.`);
+}
+
 switch (command) {
   case 'reported':
     listReported();
@@ -265,11 +321,21 @@ switch (command) {
   case 'unban':
     unban();
     break;
+  case 'trials':
+    listTrials();
+    break;
+  case 'approve-trial':
+    await approveTrial();
+    break;
+  case 'reject-trial':
+    rejectTrial();
+    break;
   default:
     console.log(
       [
         'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
         '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
+        '                          trials | approve-trial <id> | reject-trial <id>',
       ].join('\n'),
     );
     process.exit(command ? 1 : 0);

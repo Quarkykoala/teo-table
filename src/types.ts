@@ -15,10 +15,47 @@ export interface InviteView {
   joinedAt: string | null;
 }
 
+export interface InviteTrialPreview {
+  promptId: number;
+  promptText: string;
+  displayName: string;
+  text: string;
+}
+
 export interface InviteLookup {
   valid: boolean;
   /** Null for invites from the TwoTable team. */
   inviterName: string | null;
+  /** Present when this invite was minted to publish an approved trial answer. */
+  trialAnswer?: InviteTrialPreview;
+}
+
+export type TrialAdmissionMode = 'instant' | 'review';
+
+export interface TrialAnswerInput extends PostInput {
+  promptId: number;
+  displayName: string;
+  email?: string;
+  preferReview?: boolean;
+  deviceId?: string;
+}
+
+export type TrialAnswerResponse =
+  | {
+      mode: 'instant';
+      trialId: number;
+      registrationToken: string;
+      expiresAt: string;
+    }
+  | {
+      mode: 'review';
+      trialId: number;
+      message: string;
+    };
+
+export interface JoinResult extends WallUser {
+  publishedAnswer?: WallAnswer;
+  publishedPromptId?: number;
 }
 
 /** How a post was made: typed, dictated, or a dictation that was then edited by hand. */

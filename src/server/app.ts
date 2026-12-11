@@ -2,7 +2,16 @@ import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { MePosts, ReportResult, WallAnswer, WallPage, WallPrompt, WallUser } from '../types.ts';
+import type {
+  JoinResult,
+  MePosts,
+  ReportResult,
+  TrialAdmissionMode,
+  WallAnswer,
+  WallPage,
+  WallPrompt,
+  WallUser,
+} from '../types.ts';
 import {
   SESSION_TTL_MS,
   canClaimLegacyUser,
@@ -17,9 +26,18 @@ import {
   newUserId,
   normalizeInviteCode,
   recordCredentialUse,
-  registerAccount,
+  registerAccountWithResult,
   userForSession,
 } from './accounts.ts';
+import {
+  TRIAL_COOLDOWN_MS,
+  createTrialAnswer,
+  hashValue,
+  lookupPendingTrialByToken,
+  lookupTrialForInvite,
+  parseTrialAdmissionMode,
+  registerAccountWithTrial,
+} from './trialAnswers.ts';
 import { parseCookies, serializeCookie, type CookieOptions } from './cookies.ts';
 import { credentialIdOf, simpleWebAuthnPasskeys, type PasskeyService, type RelyingParty } from './passkeys.ts';
 import {
@@ -38,6 +56,7 @@ import {
   validateItemType,
   validatePost,
   validatePromptId,
+  validateTrialAnswer,
   validateUserId,
 } from './validation.ts';
 import { createAnswer, createPrompt, listOwnPosts, listWall, reportItem } from './wall.ts';
@@ -64,6 +83,10 @@ export interface CreateAppOptions {
   reportRateLimit?: RateLimitOptions;
   /** Per-IP cap on sign-in, sign-up and invite lookups (guessing invite codes). */
   authRateLimit?: RateLimitOptions;
+  /** Per-IP and per-device cooldown on guest trial answers (defaults to 1 per 24 hours). */
+  trialRateLimit?: RateLimitOptions;
+  /** Admission mode for guest trial answers: 'instant' (default) or 'review'. */
+  trialAdmissionMode?: TrialAdmissionMode;
   /** Production adds Secure cookies, HSTS, CSP, and trusts one proxy hop (Railway, Render, Fly…). */
   production?: boolean;
   /** WebAuthn implementation; tests pass a fake. */
@@ -83,6 +106,9 @@ export const IP_REPORT_LIMIT_WINDOW_MS = 60 * 60_000;
 /** Sign-in / sign-up / invite lookups from one network per 10 minutes. */
 export const AUTH_LIMIT_MAX = 30;
 export const AUTH_LIMIT_WINDOW_MS = 10 * 60_000;
+/** Guest trial answers from one IP or device per 24 hours. */
+export const TRIAL_LIMIT_MAX = 1;
+export const TRIAL_LIMIT_WINDOW_MS = TRIAL_COOLDOWN_MS;
 
 /**
  * The ONNX Runtime is served from our own origin and Transformers.js fetches the voice model
@@ -118,6 +144,7 @@ interface PendingCeremony {
   userId?: string;
   displayName?: string;
   inviteCode?: string;
+  trialAnswerId?: number;
 }
 
 function bodyOf(req: Request): Record<string, unknown> {
@@ -160,6 +187,8 @@ export function createApp(options: CreateAppOptions): express.Express {
     ipRateLimit,
     reportRateLimit,
     authRateLimit,
+    trialRateLimit,
+    trialAdmissionMode = parseTrialAdmissionMode(process.env.TRIAL_ADMISSION_MODE),
     production = false,
     passkeys = simpleWebAuthnPasskeys,
   } = options;
@@ -180,6 +209,14 @@ export function createApp(options: CreateAppOptions): express.Express {
   const authLimiter = new SlidingWindowRateLimiter(
     authRateLimit?.max ?? AUTH_LIMIT_MAX,
     authRateLimit?.windowMs ?? AUTH_LIMIT_WINDOW_MS,
+  );
+  const trialIpLimiter = new SlidingWindowRateLimiter(
+    trialRateLimit?.max ?? TRIAL_LIMIT_MAX,
+    trialRateLimit?.windowMs ?? TRIAL_LIMIT_WINDOW_MS,
+  );
+  const trialDeviceLimiter = new SlidingWindowRateLimiter(
+    trialRateLimit?.max ?? TRIAL_LIMIT_MAX,
+    trialRateLimit?.windowMs ?? TRIAL_LIMIT_WINDOW_MS,
   );
 
   const ceremonies = new Map<string, PendingCeremony>();
@@ -361,7 +398,91 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   app.get('/api/invites/:code', guardAuth, (req: Request, res: Response) => {
     const code = normalizeInviteCode(req.params.code);
-    res.json(code ? lookupInvite(db, code) : { valid: false, inviterName: null });
+    if (!code) {
+      res.json({ valid: false, inviterName: null });
+      return;
+    }
+    const result = lookupInvite(db, code);
+    if (result.valid) {
+      const trialAnswer = lookupTrialForInvite(db, code);
+      if (trialAnswer) {
+        res.json({ ...result, trialAnswer });
+        return;
+      }
+    }
+    res.json(result);
+  });
+
+  // ---------- guest trial answers ----------
+
+  app.get('/api/trial-config', (_req: Request, res: Response) => {
+    res.json({ mode: trialAdmissionMode });
+  });
+
+  app.post('/api/trial-answers', guardAuth, (req: Request, res: Response) => {
+    if (typeof res.locals.userId === 'string') {
+      res.status(400).json({ error: 'You are already signed in — answer directly on the wall.' });
+      return;
+    }
+
+    const body = bodyOf(req);
+    const effectiveMode: TrialAdmissionMode =
+      trialAdmissionMode === 'review' || body.preferReview === true ? 'review' : 'instant';
+
+    const parsed = validateTrialAnswer(body, { requireEmail: effectiveMode === 'review' });
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+
+    const currentTime = now();
+    const ip = clientIp(req);
+    const ipVerdict = trialIpLimiter.check(ip, currentTime);
+    if (!ipVerdict.allowed) {
+      res.setHeader('Retry-After', String(ipVerdict.retryAfterSeconds));
+      res.status(429).json({
+        error: 'You have already submitted a trial answer recently. Please wait before trying again.',
+      });
+      return;
+    }
+
+    const deviceId = parsed.value.deviceId;
+    if (deviceId) {
+      const deviceVerdict = trialDeviceLimiter.check(deviceId, currentTime);
+      if (!deviceVerdict.allowed) {
+        res.setHeader('Retry-After', String(deviceVerdict.retryAfterSeconds));
+        res.status(429).json({
+          error: 'This browser has already submitted a trial answer recently. Please wait before trying again.',
+        });
+        return;
+      }
+    }
+
+    const created = createTrialAnswer(
+      db,
+      {
+        promptId: parsed.value.promptId,
+        text: parsed.value.text,
+        displayName: parsed.value.displayName,
+        anonymous: parsed.value.anonymous,
+        composeMs: parsed.value.composeMs,
+        keystrokes: parsed.value.keystrokes,
+        spokenMs: parsed.value.spokenMs,
+        spokenChars: parsed.value.spokenChars,
+        email: parsed.value.email,
+        mode: effectiveMode,
+        ipHash: hashValue(ip),
+        deviceHash: deviceId ? hashValue(deviceId) : null,
+      },
+      currentTime,
+    );
+
+    if (!created) {
+      res.status(404).json({ error: 'Prompt not found.' });
+      return;
+    }
+
+    res.status(201).json(created);
   });
 
   app.get('/api/invites', requireMember, (_req: Request, res: Response) => {
@@ -380,20 +501,45 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.status(201).json({ code, invitesLeft: accountView(userId).invitesLeft });
   });
 
-  // ---------- passkeys: join with an invite ----------
+  // ---------- passkeys: join with an invite or a trial answer token ----------
 
   app.post('/api/auth/register/options', guardAuth, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const body = bodyOf(req);
-      const inviteCode = normalizeInviteCode(body.inviteCode);
-      if (!inviteCode || !lookupInvite(db, inviteCode).valid) {
-        res.status(400).json({ error: 'This invite link has already been used or does not exist.' });
-        return;
-      }
-      const displayName = validateDisplayName(body.displayName);
-      if (!displayName.ok) {
-        res.status(400).json({ error: displayName.error });
-        return;
+      let inviteCode: string | undefined;
+      let trialAnswerId: number | undefined;
+      let displayNameValue: string;
+
+      if (typeof body.trialToken === 'string' && body.trialToken.trim().length > 0) {
+        const pendingTrial = lookupPendingTrialByToken(db, body.trialToken.trim(), now());
+        if (!pendingTrial) {
+          res.status(400).json({ error: 'This trial answer session has expired or was already used. Please submit again.' });
+          return;
+        }
+        trialAnswerId = pendingTrial.id;
+        if (body.displayName !== undefined) {
+          const parsedName = validateDisplayName(body.displayName);
+          if (!parsedName.ok) {
+            res.status(400).json({ error: parsedName.error });
+            return;
+          }
+          displayNameValue = parsedName.value;
+        } else {
+          displayNameValue = pendingTrial.displayName;
+        }
+      } else {
+        const normalized = normalizeInviteCode(body.inviteCode);
+        if (!normalized || !lookupInvite(db, normalized).valid) {
+          res.status(400).json({ error: 'This invite link has already been used or does not exist.' });
+          return;
+        }
+        const displayName = validateDisplayName(body.displayName);
+        if (!displayName.ok) {
+          res.status(400).json({ error: displayName.error });
+          return;
+        }
+        inviteCode = normalized;
+        displayNameValue = displayName.value;
       }
 
       // Someone who posted before invites existed keeps their posts.
@@ -405,7 +551,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       const ceremony = await passkeys.registrationOptions({
         ...relyingParty,
         userId,
-        userName: displayName.value,
+        userName: displayNameValue,
       });
       const ceremonyId = startCeremony({
         kind: 'register',
@@ -413,8 +559,9 @@ export function createApp(options: CreateAppOptions): express.Express {
         expiresAt: now() + CEREMONY_TTL_MS,
         relyingParty,
         userId,
-        displayName: displayName.value,
+        displayName: displayNameValue,
         inviteCode,
+        trialAnswerId,
       });
       res.json({ ceremonyId, options: ceremony.options });
     } catch (error) {
@@ -426,7 +573,12 @@ export function createApp(options: CreateAppOptions): express.Express {
     try {
       const body = bodyOf(req);
       const ceremony = takeCeremony(body.ceremonyId, 'register');
-      if (!ceremony || !ceremony.userId || !ceremony.displayName || !ceremony.inviteCode) {
+      if (
+        !ceremony ||
+        !ceremony.userId ||
+        !ceremony.displayName ||
+        (!ceremony.inviteCode && ceremony.trialAnswerId === undefined)
+      ) {
         res.status(400).json({ error: 'That took too long. Please try again.' });
         return;
       }
@@ -443,22 +595,53 @@ export function createApp(options: CreateAppOptions): express.Express {
         res.status(409).json({ error: 'That passkey is already registered. Sign in instead.' });
         return;
       }
-      const joined = registerAccount(
-        db,
-        {
-          userId: ceremony.userId,
-          displayName: ceremony.displayName,
-          inviteCode: ceremony.inviteCode,
-          credential,
-        },
-        now(),
-      );
-      if (!joined) {
-        res.status(409).json({ error: 'This invite link was just used by someone else.' });
-        return;
+
+      let publishedAnswer: WallAnswer | undefined;
+      let publishedPromptId: number | undefined;
+
+      if (ceremony.trialAnswerId !== undefined) {
+        const published = registerAccountWithTrial(
+          db,
+          {
+            userId: ceremony.userId,
+            displayName: ceremony.displayName,
+            trialAnswerId: ceremony.trialAnswerId,
+            credential,
+          },
+          now(),
+        );
+        if (!published) {
+          res.status(409).json({ error: 'This trial answer session has expired or was already completed.' });
+          return;
+        }
+        publishedAnswer = published.answer;
+        publishedPromptId = published.promptId;
+      } else {
+        const joined = registerAccountWithResult(
+          db,
+          {
+            userId: ceremony.userId,
+            displayName: ceremony.displayName,
+            inviteCode: ceremony.inviteCode!,
+            credential,
+          },
+          now(),
+        );
+        if (!joined.ok) {
+          res.status(409).json({ error: 'This invite link was just used by someone else.' });
+          return;
+        }
+        publishedAnswer = joined.publishedAnswer;
+        publishedPromptId = joined.publishedPromptId;
       }
+
       signIn(res, ceremony.userId);
-      res.status(201).json(accountView(ceremony.userId));
+      const user = accountView(ceremony.userId);
+      const responseBody: JoinResult =
+        publishedAnswer && publishedPromptId !== undefined
+          ? { ...user, publishedAnswer, publishedPromptId }
+          : user;
+      res.status(201).json(responseBody);
     } catch (error) {
       next(error);
     }

@@ -7,8 +7,8 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
-import { beginJoin, beginSignIn, finishJoin, finishSignIn } from './api';
-import type { WallUser } from './types';
+import { beginJoin, beginSignIn, beginTrialJoin, finishJoin, finishSignIn } from './api';
+import type { JoinResult, WallUser } from './types';
 
 export function passkeysSupported(): boolean {
   return browserSupportsWebAuthn();
@@ -40,8 +40,19 @@ export class PasskeyCancelled extends Error {
   }
 }
 
-export async function joinWithPasskey(inviteCode: string, displayName: string): Promise<WallUser> {
+export async function joinWithPasskey(inviteCode: string, displayName: string): Promise<JoinResult> {
   const { ceremonyId, options } = await beginJoin(inviteCode, displayName);
+  let response: unknown;
+  try {
+    response = await startRegistration({ optionsJSON: options as PublicKeyCredentialCreationOptionsJSON });
+  } catch (error) {
+    throw deviceError(error, 'create') ?? new PasskeyCancelled();
+  }
+  return finishJoin(ceremonyId, response);
+}
+
+export async function joinWithTrialToken(trialToken: string, displayName?: string): Promise<JoinResult> {
+  const { ceremonyId, options } = await beginTrialJoin(trialToken, displayName);
   let response: unknown;
   try {
     response = await startRegistration({ optionsJSON: options as PublicKeyCredentialCreationOptionsJSON });

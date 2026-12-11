@@ -8,6 +8,9 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { WallAnswer } from '../types.ts';
+import { authorName } from './users.ts';
+import { inputMethodOf, isPromptHidden } from './wall.ts';
 
 export const SESSION_TTL_MS = 180 * 24 * 60 * 60_000;
 export const DEFAULT_INVITE_QUOTA = 5;
@@ -224,12 +227,22 @@ export interface RegisterInput {
   credential: Omit<StoredCredential, 'userId'>;
 }
 
+export interface RegisterResult {
+  ok: boolean;
+  publishedAnswer?: WallAnswer;
+  publishedPromptId?: number;
+}
+
 /**
- * Redeems the invite and creates the account in one transaction. Returns false when the invite
- * was used (or its inviter banned) in the meantime, so two people racing for one link cannot
- * both get in.
+ * Redeems the invite, creates the account, and (if this invite was approved for a
+ * trial answer) publishes that trial answer in one atomic transaction. Returns
+ * `{ ok: false }` when the invite was used (or its inviter banned) in the meantime.
  */
-export function registerAccount(db: DatabaseSync, input: RegisterInput, now: number): boolean {
+export function registerAccountWithResult(
+  db: DatabaseSync,
+  input: RegisterInput,
+  now: number,
+): RegisterResult {
   db.exec('BEGIN IMMEDIATE');
   try {
     const invite = db
@@ -240,7 +253,7 @@ export function registerAccount(db: DatabaseSync, input: RegisterInput, now: num
       .get(input.inviteCode) as { inviterId: string | null } | undefined;
     if (!invite) {
       db.exec('ROLLBACK');
-      return false;
+      return { ok: false };
     }
 
     db.prepare(
@@ -266,12 +279,85 @@ export function registerAccount(db: DatabaseSync, input: RegisterInput, now: num
       now,
     );
 
+    let publishedAnswer: WallAnswer | undefined;
+    let publishedPromptId: number | undefined;
+
+    const approvedTrial = db
+      .prepare(
+        `SELECT id, prompt_id AS promptId, text, anonymous,
+                compose_ms AS composeMs, keystrokes, spoken_ms AS spokenMs, spoken_chars AS spokenChars
+           FROM trial_answers
+          WHERE invite_code = ? AND status = 'approved'`,
+      )
+      .get(input.inviteCode) as
+      | {
+          id: number;
+          promptId: number;
+          text: string;
+          anonymous: number;
+          composeMs: number;
+          keystrokes: number;
+          spokenMs: number;
+          spokenChars: number;
+        }
+      | undefined;
+
+    if (approvedTrial && !isPromptHidden(db, Number(approvedTrial.promptId))) {
+      const inserted = db
+        .prepare(
+          `INSERT INTO answers (
+             prompt_id, user_id, text, anonymous,
+             compose_ms, keystrokes, spoken_ms, spoken_chars, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          approvedTrial.promptId,
+          input.userId,
+          approvedTrial.text,
+          approvedTrial.anonymous,
+          approvedTrial.composeMs,
+          approvedTrial.keystrokes,
+          approvedTrial.spokenMs,
+          approvedTrial.spokenChars,
+          now,
+        );
+      const answerId = Number(inserted.lastInsertRowid);
+      db.prepare(
+        `UPDATE trial_answers
+            SET status = 'published',
+                published_answer_id = ?,
+                published_user_id = ?,
+                published_at = ?
+          WHERE id = ?`,
+      ).run(answerId, input.userId, now, approvedTrial.id);
+
+      const anonymous = approvedTrial.anonymous === 1;
+      publishedPromptId = Number(approvedTrial.promptId);
+      publishedAnswer = {
+        id: answerId,
+        author: authorName(anonymous, input.displayName),
+        anonymous,
+        text: approvedTrial.text,
+        createdAt: new Date(now).toISOString(),
+        composeMs: Number(approvedTrial.composeMs),
+        keystrokes: Number(approvedTrial.keystrokes),
+        spokenMs: Number(approvedTrial.spokenMs),
+        inputMethod: inputMethodOf(Number(approvedTrial.spokenChars), approvedTrial.text.length),
+      };
+    }
+
     db.exec('COMMIT');
-    return true;
+    return publishedAnswer
+      ? { ok: true, publishedAnswer, publishedPromptId }
+      : { ok: true };
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
+}
+
+export function registerAccount(db: DatabaseSync, input: RegisterInput, now: number): boolean {
+  return registerAccountWithResult(db, input, now).ok;
 }
 
 // ---------- credentials ----------
