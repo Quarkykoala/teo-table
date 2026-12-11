@@ -1,19 +1,20 @@
 /** On My posts: your invite codes, ready to share, and who joined with them. */
 
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { errorMessage, listMyInvites } from '../api';
+import tableArt from '../assets/images/table-of-three.webp';
 import type { InviteView } from '../types';
 import { formatRelativeTime } from '../utils/time';
+import {
+  INVITE_PREVIEW_DESCRIPTION,
+  displayInviteCode,
+  inviteLink,
+  invitePreviewTitle,
+  shareOrCopyInvite,
+} from './inviteShare';
 
-export function inviteLink(code: string): string {
-  return `${window.location.origin}/join/${code}`;
-}
-
-/** ABCDEFGHJK -> ABCDE-FGHJK: easier to read out and type. The dash is optional when joining. */
-export function displayInviteCode(code: string): string {
-  return code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
-}
+export { displayInviteCode, inviteLink };
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -34,7 +35,30 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-export function InvitesPanel() {
+function ShareButton({ code, inviterName }: { code: string; inviterName?: string | null }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleShare = async (): Promise<void> => {
+    const outcome = await shareOrCopyInvite({ code, inviterName });
+    if (outcome === 'copied') {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  return (
+    <button type="button" className="share-button" onClick={() => void handleShare()}>
+      {copied ? <Check className="listen-icon" aria-hidden="true" /> : <Share2 className="listen-icon" aria-hidden="true" />}
+      {copied ? 'Copied' : 'Share invite'}
+    </button>
+  );
+}
+
+interface InvitesPanelProps {
+  displayName?: string | null;
+}
+
+export function InvitesPanel({ displayName = null }: InvitesPanelProps) {
   const [invites, setInvites] = useState<InviteView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -77,10 +101,27 @@ export function InvitesPanel() {
           spams the wall, the people they invited can be removed too.
         </p>
 
+        <div className="invite-preview" aria-label="Invite link preview">
+          <img
+            src={tableArt}
+            alt="TwoTable café illustration"
+            className="invite-preview-thumb"
+            width={48}
+            height={48}
+          />
+          <div className="invite-preview-copy">
+            <p className="invite-preview-title">{invitePreviewTitle(displayName)}</p>
+            <p className="invite-preview-desc">{INVITE_PREVIEW_DESCRIPTION}</p>
+          </div>
+        </div>
+
         {!loading && invites.length > 0 ? (
           <ul className="invite-list">
             {invites.map((invite) => (
-              <li className="invite-row" key={invite.code}>
+              <li
+                className={invite.joinedName ? 'invite-row' : 'invite-row invite-row-unused'}
+                key={invite.code}
+              >
                 {invite.joinedName ? (
                   <>
                     <span className="invite-joined">{invite.joinedName} joined</span>
@@ -90,8 +131,9 @@ export function InvitesPanel() {
                   <>
                     <code className="invite-code">{displayInviteCode(invite.code)}</code>
                     <span className="invite-actions">
-                      <CopyButton text={displayInviteCode(invite.code)} label="Copy code" />
+                      <ShareButton code={invite.code} inviterName={displayName} />
                       <CopyButton text={inviteLink(invite.code)} label="Copy link" />
+                      <CopyButton text={displayInviteCode(invite.code)} label="Copy code" />
                     </span>
                   </>
                 )}

@@ -10,10 +10,11 @@ import { answerCountLabel } from './PromptCard';
 type Status = 'loading' | 'ready' | 'error';
 
 interface MePageProps {
+  displayName?: string | null;
   onSignOut: () => void;
 }
 
-export function MePage({ onSignOut }: MePageProps) {
+export function MePage({ displayName = null, onSignOut }: MePageProps) {
   const [posts, setPosts] = useState<MePosts>({ prompts: [], answers: [] });
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +46,7 @@ export function MePage({ onSignOut }: MePageProps) {
         Everything you have written on the wall, including anonymous posts. Only you can see this page.
       </p>
 
-      <InvitesPanel />
+      <InvitesPanel displayName={displayName} />
 
       {status === 'loading' ? (
         <div className="state-note" role="status">

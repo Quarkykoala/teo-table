@@ -255,7 +255,7 @@ export default function App() {
                 />
               </div>
             ) : null}
-            <MePage onSignOut={() => void handleSignOut()} />
+            <MePage displayName={me?.displayName ?? null} onSignOut={() => void handleSignOut()} />
           </>
         ) : (
           <>
