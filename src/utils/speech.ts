@@ -36,7 +36,32 @@ export function isSpeechSupported(): boolean {
 /* ---- page-wide "who is speaking" store (for useSyncExternalStore) -------- */
 
 let speakingId: string | null = null;
+let playbackSession = 0;
+const activeUtterances = new Set<SpeechSynthesisUtterance>();
+let unloadListenersAttached = false;
 const listeners = new Set<() => void>();
+
+function handlePageUnload(): void {
+  stopSpeaking();
+}
+
+function attachUnloadListeners(): void {
+  if (unloadListenersAttached || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return;
+  }
+  window.addEventListener('pagehide', handlePageUnload);
+  window.addEventListener('beforeunload', handlePageUnload);
+  unloadListenersAttached = true;
+}
+
+function removeUnloadListeners(): void {
+  if (!unloadListenersAttached || typeof window === 'undefined' || typeof window.removeEventListener !== 'function') {
+    return;
+  }
+  window.removeEventListener('pagehide', handlePageUnload);
+  window.removeEventListener('beforeunload', handlePageUnload);
+  unloadListenersAttached = false;
+}
 
 function setSpeakingId(next: string | null): void {
   if (speakingId === next) return;
@@ -53,8 +78,16 @@ export function getSpeakingId(): string | null {
   return speakingId;
 }
 
+/** Number of utterances currently retained for the active playback session. */
+export function getActiveUtteranceCount(): number {
+  return activeUtterances.size;
+}
+
 /** Stops whatever is being read. */
 export function stopSpeaking(): void {
+  playbackSession += 1;
+  activeUtterances.clear();
+  removeUnloadListeners();
   if (isSpeechSupported()) {
     window.speechSynthesis.cancel();
   }
@@ -65,24 +98,39 @@ export function stopSpeaking(): void {
 export function speak(id: string, segments: SpeechSegment[]): void {
   if (!isSpeechSupported() || segments.length === 0) return;
 
+  const token = ++playbackSession;
+  activeUtterances.clear();
+
   const synth = window.speechSynthesis;
   synth.cancel();
+  attachUnloadListeners();
   setSpeakingId(id);
 
-  segments.forEach((segment, index) => {
+  const utterances = segments.map((segment, index) => {
     const utterance = new SpeechSynthesisUtterance(segment.text);
     utterance.rate = 0.95;
-    if (index === segments.length - 1) {
-      utterance.onend = () => {
-        if (speakingId === id) setSpeakingId(null);
-      };
-    }
-    utterance.onerror = (event) => {
-      // "interrupted"/"canceled" fire when we stop or switch cards on purpose.
-      if (event.error !== 'interrupted' && event.error !== 'canceled' && speakingId === id) {
+    activeUtterances.add(utterance);
+
+    utterance.onend = () => {
+      if (token !== playbackSession) return;
+      activeUtterances.delete(utterance);
+      if (index === segments.length - 1 || activeUtterances.size === 0) {
+        activeUtterances.clear();
+        removeUnloadListeners();
         setSpeakingId(null);
       }
     };
-    synth.speak(utterance);
+
+    utterance.onerror = () => {
+      if (token !== playbackSession) return;
+      stopSpeaking();
+    };
+
+    return utterance;
   });
+
+  for (const utterance of utterances) {
+    if (token !== playbackSession) break;
+    synth.speak(utterance);
+  }
 }
