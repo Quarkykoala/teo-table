@@ -72,7 +72,7 @@ test('production sends a Secure session cookie and security headers', async () =
     assert.equal(response.headers.get('x-frame-options'), 'DENY');
     assert.match(response.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
     assert.match(response.headers.get('permissions-policy') ?? '', /microphone=\(self\)/);
-    assert.ok(response.headers.get('strict-transport-security'));
+    assert.equal(response.headers.get('strict-transport-security'), 'max-age=31536000');
   });
 });
 
@@ -88,6 +88,7 @@ test('development cookies are not Secure, so http://localhost works', async () =
       response: { id: 'dev-cookie-credential', challenge: options.challenge },
     });
     assert.doesNotMatch(joined.headers.get('set-cookie') ?? '', /Secure/);
+    assert.equal(joined.headers.get('strict-transport-security'), null);
   });
 });
 

@@ -240,7 +240,8 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.setHeader('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
     if (production) {
       res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
-      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      // Omit includeSubDomains until www.curiousdates.com has TLS (Namecheap URL Forward is HTTP-only).
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     }
     next();
   });
