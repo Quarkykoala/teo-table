@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureStartupInvites, parseInviteCount } from './src/server/accounts.ts';
 import { createApp } from './src/server/app.ts';
 import { createDatabase, migrate, seedIfEmpty } from './src/server/db.ts';
+import { isUriError, sendInvalidUrlResponse } from './src/server/uriErrors.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -70,7 +71,15 @@ async function startServer(): Promise<void> {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(indexPath);
     });
-    app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      if (isUriError(err)) {
+        sendInvalidUrlResponse(req, res);
+        return;
+      }
       const status = typeof err === 'object' && err !== null && 'status' in err ? Number(err.status) : 500;
       res.status(status === 404 ? 404 : 500).end();
     });

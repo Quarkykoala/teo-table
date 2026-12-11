@@ -13,24 +13,14 @@ import { SketchHero } from './components/SketchHero';
 import { KeyRound } from 'lucide-react';
 import { PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
+import { parseLocation, type WallLocation } from './utils/location';
 
 const WALL_PAGE_SIZE = 20;
 
 type FeedStatus = 'loading' | 'ready' | 'error';
 
-interface Location {
-  route: WallRoute;
-  /** The invite code on /join/CODE. */
-  inviteCode: string | null;
-}
-
-function readLocation(): Location {
-  const join = /^\/join\/([^/]+)\/?$/.exec(window.location.pathname);
-  if (join) {
-    return { route: 'join', inviteCode: decodeURIComponent(join[1]) };
-  }
-  const path = window.location.hash.replace(/^#/, '').replace(/\/+$/, '');
-  return { route: path === '/me' ? 'me' : 'wall', inviteCode: null };
+function readLocation(): WallLocation {
+  return parseLocation(window.location.pathname, window.location.hash);
 }
 
 /** Leave /join/CODE for the wall without a reload, so the invite link is not left in the bar. */
@@ -60,7 +50,7 @@ function isUsableAnswer(value: WallAnswer | null): value is WallAnswer {
 }
 
 export default function App() {
-  const [location, setLocation] = useState<Location>(readLocation);
+  const [location, setLocation] = useState<WallLocation>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
   const [me, setMe] = useState<WallUser | null>(null);
@@ -243,7 +233,7 @@ export default function App() {
       />
 
       <main className="wall-main">
-        {route === 'join' && location.inviteCode ? (
+        {route === 'join' ? (
           <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
         ) : route === 'me' ? (
           <>
