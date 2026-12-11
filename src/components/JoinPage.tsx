@@ -24,10 +24,12 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setStatus('checking');
+    setError(null);
     lookupInvite(code)
       .then((result) => {
         if (!cancelled) {
@@ -44,7 +46,14 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, retryCount]);
+
+  const handleRetry = (): void => {
+    if (status === 'checking') {
+      return;
+    }
+    setRetryCount((count) => count + 1);
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -116,6 +125,9 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       {status === 'error' ? (
         <div className="state-note state-error" role="alert">
           <p>Could not check this invite. {error}</p>
+          <button type="button" className="button-secondary" onClick={handleRetry}>
+            Try again
+          </button>
         </div>
       ) : null}
 
@@ -145,6 +157,10 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
               maxLength={MAX_NAME_LENGTH}
               autoComplete="nickname"
               placeholder="First name or a nickname"
+              required
+              aria-required="true"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'join-name-error join-name-help' : 'join-name-help'}
               onChange={(event) => {
                 setName(event.target.value);
                 if (error) {
@@ -152,7 +168,7 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
                 }
               }}
             />
-            <p className="help-text join-help">
+            <p id="join-name-help" className="help-text join-help">
               No password. Your phone or computer saves a passkey and unlocks it with your face,
               fingerprint or screen lock. You can still post anonymously any time.
             </p>
@@ -163,7 +179,7 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
               </button>
             </div>
             {error ? (
-              <p className="form-error" role="alert">
+              <p id="join-name-error" className="form-error" role="alert">
                 {error}
               </p>
             ) : null}
