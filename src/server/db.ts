@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS credentials (
   public_key BLOB NOT NULL,
   counter INTEGER NOT NULL DEFAULT 0,
   transports TEXT NOT NULL DEFAULT '[]',
+  label TEXT,
   created_at INTEGER NOT NULL,
   last_used_at INTEGER,
   FOREIGN KEY (user_id) REFERENCES users(id)
@@ -62,8 +63,21 @@ CREATE TABLE IF NOT EXISTS credentials (
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
+  credential_id TEXT,
   created_at INTEGER NOT NULL,
+  reauthenticated_at INTEGER,
   expires_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- One-time recovery codes. Only salted scrypt hashes are stored; plaintext is never persisted.
+CREATE TABLE IF NOT EXISTS recovery_codes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  used_at INTEGER,
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
@@ -111,6 +125,7 @@ CREATE INDEX IF NOT EXISTS idx_prompts_user ON prompts(user_id);
 CREATE INDEX IF NOT EXISTS idx_credentials_user ON credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id);
 CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id);
 CREATE INDEX IF NOT EXISTS idx_answers_prompt ON answers(prompt_id, id);
 CREATE INDEX IF NOT EXISTS idx_answers_user ON answers(user_id);
@@ -137,6 +152,10 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['users', 'invited_by', 'TEXT'],
   ['users', 'banned_at', 'INTEGER'],
   ['users', 'invite_quota', 'INTEGER NOT NULL DEFAULT 5'],
+  // Multi-passkey management & re-authentication freshness.
+  ['credentials', 'label', 'TEXT'],
+  ['sessions', 'credential_id', 'TEXT'],
+  ['sessions', 'reauthenticated_at', 'INTEGER'],
   // Waitlist drip invites can expire if unused.
   ['invites', 'expires_at', 'INTEGER'],
 ];

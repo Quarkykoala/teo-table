@@ -25,9 +25,9 @@ export function fakePasskeys(): PasskeyService {
     typeof (response as FakePasskeyResponse).id === 'string';
 
   return {
-    async registrationOptions() {
+    async registrationOptions({ excludeCredentials }) {
       const challenge = nextChallenge('register');
-      return { options: { challenge }, challenge };
+      return { options: { challenge, excludeCredentials: excludeCredentials ?? [] }, challenge };
     },
     async verifyRegistration({ response, challenge }) {
       if (!echoes(response, challenge)) {
@@ -35,9 +35,9 @@ export function fakePasskeys(): PasskeyService {
       }
       return { id: response.id, publicKey: new Uint8Array([1, 2, 3]), counter: 0, transports: ['internal'] };
     },
-    async authenticationOptions() {
+    async authenticationOptions({ allowCredentials }) {
       const challenge = nextChallenge('signin');
-      return { options: { challenge }, challenge };
+      return { options: { challenge, allowCredentials: allowCredentials ?? [] }, challenge };
     },
     async verifyAuthentication({ response, challenge, credential }) {
       if (!echoes(response, challenge) || response.id !== credential.id) {
