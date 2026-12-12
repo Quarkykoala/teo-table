@@ -33,10 +33,23 @@ export interface NewCredential {
   transports: string[];
 }
 
+export interface CredentialDescriptor {
+  id: string;
+  transports?: string[];
+}
+
 export interface PasskeyService {
-  registrationOptions(input: RelyingParty & { userId: string; userName: string }): Promise<Ceremony>;
+  registrationOptions(
+    input: RelyingParty & {
+      userId: string;
+      userName: string;
+      excludeCredentials?: CredentialDescriptor[];
+    },
+  ): Promise<Ceremony>;
   verifyRegistration(input: RelyingParty & { response: unknown; challenge: string }): Promise<NewCredential | null>;
-  authenticationOptions(input: RelyingParty): Promise<Ceremony>;
+  authenticationOptions(
+    input: RelyingParty & { allowCredentials?: CredentialDescriptor[] },
+  ): Promise<Ceremony>;
   verifyAuthentication(
     input: RelyingParty & {
       response: unknown;
@@ -58,7 +71,7 @@ export function credentialIdOf(response: unknown): string | null {
 }
 
 export const simpleWebAuthnPasskeys: PasskeyService = {
-  async registrationOptions({ rpID, userId, userName }) {
+  async registrationOptions({ rpID, userId, userName, excludeCredentials }) {
     const options = await generateRegistrationOptions({
       rpName: RP_NAME,
       rpID,
@@ -66,6 +79,10 @@ export const simpleWebAuthnPasskeys: PasskeyService = {
       userName,
       userDisplayName: userName,
       attestationType: 'none',
+      excludeCredentials: excludeCredentials?.map((cred) => ({
+        id: cred.id,
+        transports: cred.transports as AuthenticatorTransportFuture[] | undefined,
+      })),
       // Discoverable credentials, so signing in needs no username: tap the passkey and go.
       authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
     });
@@ -96,8 +113,15 @@ export const simpleWebAuthnPasskeys: PasskeyService = {
     }
   },
 
-  async authenticationOptions({ rpID }) {
-    const options = await generateAuthenticationOptions({ rpID, userVerification: 'preferred' });
+  async authenticationOptions({ rpID, allowCredentials }) {
+    const options = await generateAuthenticationOptions({
+      rpID,
+      userVerification: 'preferred',
+      allowCredentials: allowCredentials?.map((cred) => ({
+        id: cred.id,
+        transports: cred.transports as AuthenticatorTransportFuture[] | undefined,
+      })),
+    });
     return { options, challenge: options.challenge };
   },
 

@@ -4,21 +4,33 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { MePosts, ReportResult, WaitlistResponse, WallAnswer, WallPage, WallPrompt, WallUser } from '../types.ts';
 import {
+  REAUTH_WINDOW_MS,
   SESSION_TTL_MS,
+  addCredential,
   canClaimLegacyUser,
+  consumeRecoveryCode,
   createMemberInvite,
-  ensureMemberInvites,
   createSession,
+  deleteCredential,
   deleteSession,
+  ensureMemberInvites,
   findCredential,
   getAccount,
+  getRecoveryCodeCounts,
+  getSessionInfo,
+  inferDeviceLabel,
+  listCredentialDescriptors,
+  listCredentials,
   listInvites,
   lookupInvite,
   newUserId,
   normalizeInviteCode,
   recordCredentialUse,
+  regenerateRecoveryCodes,
   registerAccount,
-  userForSession,
+  renameCredential,
+  touchSessionReauth,
+  type SessionInfo,
 } from './accounts.ts';
 import { parseCookies, serializeCookie, type CookieOptions } from './cookies.ts';
 import { credentialIdOf, simpleWebAuthnPasskeys, type PasskeyService, type RelyingParty } from './passkeys.ts';
@@ -37,6 +49,7 @@ import {
   validateDisplayName,
   validateItemId,
   validateItemType,
+  validatePasskeyLabel,
   validatePost,
   validatePromptId,
   validateUserId,
@@ -49,7 +62,15 @@ import {
   suppressWaitlistByToken,
   type SuppressionReason,
 } from './waitlist.ts';
-import { createAnswer, createPrompt, listOwnPosts, listWall, reportItem } from './wall.ts';
+import {
+  createAnswer,
+  createPrompt,
+  deleteOwnAnswer,
+  deleteOwnPrompt,
+  listOwnPosts,
+  listWall,
+  reportItem,
+} from './wall.ts';
 
 export const SESSION_COOKIE = 'tt_session';
 /** The pre-launch cookie identity. Only read, so its posts can move to a new passkey account. */
@@ -74,6 +95,8 @@ export interface CreateAppOptions {
   reportRateLimit?: RateLimitOptions;
   /** Per-IP cap on sign-in, sign-up and invite lookups (guessing invite codes). */
   authRateLimit?: RateLimitOptions;
+  /** Per-IP and per-account cap on signed-out recovery code attempts. */
+  recoveryRateLimit?: RateLimitOptions;
   /** Per-IP cap on waitlist submissions to prevent automated queue flooding. */
   waitlistRateLimit?: RateLimitOptions;
   /** Optional key for AES-256-GCM encryption of waitlist emails at rest. */
@@ -99,6 +122,9 @@ export const IP_REPORT_LIMIT_WINDOW_MS = 60 * 60_000;
 /** Sign-in / sign-up / invite lookups from one network per 10 minutes. */
 export const AUTH_LIMIT_MAX = 30;
 export const AUTH_LIMIT_WINDOW_MS = 10 * 60_000;
+/** Signed-out recovery attempts per IP and per account per 15 minutes. */
+export const RECOVERY_LIMIT_MAX = 5;
+export const RECOVERY_LIMIT_WINDOW_MS = 15 * 60_000;
 /** Waitlist submissions from one network per 15 minutes. */
 export const WAITLIST_LIMIT_MAX = 5;
 export const WAITLIST_LIMIT_WINDOW_MS = 15 * 60_000;
@@ -133,13 +159,14 @@ interface HttpErrorLike {
 }
 
 interface PendingCeremony {
-  kind: 'register' | 'signin';
+  kind: 'register' | 'signin' | 'add-passkey' | 'reauth' | 'recovery';
   challenge: string;
   expiresAt: number;
   relyingParty: RelyingParty;
   userId?: string;
   displayName?: string;
   inviteCode?: string;
+  label?: string;
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -208,6 +235,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     ipRateLimit,
     reportRateLimit,
     authRateLimit,
+    recoveryRateLimit,
     waitlistRateLimit,
     waitlistEncryptionKey = process.env.WAITLIST_ENCRYPTION_KEY,
     waitlistWebhookSecret = process.env.WAITLIST_WEBHOOK_SECRET,
@@ -241,6 +269,16 @@ export function createApp(options: CreateAppOptions): express.Express {
     waitlistRateLimit?.max ?? WAITLIST_LIMIT_MAX,
     waitlistRateLimit?.windowMs ?? WAITLIST_LIMIT_WINDOW_MS,
     waitlistRateLimit?.maxEntries,
+  );
+  const recoveryIpLimiter = new SlidingWindowRateLimiter(
+    recoveryRateLimit?.max ?? RECOVERY_LIMIT_MAX,
+    recoveryRateLimit?.windowMs ?? RECOVERY_LIMIT_WINDOW_MS,
+    recoveryRateLimit?.maxEntries,
+  );
+  const recoveryAccountLimiter = new SlidingWindowRateLimiter(
+    recoveryRateLimit?.max ?? RECOVERY_LIMIT_MAX,
+    recoveryRateLimit?.windowMs ?? RECOVERY_LIMIT_WINDOW_MS,
+    recoveryRateLimit?.maxEntries,
   );
 
   const ceremonies = new Map<string, PendingCeremony>();
@@ -359,7 +397,9 @@ export function createApp(options: CreateAppOptions): express.Express {
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     const cookies = parseCookies(req.headers.cookie);
     res.locals.cookies = cookies;
-    res.locals.userId = userForSession(db, cookies[SESSION_COOKIE], now());
+    const session = getSessionInfo(db, cookies[SESSION_COOKIE], now());
+    res.locals.session = session;
+    res.locals.userId = session?.userId ?? null;
     next();
   });
 
@@ -454,11 +494,29 @@ export function createApp(options: CreateAppOptions): express.Express {
     return { signedIn: true, displayName: account.displayName, invitesLeft: account.invitesLeft };
   };
 
-  const signIn = (res: Response, userId: string): void => {
-    const token = createSession(db, userId, now());
+  const signIn = (res: Response, userId: string, credentialId: string | null = null): void => {
+    const token = createSession(db, userId, now(), credentialId);
     res.setHeader('Set-Cookie', sessionCookie(token, Math.floor(SESSION_TTL_MS / 1000)));
   };
 
+  const sessionOf = (res: Response): SessionInfo | null =>
+    (res.locals.session as SessionInfo | null | undefined) ?? null;
+
+  const isSessionRecentlyAuthenticated = (res: Response): boolean => {
+    const session = sessionOf(res);
+    if (!session) {
+      return false;
+    }
+    return now() - session.reauthenticatedAt <= REAUTH_WINDOW_MS;
+  };
+
+  const requireRecentReauth = (res: Response, message: string): boolean => {
+    if (isSessionRecentlyAuthenticated(res)) {
+      return true;
+    }
+    res.status(403).json({ error: message, code: 'REAUTH_REQUIRED' });
+    return false;
+  };
   // ---------- identity ----------
 
   app.get('/api/me', (_req: Request, res: Response) => {
@@ -706,6 +764,7 @@ export function createApp(options: CreateAppOptions): express.Express {
           displayName: ceremony.displayName,
           inviteCode: ceremony.inviteCode,
           credential,
+          label: inferDeviceLabel(req.get('user-agent')),
         },
         now(),
       );
@@ -713,7 +772,7 @@ export function createApp(options: CreateAppOptions): express.Express {
         res.status(409).json({ error: 'This invite link was just used by someone else.' });
         return;
       }
-      signIn(res, ceremony.userId);
+      signIn(res, ceremony.userId, credential.id);
       res.status(201).json(accountView(ceremony.userId));
     } catch (error) {
       next(error);
@@ -763,7 +822,7 @@ export function createApp(options: CreateAppOptions): express.Express {
         return;
       }
       recordCredentialUse(db, stored.id, verified.newCounter, now());
-      signIn(res, stored.userId);
+      signIn(res, stored.userId, stored.id);
       res.json(accountView(stored.userId));
     } catch (error) {
       next(error);
@@ -774,6 +833,308 @@ export function createApp(options: CreateAppOptions): express.Express {
     deleteSession(db, (res.locals.cookies as Record<string, string>)[SESSION_COOKIE]);
     res.setHeader('Set-Cookie', sessionCookie('', 0));
     res.json({ signedIn: false, displayName: null, invitesLeft: 0 } satisfies WallUser);
+  });
+
+  // ---------- passkeys: recent re-authentication ----------
+
+  app.post('/api/auth/reauth/options', requireMember, guardAuth, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = String(res.locals.userId);
+      const relyingParty = relyingPartyFor(req);
+      const allowCredentials = listCredentialDescriptors(db, userId);
+      const ceremony = await passkeys.authenticationOptions({ ...relyingParty, allowCredentials });
+      const ceremonyId = startCeremony({
+        kind: 'reauth',
+        challenge: ceremony.challenge,
+        expiresAt: now() + CEREMONY_TTL_MS,
+        relyingParty,
+        userId,
+      });
+      res.json({ ceremonyId, options: ceremony.options });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/auth/reauth/verify', requireMember, guardAuth, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = String(res.locals.userId);
+      const body = bodyOf(req);
+      const ceremony = takeCeremony(body.ceremonyId, 'reauth');
+      if (!ceremony || ceremony.userId !== userId) {
+        res.status(400).json({ error: 'That took too long. Please try again.' });
+        return;
+      }
+      const credentialId = credentialIdOf(body.response);
+      const stored = credentialId ? findCredential(db, credentialId) : null;
+      if (!stored || stored.userId !== userId) {
+        res.status(401).json({ error: 'Use a passkey that belongs to your account to confirm.' });
+        return;
+      }
+      const verified = await passkeys.verifyAuthentication({
+        ...ceremony.relyingParty,
+        response: body.response,
+        challenge: ceremony.challenge,
+        credential: stored,
+      });
+      if (!verified) {
+        res.status(401).json({ error: 'Your passkey could not be verified. Please try again.' });
+        return;
+      }
+      const time = now();
+      recordCredentialUse(db, stored.id, verified.newCounter, time);
+      touchSessionReauth(db, (res.locals.cookies as Record<string, string>)[SESSION_COOKIE], time);
+      res.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ---------- passkeys: multi-passkey management ----------
+
+  app.get('/api/auth/passkeys', requireMember, (_req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const session = sessionOf(res);
+    res.json({
+      passkeys: listCredentials(db, userId, session?.credentialId ?? null),
+      needsReauth: !isSessionRecentlyAuthenticated(res),
+    });
+  });
+
+  app.post('/api/auth/passkeys/options', requireMember, guardAuth, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!requireRecentReauth(res, 'Confirm your current passkey before adding a new one.')) {
+        return;
+      }
+      const userId = String(res.locals.userId);
+      const account = getAccount(db, userId);
+      if (!account) {
+        res.status(401).json({ error: 'Sign in with your passkey to do that. TwoTable is invite-only.' });
+        return;
+      }
+      const body = bodyOf(req);
+      let label = inferDeviceLabel(req.get('user-agent'));
+      if (body.label !== undefined && body.label !== null && String(body.label).trim().length > 0) {
+        const parsedLabel = validatePasskeyLabel(body.label);
+        if (!parsedLabel.ok) {
+          res.status(400).json({ error: parsedLabel.error });
+          return;
+        }
+        label = parsedLabel.value;
+      }
+
+      const relyingParty = relyingPartyFor(req);
+      const excludeCredentials = listCredentialDescriptors(db, userId);
+      const ceremony = await passkeys.registrationOptions({
+        ...relyingParty,
+        userId,
+        userName: account.displayName ?? 'TwoTable member',
+        excludeCredentials,
+      });
+      const ceremonyId = startCeremony({
+        kind: 'add-passkey',
+        challenge: ceremony.challenge,
+        expiresAt: now() + CEREMONY_TTL_MS,
+        relyingParty,
+        userId,
+        label,
+      });
+      res.json({ ceremonyId, options: ceremony.options });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/auth/passkeys/verify', requireMember, guardAuth, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = String(res.locals.userId);
+      const body = bodyOf(req);
+      const ceremony = takeCeremony(body.ceremonyId, 'add-passkey');
+      if (!ceremony || ceremony.userId !== userId) {
+        res.status(400).json({ error: 'That took too long. Please try again.' });
+        return;
+      }
+      const credential = await passkeys.verifyRegistration({
+        ...ceremony.relyingParty,
+        response: body.response,
+        challenge: ceremony.challenge,
+      });
+      if (!credential) {
+        res.status(400).json({ error: 'Your passkey could not be verified. Please try again.' });
+        return;
+      }
+      if (findCredential(db, credential.id)) {
+        res.status(409).json({ error: 'That passkey is already registered.' });
+        return;
+      }
+      let label = ceremony.label ?? inferDeviceLabel(req.get('user-agent'));
+      if (body.label !== undefined && body.label !== null && String(body.label).trim().length > 0) {
+        const parsedLabel = validatePasskeyLabel(body.label);
+        if (parsedLabel.ok) {
+          label = parsedLabel.value;
+        }
+      }
+      const passkey = addCredential(db, userId, credential, label, now());
+      res.status(201).json({ passkey });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch('/api/auth/passkeys/:id', requireMember, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const credentialId = String(req.params.id ?? '');
+    const parsedLabel = validatePasskeyLabel(bodyOf(req).label);
+    if (!parsedLabel.ok) {
+      res.status(400).json({ error: parsedLabel.error });
+      return;
+    }
+    const updated = renameCredential(
+      db,
+      userId,
+      credentialId,
+      parsedLabel.value,
+      sessionOf(res)?.credentialId ?? null,
+    );
+    if (!updated) {
+      res.status(404).json({ error: 'Passkey not found.' });
+      return;
+    }
+    res.json({ passkey: updated });
+  });
+
+  app.delete('/api/auth/passkeys/:id', requireMember, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const credentialId = String(req.params.id ?? '');
+    const result = deleteCredential(db, userId, credentialId);
+    if (!result.ok) {
+      if (result.reason === 'last_credential') {
+        res.status(400).json({
+          error: 'You need at least one passkey on your account. Add another passkey before removing this one.',
+        });
+        return;
+      }
+      res.status(404).json({ error: 'Passkey not found.' });
+      return;
+    }
+    const signedOutCurrent = sessionOf(res)?.credentialId === credentialId;
+    if (signedOutCurrent) {
+      res.setHeader('Set-Cookie', sessionCookie('', 0));
+    }
+    res.json({ deleted: true, signedOutCurrent });
+  });
+
+  // ---------- recovery codes (authenticated) ----------
+
+  app.get('/api/auth/recovery-codes/status', requireMember, (_req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const counts = getRecoveryCodeCounts(db, userId);
+    res.json({
+      ...counts,
+      needsReauth: !isSessionRecentlyAuthenticated(res),
+    });
+  });
+
+  app.post('/api/auth/recovery-codes/regenerate', requireMember, guardAuth, (_req: Request, res: Response) => {
+    if (!requireRecentReauth(res, 'Confirm your current passkey before generating new recovery codes.')) {
+      return;
+    }
+    const userId = String(res.locals.userId);
+    const generated = regenerateRecoveryCodes(db, userId, now());
+    res.status(201).json(generated);
+  });
+
+  // ---------- account recovery (signed-out) ----------
+
+  app.post('/api/auth/recovery/options', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const time = now();
+      const ipVerdict = recoveryIpLimiter.check(clientIp(req), time);
+      if (!ipVerdict.allowed) {
+        tooMany(res, ipVerdict.retryAfterSeconds, 'recovery attempts');
+        return;
+      }
+      const body = bodyOf(req);
+      const displayName = validateDisplayName(body.displayName);
+      if (!displayName.ok) {
+        res.status(400).json({ error: 'Enter the name you use on TwoTable and one unused recovery code.' });
+        return;
+      }
+      const accountKey = displayName.value.toLowerCase();
+      const accountVerdict = recoveryAccountLimiter.check(accountKey, time);
+      if (!accountVerdict.allowed) {
+        tooMany(res, accountVerdict.retryAfterSeconds, 'recovery attempts for this account');
+        return;
+      }
+      if (typeof body.recoveryCode !== 'string' || body.recoveryCode.trim().length === 0) {
+        res.status(400).json({ error: 'Enter one unused recovery code to continue.' });
+        return;
+      }
+
+      const consumed = consumeRecoveryCode(db, displayName.value, body.recoveryCode, time);
+      if (!consumed) {
+        res.status(400).json({
+          error: 'That name and recovery code did not match. Check both and try another unused code.',
+        });
+        return;
+      }
+
+      const relyingParty = relyingPartyFor(req);
+      const excludeCredentials = listCredentialDescriptors(db, consumed.userId);
+      const ceremony = await passkeys.registrationOptions({
+        ...relyingParty,
+        userId: consumed.userId,
+        userName: consumed.displayName,
+        excludeCredentials,
+      });
+      const ceremonyId = startCeremony({
+        kind: 'recovery',
+        challenge: ceremony.challenge,
+        expiresAt: time + CEREMONY_TTL_MS,
+        relyingParty,
+        userId: consumed.userId,
+        label: inferDeviceLabel(req.get('user-agent')),
+      });
+      res.json({ ceremonyId, options: ceremony.options, remainingCodes: consumed.remaining });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/auth/recovery/verify', guardAuth, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const body = bodyOf(req);
+      const ceremony = takeCeremony(body.ceremonyId, 'recovery');
+      if (!ceremony || !ceremony.userId) {
+        res.status(400).json({ error: 'That recovery step expired. Use another unused recovery code to try again.' });
+        return;
+      }
+      const credential = await passkeys.verifyRegistration({
+        ...ceremony.relyingParty,
+        response: body.response,
+        challenge: ceremony.challenge,
+      });
+      if (!credential) {
+        res.status(400).json({ error: 'Your new passkey could not be verified. Please try again.' });
+        return;
+      }
+      if (findCredential(db, credential.id)) {
+        res.status(409).json({ error: 'That passkey is already registered. Sign in with it instead.' });
+        return;
+      }
+      let label = ceremony.label ?? inferDeviceLabel(req.get('user-agent'));
+      if (body.label !== undefined && body.label !== null && String(body.label).trim().length > 0) {
+        const parsedLabel = validatePasskeyLabel(body.label);
+        if (parsedLabel.ok) {
+          label = parsedLabel.value;
+        }
+      }
+      addCredential(db, ceremony.userId, credential, label, now());
+      signIn(res, ceremony.userId, credential.id);
+      res.json(accountView(ceremony.userId));
+    } catch (error) {
+      next(error);
+    }
   });
 
   // ---------- the wall ----------
@@ -821,6 +1182,29 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     res.status(201).json({ answer });
+  });
+
+  // Members can delete only their own posts. Someone else's id answers 404, same as a missing
+  // one, so the routes never confirm who wrote what (anonymous posts stay anonymous).
+  app.delete('/api/prompts/:id', requireMember, guardWrites, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const promptId = validatePromptId(req.params.id);
+    const result = promptId.ok ? deleteOwnPrompt(db, userId, promptId.value) : null;
+    if (!result) {
+      res.status(404).json({ error: 'Prompt not found.' });
+      return;
+    }
+    res.json({ deleted: true, answersRemoved: result.answersRemoved });
+  });
+
+  app.delete('/api/answers/:id', requireMember, guardWrites, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const answerId = validateItemId(req.params.id);
+    if (!answerId.ok || !deleteOwnAnswer(db, userId, answerId.value)) {
+      res.status(404).json({ error: 'Answer not found.' });
+      return;
+    }
+    res.json({ deleted: true });
   });
 
   app.post('/api/reports', requireMember, guardWrites, guardReports, (req: Request, res: Response) => {
