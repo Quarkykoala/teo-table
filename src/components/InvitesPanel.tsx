@@ -6,13 +6,19 @@ import { errorMessage, listMyInvites } from '../api';
 import type { InviteView } from '../types';
 import { formatRelativeTime } from '../utils/time';
 
+function cleanInviteCode(code: string): string {
+  return code.trim().toUpperCase().replace(/[\s-]/g, '');
+}
+
 export function inviteLink(code: string): string {
-  return `${window.location.origin}/join/${code}`;
+  const cleaned = cleanInviteCode(code);
+  return `${window.location.origin}/join/${cleaned || code.trim()}`;
 }
 
 /** ABCDEFGHJK -> ABCDE-FGHJK: easier to read out and type. The dash is optional when joining. */
 export function displayInviteCode(code: string): string {
-  return code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
+  const cleaned = cleanInviteCode(code);
+  return cleaned.length === 10 ? `${cleaned.slice(0, 5)}-${cleaned.slice(5)}` : code.trim().toUpperCase();
 }
 
 export function CopyButton({ text, label }: { text: string; label: string }) {
