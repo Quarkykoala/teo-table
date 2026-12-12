@@ -35,7 +35,12 @@ const samplePrompt: WallPrompt = {
 
 test('two mounted CodeEntry forms generate distinct matching label htmlFor and input id attributes', () => {
   const html = renderToStaticMarkup(
-    createElement('div', null, createElement(CodeEntry), createElement(CodeEntry)),
+    createElement(
+      'div',
+      null,
+      createElement(CodeEntry, { onNavigate: () => {} }),
+      createElement(CodeEntry, { onNavigate: () => {} }),
+    ),
   );
 
   const labelFors = Array.from(html.matchAll(/<label[^>]*for="([^"]+)"/g), (m) => m[1]);

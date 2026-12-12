@@ -1,10 +1,15 @@
-/** "Have a code?" on the home page: type an invite code to get to the join page. */
+/** "Have a code?" on the home page: type or paste an invite code or link to get to the join page. */
 
 import { type FormEvent, useId, useRef, useState } from 'react';
 import { FormField, focusFirstInvalidField } from './FormField';
 import { parseTypedCode } from './inviteCodeInput';
 
-export function CodeEntry({ id }: { id?: string } = {}) {
+interface CodeEntryProps {
+  id?: string;
+  onNavigate: (code: string) => void;
+}
+
+export function CodeEntry({ id, onNavigate }: CodeEntryProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const [value, setValue] = useState('');
@@ -15,11 +20,11 @@ export function CodeEntry({ id }: { id?: string } = {}) {
     event.preventDefault();
     const code = parseTypedCode(value);
     if (!code) {
-      setError('Invite codes are 10 letters and numbers, like ABCDE-FGHJK.');
+      setError('Invite codes are 10 letters and numbers, like ABCDE-FGHJK, or a full invite link.');
       focusFirstInvalidField(event.currentTarget, inputRef.current);
       return;
     }
-    window.location.assign(`/join/${code}`);
+    onNavigate(code);
   };
 
   return (
@@ -31,7 +36,6 @@ export function CodeEntry({ id }: { id?: string } = {}) {
         value={value}
         required
         error={error}
-        maxLength={16}
         autoComplete="off"
         autoCapitalize="characters"
         spellCheck={false}
