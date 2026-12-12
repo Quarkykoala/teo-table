@@ -18,6 +18,7 @@ export const ANSWER_MIN_LENGTH = 2;
 export const ANSWER_MAX_LENGTH = 2000;
 export const DISPLAY_NAME_MIN_LENGTH = 1;
 export const DISPLAY_NAME_MAX_LENGTH = 40;
+export const PASSKEY_LABEL_MAX_LENGTH = 60;
 export const MAX_COMPOSE_MS = 24 * 60 * 60 * 1000;
 export const KEYSTROKE_RATIO = 0.5;
 /** Fast speech is ~15-20 chars/sec; anything far above that was not really spoken. */
@@ -167,6 +168,17 @@ export function validateDisplayName(raw: unknown): Result<string> {
     );
   }
   return { ok: true, value: displayName };
+}
+
+export function validatePasskeyLabel(raw: unknown): Result<string> {
+  if (typeof raw !== 'string') {
+    return invalid('Passkey name must be text.');
+  }
+  const label = raw.trim().replace(/\s+/g, ' ');
+  if (label.length < 1 || label.length > PASSKEY_LABEL_MAX_LENGTH) {
+    return invalid(`Passkey name must be between 1 and ${PASSKEY_LABEL_MAX_LENGTH} characters.`);
+  }
+  return { ok: true, value: label };
 }
 
 export function validateItemType(raw: unknown): Result<ReportItemType> {
