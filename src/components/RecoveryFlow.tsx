@@ -2,9 +2,12 @@
 
 import { KeyRound } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
-import { beginRecovery, errorMessage } from '../api';
+import { ApiError, beginRecovery, errorMessage } from '../api';
 import { PasskeyCancelled, completeRecoveryWithPasskey, passkeysSupported } from '../passkey';
 import type { WallUser } from '../types';
+
+const UNSUPPORTED_BROWSER_MESSAGE =
+  'This browser cannot create passkeys. Open TwoTable in an up-to-date Safari, Chrome, Edge or Firefox.';
 
 interface RecoveryFlowProps {
   onRecovered: (user: WallUser) => void;
@@ -23,9 +26,14 @@ export function RecoveryFlow({ onRecovered, onCancel }: RecoveryFlowProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingRecovery | null>(null);
+  const supported = passkeysSupported();
 
   const handleVerifyCode = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (!passkeysSupported()) {
+      setError(UNSUPPORTED_BROWSER_MESSAGE);
+      return;
+    }
     const trimmedName = displayName.trim();
     const trimmedCode = recoveryCode.trim();
     if (!trimmedName) {
@@ -58,10 +66,22 @@ export function RecoveryFlow({ onRecovered, onCancel }: RecoveryFlowProps) {
       const user = await completeRecoveryWithPasskey(pending.ceremonyId, pending.options);
       onRecovered(user);
     } catch (err) {
-      setError(err instanceof PasskeyCancelled ? null : errorMessage(err));
+      if (err instanceof PasskeyCancelled) {
+        setError(null);
+      } else if (err instanceof ApiError && err.code === 'CEREMONY_EXPIRED') {
+        setPending(null);
+        setError(errorMessage(err));
+      } else {
+        setError(errorMessage(err));
+      }
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleStartOver = (): void => {
+    setPending(null);
+    setError(null);
   };
 
   return (
@@ -70,7 +90,18 @@ export function RecoveryFlow({ onRecovered, onCancel }: RecoveryFlowProps) {
         Recover your account
       </h2>
       <div className="box-body">
-        {!pending ? (
+        {!supported ? (
+          <div>
+            <p className="form-error" role="alert">
+              {UNSUPPORTED_BROWSER_MESSAGE}
+            </p>
+            <div className="form-row">
+              <button type="button" className="link-button" onClick={onCancel}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : !pending ? (
           <form onSubmit={(event) => void handleVerifyCode(event)} noValidate>
             <p className="help-text">
               Enter the name you use on the wall and one of your saved recovery codes. Each code works once.
@@ -130,31 +161,28 @@ export function RecoveryFlow({ onRecovered, onCancel }: RecoveryFlowProps) {
         ) : (
           <div>
             <p className="form-note" role="status">
-              Recovery code accepted.{' '}
+              Recovery code verified. It won’t be used until your new passkey is saved.{' '}
               {pending.remainingCodes === 0
-                ? 'That was your last recovery code — generate new ones on My posts once you are in.'
-                : `${pending.remainingCodes} unused ${pending.remainingCodes === 1 ? 'code' : 'codes'} left.`}
+                ? 'This will be your last recovery code — generate new ones on My posts once you are in.'
+                : `You will have ${pending.remainingCodes} unused ${pending.remainingCodes === 1 ? 'code' : 'codes'} left after creating your passkey.`}
             </p>
             <p className="help-text recovery-step-copy">
               Create a new passkey on this device to finish signing in to your account.
             </p>
-            {!passkeysSupported() ? (
-              <p className="form-error" role="alert">
-                This browser cannot create passkeys. Open TwoTable in an up-to-date Safari, Chrome, Edge or Firefox.
-              </p>
-            ) : (
-              <div className="form-row form-row-end">
-                <button
-                  type="button"
-                  className="button-primary"
-                  onClick={() => void handleEnrollPasskey()}
-                  disabled={submitting}
-                >
-                  <KeyRound className="button-icon" aria-hidden="true" />
-                  {submitting ? 'Waiting for your device…' : 'Create new passkey'}
-                </button>
-              </div>
-            )}
+            <div className="form-row">
+              <button type="button" className="link-button" onClick={handleStartOver} disabled={submitting}>
+                Start over
+              </button>
+              <button
+                type="button"
+                className="button-primary"
+                onClick={() => void handleEnrollPasskey()}
+                disabled={submitting}
+              >
+                <KeyRound className="button-icon" aria-hidden="true" />
+                {submitting ? 'Waiting for your device…' : 'Create new passkey'}
+              </button>
+            </div>
             {error ? (
               <p className="form-error" role="alert">
                 {error}
