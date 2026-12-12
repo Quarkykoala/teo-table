@@ -1725,6 +1725,75 @@
   margin: 0;
 }
 
+/* My posts: delete your own prompt or answer, with an inline confirm step. */
+.me-delete-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.25rem;
+}
+
+.me-delete-trigger {
+  color: var(--color-terracotta-dark);
+}
+
+.me-delete-trigger:hover:not(:disabled) {
+  color: var(--color-terracotta-dark);
+  text-decoration: underline;
+}
+
+.me-delete-confirm {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.me-delete-question {
+  margin: 0 0 0.5rem;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.me-delete-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.me-delete-button {
+  min-height: 44px;
+  padding: 0 1.125rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-terracotta-dark);
+  color: var(--color-paper-card);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.me-delete-button:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.me-delete-button:focus-visible,
+.me-delete-trigger:focus-visible {
+  outline: 2px solid var(--color-ink-blue);
+  outline-offset: 2px;
+}
+
+/* Always rendered (live regions must exist before they change); only takes space when filled. */
+.me-delete-status:not(:empty) {
+  margin-bottom: 1rem;
+}
+
+.me-delete-status {
+  font-size: 14px;
+  color: var(--color-sage-dark);
+}
+
 /* --- post-signup welcome strip, collapsed composer, header invite popover --- */
 
 .wall-column.is-signed-in {
