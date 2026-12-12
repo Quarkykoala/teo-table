@@ -319,6 +319,22 @@
   color: var(--color-ink);
 }
 
+.field-required {
+  color: var(--color-terracotta-dark);
+}
+
+.field-inline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.field .field-error,
+.code-entry .field-error {
+  margin-top: 0.5rem;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -354,6 +370,7 @@
 .wall-textarea::placeholder,
 .wall-input::placeholder {
   color: var(--color-ink-subtle);
+  opacity: 1;
 }
 
 .wall-textarea:focus,
@@ -892,9 +909,13 @@
 /* --- membership: sign in, invites ---------------------------------------- */
 
 .wall-signin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
   min-height: 44px;
   padding: 0.3rem 0.95rem;
-  border: 1px solid rgba(194, 86, 59, 0.45);
+  border: 1px solid rgba(178, 72, 46, 0.45);
   border-radius: 999px;
   background: transparent;
   color: var(--color-terracotta-dark);
@@ -935,6 +956,12 @@
 .join-help {
   margin-top: 0.75rem;
   font-size: 13px;
+}
+
+@media (max-width: 639px) {
+  .join-actions .button-primary {
+    width: 100%;
+  }
 }
 
 .invite-list {
@@ -982,9 +1009,9 @@
 
 .code-entry {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
 }
 
 .code-entry .wall-input {
@@ -992,6 +1019,12 @@
   font-family: var(--font-mono);
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+.code-entry .listen-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
 }
 
 .invite-joined {
@@ -1078,6 +1111,10 @@
 .sketch-hero-actions .form-error {
   flex-basis: 100%;
   margin: 0;
+}
+
+.sketch-hero-actions .code-entry .field-error {
+  margin-top: 0.5rem;
 }
 
 /* --- inline waitlist (hero + invalid invite fallback) -------------------- */
