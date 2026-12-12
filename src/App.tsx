@@ -272,6 +272,23 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
+  const handleNavigateToJoin = (code: string): void => {
+    window.history.pushState(null, '', `/join/${encodeURIComponent(code)}`);
+    setLocation({ route: 'join', inviteCode: code });
+    window.scrollTo(0, 0);
+  };
+
+  const handleReplaceJoinCode = (code: string): void => {
+    window.history.replaceState(null, '', `/join/${encodeURIComponent(code)}`);
+    setLocation({ route: 'join', inviteCode: code });
+  };
+
+  const handleNavigateToWall = (): void => {
+    window.history.pushState(null, '', '/#/');
+    setLocation({ route: 'wall', inviteCode: null });
+    window.scrollTo(0, 0);
+  };
+
   const handleSignOut = async (): Promise<void> => {
     if (signingOut) {
       return;
@@ -307,7 +324,13 @@ export default function App() {
 
       <main className="wall-main">
         {route === 'join' ? (
-          <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
+          <JoinPage
+            code={location.inviteCode}
+            me={me}
+            onJoined={handleJoined}
+            onReplaceCode={handleReplaceJoinCode}
+            onGoToWall={handleNavigateToWall}
+          />
         ) : route === 'me' ? (
           sessionStatus === 'ready' && signedIn ? (
             <>
@@ -370,7 +393,7 @@ export default function App() {
                   <KeyRound className="button-icon" aria-hidden="true" />
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                 </button>
-                <CodeEntry />
+                <CodeEntry onNavigate={handleNavigateToJoin} />
                 <div className="recovery-link-row">
                   <button
                     type="button"
