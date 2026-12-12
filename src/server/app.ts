@@ -1024,7 +1024,10 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json({ passkey: updated });
   });
 
-  app.delete('/api/auth/passkeys/:id', requireMember, (req: Request, res: Response) => {
+  app.delete('/api/auth/passkeys/:id', requireMember, guardAuth, (req: Request, res: Response) => {
+    if (!requireRecentReauth(res, 'Confirm your current passkey before removing a passkey.')) {
+      return;
+    }
     const userId = String(res.locals.userId);
     const credentialId = String(req.params.id ?? '');
     const result = deleteCredential(db, userId, credentialId);
