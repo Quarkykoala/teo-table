@@ -281,6 +281,7 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('etag', false);
   // Gzip everything compressible, including the 27 MB speech engine (about 7 MB gzipped).
   app.use(compression());
   if (production) {
@@ -318,6 +319,15 @@ export function createApp(options: CreateAppOptions): express.Express {
       next();
     });
   }
+
+  // Dynamic API responses depend on session state and must never be cached by browsers or proxies.
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.vary('Cookie');
+    delete req.headers['if-none-match'];
+    delete req.headers['if-modified-since'];
+    next();
+  });
 
   app.use('/api', express.json({ limit: JSON_BODY_LIMIT }));
 
