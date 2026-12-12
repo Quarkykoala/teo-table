@@ -1,8 +1,8 @@
 import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { MePosts, ReportResult, WallAnswer, WallPage, WallPrompt, WallUser } from '../types.ts';
+import type { MePosts, ReportResult, WaitlistResponse, WallAnswer, WallPage, WallPrompt, WallUser } from '../types.ts';
 import {
   REAUTH_WINDOW_MS,
   SESSION_TTL_MS,
@@ -41,6 +41,7 @@ import {
 } from './rateLimit.ts';
 import { SEED_AUTHOR_ID } from './seed.ts';
 import { setDisplayName } from './users.ts';
+import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.ts';
 import {
   isPlainObject,
   parseBefore,
@@ -52,7 +53,15 @@ import {
   validatePost,
   validatePromptId,
   validateUserId,
+  validateWaitlistEmail,
+  validateWaitlistNote,
 } from './validation.ts';
+import {
+  enqueueWaitlist,
+  suppressWaitlistByEmail,
+  suppressWaitlistByToken,
+  type SuppressionReason,
+} from './waitlist.ts';
 import { createAnswer, createPrompt, listOwnPosts, listWall, reportItem } from './wall.ts';
 
 export const SESSION_COOKIE = 'tt_session';
@@ -65,6 +74,7 @@ const MAX_PENDING_CEREMONIES = 5_000;
 export interface RateLimitOptions {
   max?: number;
   windowMs?: number;
+  maxEntries?: number;
 }
 
 export interface CreateAppOptions {
@@ -79,6 +89,12 @@ export interface CreateAppOptions {
   authRateLimit?: RateLimitOptions;
   /** Per-IP and per-account cap on signed-out recovery code attempts. */
   recoveryRateLimit?: RateLimitOptions;
+  /** Per-IP cap on waitlist submissions to prevent automated queue flooding. */
+  waitlistRateLimit?: RateLimitOptions;
+  /** Optional key for AES-256-GCM encryption of waitlist emails at rest. */
+  waitlistEncryptionKey?: string;
+  /** Optional shared secret protecting POST /api/waitlist/bounce webhook calls. */
+  waitlistWebhookSecret?: string;
   /** Production adds Secure cookies, HSTS, CSP, and trusts one proxy hop (Railway, Render, Fly…). */
   production?: boolean;
   /** WebAuthn implementation; tests pass a fake. */
@@ -101,6 +117,12 @@ export const AUTH_LIMIT_WINDOW_MS = 10 * 60_000;
 /** Signed-out recovery attempts per IP and per account per 15 minutes. */
 export const RECOVERY_LIMIT_MAX = 5;
 export const RECOVERY_LIMIT_WINDOW_MS = 15 * 60_000;
+/** Waitlist submissions from one network per 15 minutes. */
+export const WAITLIST_LIMIT_MAX = 5;
+export const WAITLIST_LIMIT_WINDOW_MS = 15 * 60_000;
+
+const WAITLIST_CONFIRMATION_MESSAGE =
+  'You’re on the waitlist. We’ll email you a single-use invite link when a seat opens.';
 
 /**
  * The ONNX Runtime is served from our own origin and Transformers.js fetches the voice model
@@ -137,6 +159,14 @@ interface PendingCeremony {
   displayName?: string;
   inviteCode?: string;
   label?: string;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 function bodyOf(req: Request): Record<string, unknown> {
@@ -198,6 +228,9 @@ export function createApp(options: CreateAppOptions): express.Express {
     reportRateLimit,
     authRateLimit,
     recoveryRateLimit,
+    waitlistRateLimit,
+    waitlistEncryptionKey = process.env.WAITLIST_ENCRYPTION_KEY,
+    waitlistWebhookSecret = process.env.WAITLIST_WEBHOOK_SECRET,
     production = false,
     passkeys = simpleWebAuthnPasskeys,
   } = options;
@@ -207,26 +240,37 @@ export function createApp(options: CreateAppOptions): express.Express {
   const limiter = new SlidingWindowRateLimiter(
     rateLimit?.max ?? WRITE_RATE_LIMIT_MAX,
     rateLimit?.windowMs ?? WRITE_RATE_LIMIT_WINDOW_MS,
+    rateLimit?.maxEntries,
   );
   const ipLimiter = new SlidingWindowRateLimiter(
     ipRateLimit?.max ?? IP_WRITE_LIMIT_MAX,
     ipRateLimit?.windowMs ?? WRITE_RATE_LIMIT_WINDOW_MS,
+    ipRateLimit?.maxEntries,
   );
   const reportLimiter = new SlidingWindowRateLimiter(
     reportRateLimit?.max ?? IP_REPORT_LIMIT_MAX,
     reportRateLimit?.windowMs ?? IP_REPORT_LIMIT_WINDOW_MS,
+    reportRateLimit?.maxEntries,
   );
   const authLimiter = new SlidingWindowRateLimiter(
     authRateLimit?.max ?? AUTH_LIMIT_MAX,
     authRateLimit?.windowMs ?? AUTH_LIMIT_WINDOW_MS,
+    authRateLimit?.maxEntries,
+  );
+  const waitlistLimiter = new SlidingWindowRateLimiter(
+    waitlistRateLimit?.max ?? WAITLIST_LIMIT_MAX,
+    waitlistRateLimit?.windowMs ?? WAITLIST_LIMIT_WINDOW_MS,
+    waitlistRateLimit?.maxEntries,
   );
   const recoveryIpLimiter = new SlidingWindowRateLimiter(
     recoveryRateLimit?.max ?? RECOVERY_LIMIT_MAX,
     recoveryRateLimit?.windowMs ?? RECOVERY_LIMIT_WINDOW_MS,
+    recoveryRateLimit?.maxEntries,
   );
   const recoveryAccountLimiter = new SlidingWindowRateLimiter(
     recoveryRateLimit?.max ?? RECOVERY_LIMIT_MAX,
     recoveryRateLimit?.windowMs ?? RECOVERY_LIMIT_WINDOW_MS,
+    recoveryRateLimit?.maxEntries,
   );
 
   const ceremonies = new Map<string, PendingCeremony>();
@@ -268,6 +312,7 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('etag', false);
   // Gzip everything compressible, including the 27 MB speech engine (about 7 MB gzipped).
   app.use(compression());
   if (production) {
@@ -293,6 +338,8 @@ export function createApp(options: CreateAppOptions): express.Express {
     next();
   });
 
+  app.use(validateRawUrl);
+
   if (fixedRelyingParty && wwwAliasHost) {
     app.use((req: Request, res: Response, next: NextFunction) => {
       const requestHost = (req.hostname ?? '').toLowerCase().replace(/\.$/, '');
@@ -305,6 +352,15 @@ export function createApp(options: CreateAppOptions): express.Express {
       next();
     });
   }
+
+  // Dynamic API responses depend on session state and must never be cached by browsers or proxies.
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.vary('Cookie');
+    delete req.headers['if-none-match'];
+    delete req.headers['if-modified-since'];
+    next();
+  });
 
   app.use('/api', express.json({ limit: JSON_BODY_LIMIT }));
 
@@ -386,6 +442,33 @@ export function createApp(options: CreateAppOptions): express.Express {
     next();
   };
 
+  const guardWaitlist = (req: Request, res: Response, next: NextFunction): void => {
+    const verdict = waitlistLimiter.check(clientIp(req), now());
+    if (!verdict.allowed) {
+      tooMany(res, verdict.retryAfterSeconds, 'waitlist requests');
+      return;
+    }
+    next();
+  };
+
+  const hasValidWebhookSecret = (req: Request): boolean => {
+    if (!waitlistWebhookSecret) {
+      return false;
+    }
+    const authHeader = req.get('authorization');
+    const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+    const candidate = bearer || (req.get('x-waitlist-webhook-secret') ?? '').trim();
+    if (!candidate) {
+      return false;
+    }
+    const expectedBuf = Buffer.from(waitlistWebhookSecret, 'utf8');
+    const candidateBuf = Buffer.from(candidate, 'utf8');
+    if (expectedBuf.length !== candidateBuf.length) {
+      return false;
+    }
+    return timingSafeEqual(expectedBuf, candidateBuf);
+  };
+
   const accountView = (userId: unknown): WallUser => {
     const account = typeof userId === 'string' ? getAccount(db, userId) : null;
     if (!account) {
@@ -443,7 +526,144 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   app.get('/api/invites/:code', guardAuth, (req: Request, res: Response) => {
     const code = normalizeInviteCode(req.params.code);
-    res.json(code ? lookupInvite(db, code) : { valid: false, inviterName: null });
+    res.json(code ? lookupInvite(db, code, now()) : { valid: false, inviterName: null });
+  });
+
+  // ---------- waitlist ----------
+
+  app.post('/api/waitlist', guardWaitlist, (req: Request, res: Response) => {
+    const body = bodyOf(req);
+    const honeypot = typeof body.website === 'string' ? body.website.trim() : '';
+    if (honeypot.length > 0) {
+      // Silently accept honeypot submissions so automated bots cannot detect filtering.
+      res.json({ ok: true, message: WAITLIST_CONFIRMATION_MESSAGE } satisfies WaitlistResponse);
+      return;
+    }
+
+    const email = validateWaitlistEmail(body.email);
+    if (!email.ok) {
+      res.status(400).json({ error: email.error });
+      return;
+    }
+
+    const note = validateWaitlistNote(body.note);
+    if (!note.ok) {
+      res.status(400).json({ error: note.error });
+      return;
+    }
+
+    enqueueWaitlist(db, { email: email.value, note: note.value }, now(), {
+      encryptionKey: waitlistEncryptionKey,
+    });
+
+    // Always return the same confirmation response to prevent email enumeration.
+    res.json({ ok: true, message: WAITLIST_CONFIRMATION_MESSAGE } satisfies WaitlistResponse);
+  });
+
+  const unsubscribePage = (title: string, body: string): string =>
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<meta name="robots" content="noindex"><title>${title} — TwoTable</title></head>` +
+    `<body style="font-family:Georgia,serif;background:#F7F0E1;color:#22314F;padding:3rem 1.5rem;max-width:34rem;margin:0 auto;">` +
+    `<h1 style="font-weight:400;">${title}</h1>${body}` +
+    `<p><a href="/" style="color:#B2482E;">Back to TwoTable</a></p></body></html>`;
+
+  const unsubscribeTokenOf = (req: Request): string => {
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const bodyToken = typeof bodyOf(req).token === 'string' ? String(bodyOf(req).token).trim() : '';
+    return queryToken || bodyToken;
+  };
+
+  // GET never changes state: email security scanners and link previews fetch every link in a
+  // message, so a GET that unsubscribed would silently remove people who never clicked. It only
+  // shows a confirm button that POSTs back to the same URL (token in the query string, so no
+  // form-body parser is needed). Mail clients' RFC 8058 one-click POST hits the same handler.
+  app.get('/api/waitlist/unsubscribe', (req: Request, res: Response) => {
+    const token = unsubscribeTokenOf(req);
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.accepts(['html', 'json']) !== 'html') {
+      res.status(405).set('Allow', 'POST').json({ error: 'Use POST to unsubscribe.' });
+      return;
+    }
+    if (!token) {
+      res.status(400).type('html').send(unsubscribePage('Link incomplete', '<p>This unsubscribe link is missing its token. Please use the link from your invite email.</p>'));
+      return;
+    }
+    const action = `/api/waitlist/unsubscribe?token=${encodeURIComponent(token)}`;
+    res
+      .status(200)
+      .type('html')
+      .send(
+        unsubscribePage(
+          'Unsubscribe from TwoTable invites?',
+          `<p>You will not receive any more waitlist emails from TwoTable.</p>` +
+            `<form method="post" action="${escapeHtmlAttr(action)}">` +
+            `<button type="submit" style="font:inherit;font-size:1rem;min-height:44px;padding:0.6rem 1.4rem;border:0;border-radius:999px;background:#22314F;color:#F7F0E1;cursor:pointer;">Unsubscribe</button>` +
+            `</form>`,
+        ),
+      );
+  });
+
+  app.post('/api/waitlist/unsubscribe', (req: Request, res: Response) => {
+    const token = unsubscribeTokenOf(req);
+    if (token) {
+      suppressWaitlistByToken(db, token, now());
+    }
+    // Same response whether or not the token matched, so tokens cannot be probed.
+    const message = 'You have been unsubscribed from TwoTable waitlist emails.';
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.accepts(['json', 'html']) === 'html' && !req.is('application/json')) {
+      res.status(200).type('html').send(unsubscribePage('Unsubscribed', `<p>${message}</p>`));
+      return;
+    }
+    res.json({ ok: true, message });
+  });
+
+  app.post('/api/waitlist/bounce', (req: Request, res: Response) => {
+    if (!waitlistWebhookSecret) {
+      res.status(503).json({ error: 'Bounce webhook is not configured.' });
+      return;
+    }
+    if (!hasValidWebhookSecret(req)) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+
+    const body = bodyOf(req);
+    const rawEmails: unknown[] = [];
+    if (typeof body.email === 'string') {
+      rawEmails.push(body.email);
+    }
+    if (typeof body.Email === 'string') {
+      rawEmails.push(body.Email);
+    }
+    if (isPlainObject(body.data)) {
+      if (Array.isArray(body.data.to)) {
+        rawEmails.push(...body.data.to);
+      } else if (typeof body.data.email === 'string') {
+        rawEmails.push(body.data.email);
+      }
+    }
+
+    const reason: SuppressionReason =
+      body.reason === 'unsubscribe' || body.reason === 'manual' ? body.reason : 'bounce';
+
+    let suppressedCount = 0;
+    for (const candidate of rawEmails) {
+      const parsed = validateWaitlistEmail(candidate);
+      if (parsed.ok) {
+        suppressWaitlistByEmail(db, parsed.value, reason, now(), {
+          encryptionKey: waitlistEncryptionKey,
+        });
+        suppressedCount += 1;
+      }
+    }
+
+    if (suppressedCount === 0) {
+      res.status(400).json({ error: 'No valid email address found in bounce payload.' });
+      return;
+    }
+
+    res.json({ ok: true, suppressedCount });
   });
 
   app.get('/api/invites', requireMember, (_req: Request, res: Response) => {
@@ -468,7 +688,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     try {
       const body = bodyOf(req);
       const inviteCode = normalizeInviteCode(body.inviteCode);
-      if (!inviteCode || !lookupInvite(db, inviteCode).valid) {
+      if (!inviteCode || !lookupInvite(db, inviteCode, now()).valid) {
         res.status(400).json({ error: 'This invite link has already been used or does not exist.' });
         return;
       }
@@ -987,7 +1207,15 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.status(404).json({ error: 'Not found.' });
   });
 
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (isUriError(err)) {
+      sendInvalidUrlResponse(req, res);
+      return;
+    }
     const status = errorStatus(err);
     if (status >= 500) {
       console.error(err);
