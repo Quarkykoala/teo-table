@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit",
     "test": "tsx --test src/*.test.ts src/server/*.test.ts src/components/*.test.ts src/utils/*.test.ts src/dictation/*.test.ts",
     "test:cls": "tsx --test scripts/test-homepage-cls.ts",
+    "test:a11y": "playwright test",
     "moderate": "node scripts/moderate.ts"
   },
   "dependencies": {
@@ -29,6 +30,8 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.0",
     "@types/compression": "^1.8.1",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",

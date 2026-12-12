@@ -591,7 +591,7 @@ describe('homepage CLS and session hint stability (headless Chromium)', () => {
         meGate.release();
 
         await waitFor(
-          () => cdp.evaluate<boolean>(`Boolean(document.querySelector('.notice[role="alert"]'))`),
+          () => cdp.evaluate<boolean>(`Boolean(document.querySelector('.state-note.state-error[role="alert"]'))`),
           8000,
           'meError alert banner',
         );
@@ -609,7 +609,7 @@ describe('homepage CLS and session hint stability (headless Chromium)', () => {
         }>(`({
           hasHero: Boolean(document.querySelector('section.sketch-hero')),
           hasIntro: Boolean(document.querySelector('section.wall-intro')),
-          hasNotice: Boolean(document.querySelector('.notice[role="alert"]')),
+          hasNotice: Boolean(document.querySelector('.state-note.state-error[role="alert"]')),
           hasInviteInput: Boolean(document.querySelector('#invite-code-input')),
           hasPasskeyBtn: Boolean(document.querySelector('.sketch-hero-actions .button-primary')),
           cls: window.__cls,
