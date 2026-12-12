@@ -11,9 +11,11 @@
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "lint": "tsc --noEmit",
     "test": "tsx --test src/*.test.ts src/server/*.test.ts src/components/*.test.ts src/utils/*.test.ts src/dictation/*.test.ts",
+    "test:cls": "tsx --test scripts/test-homepage-cls.ts",
     "test:a11y": "playwright test --project=a11y",
     "test:e2e": "playwright test --project=e2e",
-    "moderate": "node scripts/moderate.ts"
+    "moderate": "node scripts/moderate.ts",
+    "backup": "node scripts/backup.ts"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",

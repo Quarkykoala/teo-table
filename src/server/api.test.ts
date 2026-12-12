@@ -89,6 +89,11 @@ class WallClient {
     return { status: response.status, body: (await response.json()) as T };
   }
 
+  async deleteJson<T>(path: string): Promise<{ status: number; body: T }> {
+    const response = await this.request(path, { method: 'DELETE' });
+    return { status: response.status, body: (await response.json()) as T };
+  }
+
   postRaw(path: string, raw: string): Promise<Response> {
     return this.request(path, { method: 'POST', body: raw });
   }
@@ -466,6 +471,92 @@ test('me/posts lists own anonymous posts and answers with their prompt text', as
     assert.ok(!raw.includes(String(alice.userId)));
     assert.ok(!raw.includes(String(bob.userId)));
     assert.ok(!raw.includes('Bob Builder'));
+  } finally {
+    await server.close();
+  }
+});
+
+test('members delete their own answers; others and signed-out visitors get 404/401', async () => {
+  const server = await startServer();
+  try {
+    const alice = await createMember(server);
+    const bob = await createMember(server);
+    const prompt = await alice.postJson<{ prompt: WallPrompt }>('/api/prompts', postBody('A question about kettles?'));
+    const promptId = prompt.body.prompt.id;
+    const answer = await bob.postJson<{ answer: WallAnswer }>(
+      `/api/prompts/${promptId}/answers`,
+      postBody('An answer about kettles and tea.', { anonymous: true }),
+    );
+    const answerId = answer.body.answer.id;
+    await alice.postJson('/api/reports', { itemType: 'answer', itemId: answerId });
+
+    const signedOut = new WallClient(server.baseUrl);
+    assert.equal((await signedOut.deleteJson(`/api/answers/${answerId}`)).status, 401);
+    // The prompt's author cannot delete someone else's answer, and cannot learn whose it is.
+    const notYours = await alice.deleteJson<{ error: string }>(`/api/answers/${answerId}`);
+    assert.equal(notYours.status, 404);
+    assert.equal(notYours.body.error, 'Answer not found.');
+    assert.equal((await bob.deleteJson('/api/answers/not-a-number')).status, 404);
+
+    const deleted = await bob.deleteJson<{ deleted: boolean }>(`/api/answers/${answerId}`);
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.body.deleted, true);
+    assert.equal((await bob.deleteJson(`/api/answers/${answerId}`)).status, 404);
+
+    const wall = await alice.getJson<WallPage>('/api/wall');
+    const onWall = wall.body.prompts.find((item) => item.id === promptId);
+    assert.equal(onWall?.answerCount, 0);
+    assert.equal((await bob.getJson<MePosts>('/api/me/posts')).body.answers.length, 0);
+    const reports = server.db
+      .prepare("SELECT COUNT(*) AS n FROM reports WHERE item_type = 'answer' AND item_id = ?")
+      .get(answerId) as { n: number };
+    assert.equal(Number(reports.n), 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('deleting your own prompt removes it, every answer under it, and their reports', async () => {
+  const server = await startServer();
+  try {
+    const alice = await createMember(server);
+    const bob = await createMember(server);
+    const kept = await alice.postJson<{ prompt: WallPrompt }>('/api/prompts', postBody('A question that stays?'));
+    const doomed = await alice.postJson<{ prompt: WallPrompt }>('/api/prompts', postBody('A question that goes?'));
+    const doomedId = doomed.body.prompt.id;
+    await bob.postJson(`/api/prompts/${doomedId}/answers`, postBody('First answer that goes away.'));
+    await alice.postJson(`/api/prompts/${doomedId}/answers`, postBody('Second answer that goes away.'));
+    const keptAnswer = await bob.postJson<{ answer: WallAnswer }>(
+      `/api/prompts/${kept.body.prompt.id}/answers`,
+      postBody('An answer that stays put.'),
+    );
+    await bob.postJson('/api/reports', { itemType: 'prompt', itemId: doomedId });
+
+    assert.equal((await bob.deleteJson(`/api/prompts/${doomedId}`)).status, 404);
+
+    const deleted = await alice.deleteJson<{ deleted: boolean; answersRemoved: number }>(`/api/prompts/${doomedId}`);
+    assert.equal(deleted.status, 200);
+    assert.deepEqual(deleted.body, { deleted: true, answersRemoved: 2 });
+    assert.equal((await alice.deleteJson(`/api/prompts/${doomedId}`)).status, 404);
+
+    const wall = await bob.getJson<WallPage>('/api/wall');
+    assert.deepEqual(
+      wall.body.prompts.map((item) => item.id),
+      [kept.body.prompt.id],
+    );
+    assert.deepEqual(wall.body.prompts[0]?.answers.map((item) => item.id), [keptAnswer.body.answer.id]);
+    assert.equal((await bob.getJson<MePosts>('/api/me/posts')).body.answers.length, 1);
+    assert.equal(
+      (await bob.postJson(`/api/prompts/${doomedId}/answers`, postBody('Too late to answer this one.'))).status,
+      404,
+    );
+    const leftovers = server.db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM answers WHERE prompt_id = ?) AS answers,
+                (SELECT COUNT(*) FROM reports) AS reports`,
+      )
+      .get(doomedId) as { answers: number; reports: number };
+    assert.deepEqual({ answers: Number(leftovers.answers), reports: Number(leftovers.reports) }, { answers: 0, reports: 0 });
   } finally {
     await server.close();
   }
