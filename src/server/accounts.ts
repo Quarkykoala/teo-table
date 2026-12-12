@@ -116,6 +116,17 @@ export function createRootInvites(db: DatabaseSync, count: number, now: number):
   return codes;
 }
 
+/** Single-use invite minted by the waitlist drip dispatcher, with optional expiry. */
+export function createWaitlistInvite(db: DatabaseSync, now: number, expiresAt: number | null = null): string {
+  const code = newInviteCode();
+  db.prepare('INSERT INTO invites (code, inviter_id, created_at, expires_at) VALUES (?, NULL, ?, ?)').run(
+    code,
+    now,
+    expiresAt,
+  );
+  return code;
+}
+
 /** Reads INITIAL_INVITES: a whole number from 0 to 100, anything else counts as 0. */
 export function parseInviteCount(raw: string | undefined): number {
   const value = Math.floor(Number(raw?.trim() || 0));
@@ -146,19 +157,25 @@ export function ensureStartupInvites(db: DatabaseSync, count: number, now: numbe
   return unusedRootInvites();
 }
 
-export function lookupInvite(db: DatabaseSync, code: string): InviteLookup {
+export function lookupInvite(db: DatabaseSync, code: string, now = Date.now()): InviteLookup {
   const row = db
     .prepare(
       `SELECT i.used_by AS usedBy, u.display_name AS inviterName, u.banned_at AS inviterBanned,
-              i.inviter_id AS inviterId
+              i.inviter_id AS inviterId, i.expires_at AS expiresAt
          FROM invites i LEFT JOIN users u ON u.id = i.inviter_id
         WHERE i.code = ?`,
     )
     .get(code) as
-    | { usedBy: string | null; inviterName: string | null; inviterBanned: number | null; inviterId: string | null }
+    | {
+        usedBy: string | null;
+        inviterName: string | null;
+        inviterBanned: number | null;
+        inviterId: string | null;
+        expiresAt: number | null;
+      }
     | undefined;
-  // An invite from someone who was banned no longer works.
-  if (!row || row.usedBy !== null || row.inviterBanned !== null) {
+  // An invite from someone who was banned, already used, or expired no longer works.
+  if (!row || row.usedBy !== null || row.inviterBanned !== null || (row.expiresAt !== null && row.expiresAt <= now)) {
     return { valid: false, inviterName: null };
   }
   return { valid: true, inviterName: row.inviterId === null ? null : (row.inviterName ?? 'Someone') };
@@ -239,9 +256,10 @@ export function registerAccount(db: DatabaseSync, input: RegisterInput, now: num
     const invite = db
       .prepare(
         `SELECT i.inviter_id AS inviterId FROM invites i LEFT JOIN users u ON u.id = i.inviter_id
-          WHERE i.code = ? AND i.used_by IS NULL AND u.banned_at IS NULL`,
+          WHERE i.code = ? AND i.used_by IS NULL AND u.banned_at IS NULL
+            AND (i.expires_at IS NULL OR i.expires_at > ?)`,
       )
-      .get(input.inviteCode) as { inviterId: string | null } | undefined;
+      .get(input.inviteCode, now) as { inviterId: string | null } | undefined;
     if (!invite) {
       db.exec('ROLLBACK');
       return false;
@@ -257,6 +275,13 @@ export function registerAccount(db: DatabaseSync, input: RegisterInput, now: num
       now,
       input.inviteCode,
     );
+
+    // If this invite came from the waitlist drip, mark the waitlist record as joined.
+    db.prepare(
+      `UPDATE waitlist_entries
+          SET status = 'joined', joined_at = ?, joined_user_id = ?, updated_at = ?
+        WHERE invite_code = ?`,
+    ).run(now, input.userId, now, input.inviteCode);
 
     db.prepare(
       `INSERT INTO credentials (id, user_id, public_key, counter, transports, created_at)
@@ -517,8 +542,39 @@ export function deleteSession(db: DatabaseSync, token: string | undefined): void
   }
 }
 
+export const SESSION_PURGE_INTERVAL_MS = 60 * 60_000;
+
+export interface SessionPurgeSchedule {
+  stop: () => void;
+}
+
 export function purgeExpiredSessions(db: DatabaseSync, now: number): void {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+}
+
+/**
+ * Purges expired sessions immediately and schedules recurring cleanup.
+ * The timer is unref'd so it never keeps the process alive on its own; call `stop()`
+ * before closing the database.
+ */
+export function startSessionPurgeSchedule(
+  db: DatabaseSync,
+  options: { intervalMs?: number; now?: () => number } = {},
+): SessionPurgeSchedule {
+  const intervalMs = options.intervalMs ?? SESSION_PURGE_INTERVAL_MS;
+  const now = options.now ?? Date.now;
+
+  purgeExpiredSessions(db, now());
+  const timer = setInterval(() => {
+    purgeExpiredSessions(db, now());
+  }, intervalMs);
+  timer.unref();
+
+  return {
+    stop: () => {
+      clearInterval(timer);
+    },
+  };
 }
 
 // ---------- moderation ----------
