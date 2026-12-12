@@ -7,8 +7,18 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
-import { beginJoin, beginSignIn, finishJoin, finishSignIn } from './api';
-import type { WallUser } from './types';
+import {
+  beginAddPasskey,
+  beginJoin,
+  beginReauth,
+  beginSignIn,
+  finishAddPasskey,
+  finishJoin,
+  finishReauth,
+  finishRecovery,
+  finishSignIn,
+} from './api';
+import type { PasskeyView, WallUser } from './types';
 
 export function passkeysSupported(): boolean {
   return browserSupportsWebAuthn();
@@ -60,4 +70,45 @@ export async function signInWithPasskey(): Promise<WallUser> {
     throw deviceError(error, 'use') ?? new PasskeyCancelled();
   }
   return finishSignIn(ceremonyId, response);
+}
+
+export async function reauthenticateWithPasskey(): Promise<void> {
+  const { ceremonyId, options } = await beginReauth();
+  let response: unknown;
+  try {
+    response = await startAuthentication({ optionsJSON: options as PublicKeyCredentialRequestOptionsJSON });
+  } catch (error) {
+    throw deviceError(error, 'use') ?? new PasskeyCancelled();
+  }
+  await finishReauth(ceremonyId, response);
+}
+
+export async function addPasskey(label?: string): Promise<PasskeyView> {
+  const { ceremonyId, options } = await beginAddPasskey(label);
+  let response: unknown;
+  try {
+    response = await startRegistration({ optionsJSON: options as PublicKeyCredentialCreationOptionsJSON });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : '';
+    if (name === 'InvalidStateError') {
+      throw new Error('This device already has a passkey on your account. Try adding one from another device.');
+    }
+    throw deviceError(error, 'create') ?? new PasskeyCancelled();
+  }
+  const result = await finishAddPasskey(ceremonyId, response, label);
+  return result.passkey;
+}
+
+export async function completeRecoveryWithPasskey(
+  ceremonyId: string,
+  options: unknown,
+  label?: string,
+): Promise<WallUser> {
+  let response: unknown;
+  try {
+    response = await startRegistration({ optionsJSON: options as PublicKeyCredentialCreationOptionsJSON });
+  } catch (error) {
+    throw deviceError(error, 'create') ?? new PasskeyCancelled();
+  }
+  return finishRecovery(ceremonyId, response, label);
 }

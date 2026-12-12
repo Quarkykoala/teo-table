@@ -3,10 +3,11 @@
 import { KeyRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { errorMessage, lookupInvite } from '../api';
+import { errorMessage, lookupInvite, regenerateRecoveryCodes } from '../api';
 import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey';
 import type { InviteLookup, WallUser } from '../types';
 import { FormField, focusFirstInvalidField } from './FormField';
+import { RecoveryCodesModal } from './RecoveryCodesModal';
 import { SketchHero } from './SketchHero';
 import { WaitlistForm } from './WaitlistForm';
 
@@ -26,6 +27,8 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [joinedUser, setJoinedUser] = useState<WallUser | null>(null);
+  const [initialCodes, setInitialCodes] = useState<string[] | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -84,13 +87,38 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
     setJoining(true);
     setError(null);
     try {
-      onJoined(await joinWithPasskey(code, trimmed));
+      const user = await joinWithPasskey(code, trimmed);
+      try {
+        const generated = await regenerateRecoveryCodes();
+        setJoinedUser(user);
+        setInitialCodes(generated.codes);
+      } catch {
+        // If code generation fails, still let the member enter the wall; they can generate on /#/me.
+        onJoined(user);
+      }
     } catch (err) {
       setError(err instanceof PasskeyCancelled ? null : errorMessage(err));
     } finally {
       setJoining(false);
     }
   };
+
+  if (initialCodes && joinedUser) {
+    return (
+      <RecoveryCodesModal
+        codes={initialCodes}
+        title="Save your recovery codes"
+        description="Welcome to TwoTable. Save these 8 one-time recovery codes somewhere safe — if you ever lose this device, one code lets you regain access and create a new passkey."
+        doneLabel="Continue to the wall"
+        onDone={() => {
+          const user = joinedUser;
+          setInitialCodes(null);
+          setJoinedUser(null);
+          onJoined(user);
+        }}
+      />
+    );
+  }
 
   if (me?.signedIn) {
     return (
