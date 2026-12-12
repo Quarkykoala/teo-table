@@ -72,19 +72,51 @@ CREATE TABLE IF NOT EXISTS invites (
   code TEXT PRIMARY KEY,
   inviter_id TEXT,
   created_at INTEGER NOT NULL,
+  expires_at INTEGER,
   used_by TEXT,
   used_at INTEGER,
   FOREIGN KEY (inviter_id) REFERENCES users(id),
   FOREIGN KEY (used_by) REFERENCES users(id)
 );
 
+-- Email waitlist queue, isolated from public wall tables so no PII appears in /api/wall.
+CREATE TABLE IF NOT EXISTS waitlist_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email_hash TEXT NOT NULL UNIQUE,
+  email_encrypted TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  invite_code TEXT UNIQUE,
+  unsubscribe_token TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  invited_at INTEGER,
+  joined_at INTEGER,
+  joined_user_id TEXT,
+  expired_at INTEGER,
+  suppressed_at INTEGER,
+  suppression_reason TEXT,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (invite_code) REFERENCES invites(code),
+  FOREIGN KEY (joined_user_id) REFERENCES users(id)
+);
+
+-- Suppressed waitlist addresses (unsubscribed or bounced) skipped by future drip runs.
+CREATE TABLE IF NOT EXISTS waitlist_suppressions (
+  email_hash TEXT PRIMARY KEY,
+  reason TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_prompts_user ON prompts(user_id);
 CREATE INDEX IF NOT EXISTS idx_credentials_user ON credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id);
 CREATE INDEX IF NOT EXISTS idx_answers_prompt ON answers(prompt_id, id);
 CREATE INDEX IF NOT EXISTS idx_answers_user ON answers(user_id);
 CREATE INDEX IF NOT EXISTS idx_reports_item ON reports(item_type, item_id);
+CREATE INDEX IF NOT EXISTS idx_waitlist_dispatch ON waitlist_entries(status, suppressed_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_waitlist_invite ON waitlist_entries(invite_code);
 `;
 
 export function createDatabase(filename: string): DatabaseSync {
@@ -105,6 +137,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['users', 'invited_by', 'TEXT'],
   ['users', 'banned_at', 'INTEGER'],
   ['users', 'invite_quota', 'INTEGER NOT NULL DEFAULT 5'],
+  // Waitlist drip invites can expire if unused.
+  ['invites', 'expires_at', 'INTEGER'],
 ];
 
 export function migrate(db: DatabaseSync): void {

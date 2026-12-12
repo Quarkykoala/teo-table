@@ -7,12 +7,15 @@ import { Composer } from './Composer';
 import { NamePrompt } from './NamePrompt';
 import { PromptCard } from './PromptCard';
 import { SketchHero } from './SketchHero';
+import { WaitlistForm } from './WaitlistForm';
 
 export type FeedStatus = 'loading' | 'ready' | 'error';
 
 interface WallPageProps {
   me: WallUser | null;
   meError: string | null;
+  sessionStatus: 'loading' | 'ready' | 'error';
+  showReaderHero: boolean;
   signedIn: boolean;
   signingIn: boolean;
   signInError: string | null;
@@ -25,6 +28,7 @@ interface WallPageProps {
   loadingOlder: boolean;
   olderError: string | null;
   onSignIn: () => void;
+  onRetrySession: () => void;
   onNameSaved: (user: WallUser) => void;
   onSkipName: () => void;
   onPromptPosted: (posted: WallPrompt | null) => void;
@@ -38,6 +42,8 @@ interface WallPageProps {
 export function WallPage({
   me,
   meError,
+  sessionStatus,
+  showReaderHero,
   signedIn,
   signingIn,
   signInError,
@@ -50,6 +56,7 @@ export function WallPage({
   loadingOlder,
   olderError,
   onSignIn,
+  onRetrySession,
   onNameSaved,
   onSkipName,
   onPromptPosted,
@@ -61,7 +68,7 @@ export function WallPage({
 }: WallPageProps) {
   return (
     <>
-      {me !== null && !signedIn ? (
+      {showReaderHero ? (
         <SketchHero labelledBy="reader-heading">
           <p className="wall-kicker animate-editorial-up stagger-1">Written by people. Read by people.</p>
           <h1 className="wall-headline animate-editorial-up stagger-2" id="reader-heading">
@@ -83,10 +90,13 @@ export function WallPage({
               </p>
             ) : null}
           </div>
+          <div className="animate-editorial-up stagger-4">
+            <WaitlistForm showDivider />
+          </div>
         </SketchHero>
       ) : null}
       <div className="wall-column">
-        {signedIn || me === null ? (
+        {!showReaderHero ? (
           <section className="wall-intro">
             <p className="wall-kicker animate-editorial-up stagger-1">
               Written by people. Read by people.
@@ -102,9 +112,17 @@ export function WallPage({
         ) : null}
 
         {meError ? (
-          <p className="notice" role="alert">
-            Could not load your name: {meError}
-          </p>
+          <div className="state-note state-error" role="alert">
+            <p>Could not load your session. {meError}</p>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={onRetrySession}
+              disabled={sessionStatus === 'loading'}
+            >
+              Try again
+            </button>
+          </div>
         ) : null}
 
         {signedIn && me && !me.displayName && !nameSkipped ? (

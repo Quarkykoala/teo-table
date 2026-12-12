@@ -1,9 +1,10 @@
 /** "Choose a name" box shown while the server has no display name for you. */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage, updateDisplayName } from '../api';
 import type { WallUser } from '../types';
+import { FormField, focusFirstInvalidField } from './FormField';
 
 const MAX_NAME_LENGTH = 40;
 
@@ -16,6 +17,7 @@ export function NamePrompt({ onSaved, onSkip }: NamePromptProps) {
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -23,10 +25,12 @@ export function NamePrompt({ onSaved, onSkip }: NamePromptProps) {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError('Type a name first.');
+      focusFirstInvalidField(event.currentTarget, nameInputRef.current);
       return;
     }
     if (trimmed.length > MAX_NAME_LENGTH) {
       setError(`Keep your name under ${MAX_NAME_LENGTH} characters.`);
+      focusFirstInvalidField(event.currentTarget, nameInputRef.current);
       return;
     }
 
@@ -55,21 +59,19 @@ export function NamePrompt({ onSaved, onSkip }: NamePromptProps) {
         Choose a name
       </h2>
       <form className="box-body" onSubmit={handleSubmit} noValidate>
-        <p className="help-text">
-          This is the name your posts appear under. You can still post anonymously at any time.
-        </p>
-        <label className="field-label" htmlFor="display-name-input">
-          Your display name
-        </label>
-        <input
+        <FormField
           id="display-name-input"
-          className="wall-input"
-          type="text"
+          label="Your display name"
           value={name}
+          required
+          error={error}
+          helperText="This is the name your posts appear under. You can still post anonymously at any time."
+          helperClassName="help-text join-help"
           maxLength={MAX_NAME_LENGTH}
           autoComplete="nickname"
-          onChange={(event) => {
-            setName(event.target.value);
+          inputRef={nameInputRef}
+          onChange={(nextName) => {
+            setName(nextName);
             if (error) {
               setError(null);
             }
@@ -83,11 +85,6 @@ export function NamePrompt({ onSaved, onSkip }: NamePromptProps) {
             {saving ? 'Saving…' : 'Save'}
           </button>
         </div>
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
       </form>
     </section>
   );
