@@ -3,7 +3,7 @@
 import { KeyRound } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { ApiError, beginRecovery, errorMessage } from '../api';
-import { PasskeyCancelled, completeRecoveryWithPasskey, passkeysSupported } from '../passkey';
+import { isPasskeyCancelled, passkeysSupported } from '../utils/passkeySupport';
 import type { WallUser } from '../types';
 
 const UNSUPPORTED_BROWSER_MESSAGE =
@@ -63,10 +63,11 @@ export function RecoveryFlow({ onRecovered, onCancel }: RecoveryFlowProps) {
     setSubmitting(true);
     setError(null);
     try {
+      const { completeRecoveryWithPasskey } = await import('../passkey');
       const user = await completeRecoveryWithPasskey(pending.ceremonyId, pending.options);
       onRecovered(user);
     } catch (err) {
-      if (err instanceof PasskeyCancelled) {
+      if (isPasskeyCancelled(err)) {
         setError(null);
       } else if (err instanceof ApiError && err.code === 'CEREMONY_EXPIRED') {
         setPending(null);

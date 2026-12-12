@@ -11,12 +11,7 @@ import {
   regenerateRecoveryCodes,
   renamePasskey,
 } from '../api';
-import {
-  PasskeyCancelled,
-  addPasskey,
-  passkeysSupported,
-  reauthenticateWithPasskey,
-} from '../passkey';
+import { isPasskeyCancelled, passkeysSupported } from '../utils/passkeySupport';
 import type { PasskeyView, RecoveryCodesStatus } from '../types';
 import { RecoveryCodesModal } from './RecoveryCodesModal';
 
@@ -69,6 +64,7 @@ export function PasskeysPanel({ onSignedOut }: PasskeysPanelProps) {
       return await action();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'REAUTH_REQUIRED') {
+        const { reauthenticateWithPasskey } = await import('../passkey');
         await reauthenticateWithPasskey();
         return await action();
       }
@@ -86,11 +82,12 @@ export function PasskeysPanel({ onSignedOut }: PasskeysPanelProps) {
     setError(null);
     setNotice(null);
     try {
+      const { addPasskey } = await import('../passkey');
       const created = await runWithReauth(() => addPasskey());
       setPasskeys((prev) => [...prev, created]);
       setNotice('New passkey added. You can rename it so you remember which device it belongs to.');
     } catch (err) {
-      if (!(err instanceof PasskeyCancelled)) {
+      if (!isPasskeyCancelled(err)) {
         setError(errorMessage(err));
       }
     } finally {
@@ -112,7 +109,7 @@ export function PasskeysPanel({ onSignedOut }: PasskeysPanelProps) {
         setNotice('Passkey removed and any sessions signed in with it have been ended.');
       }
     } catch (err) {
-      if (!(err instanceof PasskeyCancelled)) {
+      if (!isPasskeyCancelled(err)) {
         setError(errorMessage(err));
       }
     } finally {
@@ -161,7 +158,7 @@ export function PasskeysPanel({ onSignedOut }: PasskeysPanelProps) {
         needsReauth: false,
       });
     } catch (err) {
-      if (!(err instanceof PasskeyCancelled)) {
+      if (!isPasskeyCancelled(err)) {
         setError(errorMessage(err));
       }
     } finally {
