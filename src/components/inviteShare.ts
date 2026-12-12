@@ -2,13 +2,19 @@
 
 export const INVITE_PREVIEW_DESCRIPTION = 'A shared wall of prompts answered by real people, not AI.';
 
+function cleanInviteCode(code: string): string {
+  return code.trim().toUpperCase().replace(/[\s-]/g, '');
+}
+
 export function inviteLink(code: string, origin: string = window.location.origin): string {
-  return `${origin.replace(/\/+$/, '')}/join/${code}`;
+  const cleaned = cleanInviteCode(code);
+  return `${origin.replace(/\/+$/, '')}/join/${cleaned || code.trim()}`;
 }
 
 /** ABCDEFGHJK -> ABCDE-FGHJK: easier to read out and type. The dash is optional when joining. */
 export function displayInviteCode(code: string): string {
-  return code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
+  const cleaned = cleanInviteCode(code);
+  return cleaned.length === 10 ? `${cleaned.slice(0, 5)}-${cleaned.slice(5)}` : code.trim().toUpperCase();
 }
 
 export function invitePreviewTitle(inviterName?: string | null): string {
