@@ -7,6 +7,7 @@ import type {
   PostInput,
   ReportItemType,
   ReportResult,
+  WaitlistResponse,
   WallAnswer,
   WallPage,
   WallPrompt,
@@ -213,6 +214,20 @@ export function signOut(): Promise<WallUser> {
 
 export function lookupInvite(code: string): Promise<InviteLookup> {
   return request<InviteLookup>(`/api/invites/${encodeURIComponent(code)}`);
+}
+
+export function joinWaitlist(email: string, note?: string, website?: string): Promise<WaitlistResponse> {
+  const payload: Record<string, string> = { email };
+  if (note && note.trim().length > 0) {
+    payload.note = note.trim();
+  }
+  if (website && website.trim().length > 0) {
+    payload.website = website.trim();
+  }
+  return request<WaitlistResponse>('/api/waitlist', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export function listMyInvites(): Promise<{ invites: InviteView[]; invitesLeft: number }> {

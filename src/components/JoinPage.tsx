@@ -1,32 +1,41 @@
 /** /join/CODE — accept an invite: pick a name, create a passkey, and you are in. */
 
 import { KeyRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage, lookupInvite } from '../api';
 import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey';
 import type { InviteLookup, WallUser } from '../types';
+import { FormField, focusFirstInvalidField } from './FormField';
 import { SketchHero } from './SketchHero';
+import { WaitlistForm } from './WaitlistForm';
 
 const MAX_NAME_LENGTH = 40;
 
 type Status = 'checking' | 'valid' | 'invalid' | 'error';
 
 interface JoinPageProps {
-  code: string;
+  code: string | null;
   me: WallUser | null;
   onJoined: (user: WallUser) => void;
 }
 
 export function JoinPage({ code, me, onJoined }: JoinPageProps) {
-  const [status, setStatus] = useState<Status>('checking');
+  const [status, setStatus] = useState<Status>(code ? 'checking' : 'invalid');
   const [invite, setInvite] = useState<InviteLookup | null>(null);
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
+    if (!code) {
+      setInvite(null);
+      setError(null);
+      setStatus('invalid');
+      return;
+    }
     let cancelled = false;
     setStatus('checking');
     setError(null);
@@ -57,13 +66,19 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (!code) {
+      setStatus('invalid');
+      return;
+    }
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError('Type the name people will see.');
+      focusFirstInvalidField(event.currentTarget, nameInputRef.current);
       return;
     }
     if (trimmed.length > MAX_NAME_LENGTH) {
       setError(`Keep your name under ${MAX_NAME_LENGTH} characters.`);
+      focusFirstInvalidField(event.currentTarget, nameInputRef.current);
       return;
     }
     setJoining(true);
@@ -114,12 +129,17 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       ) : null}
 
       {status === 'invalid' ? (
-        <div className="state-note state-error" role="alert">
-          <p>
-            This invite link has already been used or no longer works. Ask whoever sent it for a new
-            one. You can still <a href="/#/">read the wall</a>.
-          </p>
-        </div>
+        <>
+          <div className="state-note state-error" role="alert">
+            <p>
+              This invite link has already been used or no longer works. Ask whoever sent it for a new
+              one. You can still <a href="/#/">read the wall</a>.
+            </p>
+          </div>
+          <div className="join-waitlist-wrap">
+            <WaitlistForm heading="Want a fresh invite when the next seat opens?" />
+          </div>
+        </>
       ) : null}
 
       {status === 'error' ? (
@@ -146,43 +166,32 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
             Join TwoTable
           </h2>
           <form className="box-body" onSubmit={handleSubmit} noValidate>
-            <label className="field-label" htmlFor="join-name-input">
-              Your name on the wall
-            </label>
-            <input
+            <FormField
               id="join-name-input"
-              className="wall-input"
-              type="text"
+              label="Your name on the wall"
               value={name}
+              required
+              showRequiredIndicator
+              error={error}
+              helperText="No password. Your phone or computer saves a passkey and unlocks it with your face, fingerprint or screen lock. You can still post anonymously any time."
+              helperClassName="help-text join-help"
               maxLength={MAX_NAME_LENGTH}
               autoComplete="nickname"
               placeholder="First name or a nickname"
-              required
-              aria-required="true"
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'join-name-error join-name-help' : 'join-name-help'}
-              onChange={(event) => {
-                setName(event.target.value);
+              inputRef={nameInputRef}
+              onChange={(nextName) => {
+                setName(nextName);
                 if (error) {
                   setError(null);
                 }
               }}
             />
-            <p id="join-name-help" className="help-text join-help">
-              No password. Your phone or computer saves a passkey and unlocks it with your face,
-              fingerprint or screen lock. You can still post anonymously any time.
-            </p>
-            <div className="form-row form-row-end">
+            <div className="form-row form-row-end join-actions">
               <button type="submit" className="button-primary" disabled={joining}>
                 <KeyRound className="button-icon" aria-hidden="true" />
                 {joining ? 'Waiting for your device…' : 'Create passkey and join'}
               </button>
             </div>
-            {error ? (
-              <p id="join-name-error" className="form-error" role="alert">
-                {error}
-              </p>
-            ) : null}
           </form>
         </section>
       ) : null}

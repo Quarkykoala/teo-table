@@ -87,3 +87,8 @@ export interface ReportResult {
   hidden: boolean;
   reportCount: number;
 }
+
+export interface WaitlistResponse {
+  ok: boolean;
+  message: string;
+}
