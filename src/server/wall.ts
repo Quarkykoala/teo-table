@@ -217,6 +217,21 @@ export function listWall(db: DatabaseSync, query: WallQuery): WallPage {
   return { prompts, nextBefore, nextCursor };
 }
 
+export function getPromptById(db: DatabaseSync, promptId: number): WallPrompt | null {
+  const row = db
+    .prepare(
+      `${PROMPT_SELECT}
+       WHERE p.id = ?
+         AND (SELECT COUNT(*) FROM reports r WHERE r.item_type = 'prompt' AND r.item_id = p.id) < ?`,
+    )
+    .get(promptId, HIDDEN_REPORT_THRESHOLD) as unknown as PromptRow | undefined;
+
+  if (!row) {
+    return null;
+  }
+  return toWallPrompt(db, row);
+}
+
 export function isPromptHidden(db: DatabaseSync, promptId: number): boolean {
   return countReports(db, 'prompt', promptId) >= HIDDEN_REPORT_THRESHOLD;
 }

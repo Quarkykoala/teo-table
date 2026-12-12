@@ -28,15 +28,22 @@ function parseColor(value: string): Rgba {
     };
   }
   const srgbMatch =
-    /^color\(srgb\s+([-+]?[\d.]+(?:e[-+]?\d+)?)\s+([-+]?[\d.]+(?:e[-+]?\d+)?)\s+([-+]?[\d.]+(?:e[-+]?\d+)?)(?:\s*\/\s*([\d.]+))?\s*\)$/i.exec(
+    /^color\(\s*srgb\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:\s*\/\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?))?\s*\)$/i.exec(
       trimmed,
     );
   if (srgbMatch) {
+    const rawAlpha = srgbMatch[4];
+    const alpha =
+      rawAlpha === undefined
+        ? 1
+        : rawAlpha.endsWith('%')
+          ? Number(rawAlpha.slice(0, -1)) / 100
+          : Number(rawAlpha);
     return {
       r: Math.min(1, Math.max(0, Number(srgbMatch[1]))) * 255,
       g: Math.min(1, Math.max(0, Number(srgbMatch[2]))) * 255,
       b: Math.min(1, Math.max(0, Number(srgbMatch[3]))) * 255,
-      a: srgbMatch[4] === undefined ? 1 : Number(srgbMatch[4]),
+      a: alpha,
     };
   }
   throw new Error(`Unsupported color format: ${value}`);
@@ -97,15 +104,22 @@ async function getEffectiveColors(
           return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
         }
         const srgb =
-          /^color\(srgb\s+([-+]?[\d.]+(?:e[-+]?\d+)?)\s+([-+]?[\d.]+(?:e[-+]?\d+)?)\s+([-+]?[\d.]+(?:e[-+]?\d+)?)(?:\s*\/\s*([\d.]+))?\s*\)$/i.exec(
+          /^color\(\s*srgb\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:\s*\/\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?))?\s*\)$/i.exec(
             trimmed,
           );
         if (srgb) {
+          const rawAlpha = srgb[4];
+          const alpha =
+            rawAlpha === undefined
+              ? 1
+              : rawAlpha.endsWith('%')
+                ? Number(rawAlpha.slice(0, -1)) / 100
+                : Number(rawAlpha);
           return [
             Math.min(1, Math.max(0, Number(srgb[1]))) * 255,
             Math.min(1, Math.max(0, Number(srgb[2]))) * 255,
             Math.min(1, Math.max(0, Number(srgb[3]))) * 255,
-            srgb[4] === undefined ? 1 : Number(srgb[4]),
+            alpha,
           ];
         }
         return [255, 255, 255, 1];

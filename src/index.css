@@ -733,7 +733,75 @@
 }
 
 .answer-foot {
-  margin-top: 0.125rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+}
+
+.answer.is-highlighted,
+.answer:target {
+  border-left-color: var(--color-terracotta);
+  border-left-width: 3px;
+  border-radius: 0 0.375rem 0.375rem 0;
+  background: rgba(194, 86, 59, 0.07);
+  padding: 0.5rem 0.75rem 0.5rem 0.875rem;
+}
+
+.prompt-time-link:hover {
+  color: var(--color-ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.prompt-back-row {
+  margin-bottom: 1.25rem;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-ink-muted);
+  transition: color 150ms;
+}
+
+.back-link:hover {
+  color: var(--color-terracotta);
+}
+
+.prompt-guest-callout {
+  margin-top: 1.5rem;
+}
+
+.prompt-guest-copy {
+  margin: 0 0 1rem;
+  font-size: 15px;
+  color: var(--color-ink);
+}
+
+.prompt-guest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.prompt-guest-actions .code-entry {
+  flex: 1 1 16rem;
+}
+
+.prompt-guest-actions .code-entry .gate-note {
+  display: none;
+}
+
+.prompt-guest-actions .code-entry .wall-input {
+  flex: 1 1 10rem;
+  width: auto;
+  min-width: 9rem;
 }
 
 .answer-composer {
@@ -908,7 +976,8 @@
   gap: 0.375rem;
 }
 
-.report-link {
+.report-link,
+.answer-copy-link {
   padding: 0;
   border: 0;
   background: none;
@@ -919,11 +988,13 @@
   transition: color 150ms;
 }
 
-.report-link:hover:not(:disabled) {
+.report-link:hover:not(:disabled),
+.answer-copy-link:hover:not(:disabled) {
   color: var(--color-terracotta);
 }
 
-.report-link:disabled {
+.report-link:disabled,
+.answer-copy-link:disabled {
   cursor: default;
 }
 

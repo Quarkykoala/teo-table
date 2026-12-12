@@ -79,6 +79,7 @@ import {
   createPrompt,
   deleteOwnAnswer,
   deleteOwnPrompt,
+  getPromptById,
   listOwnPosts,
   listWall,
   reportItem,
@@ -1231,6 +1232,20 @@ export function createApp(options: CreateAppOptions): express.Express {
       limit: parseLimit(req.query.limit),
     });
     res.json(page);
+  });
+
+  app.get('/api/prompts/:id', (req: Request, res: Response) => {
+    const promptId = validatePromptId(req.params.id);
+    if (!promptId.ok) {
+      res.status(404).json({ error: 'Prompt not found.' });
+      return;
+    }
+    const prompt: WallPrompt | null = getPromptById(db, promptId.value);
+    if (!prompt) {
+      res.status(404).json({ error: 'Prompt not found.' });
+      return;
+    }
+    res.json({ prompt });
   });
 
   app.post('/api/prompts', requireMember, guardWrites, (req: Request, res: Response) => {

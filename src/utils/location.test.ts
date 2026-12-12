@@ -43,4 +43,25 @@ describe('parseLocation', () => {
     assert.deepEqual(parseLocation('/', '#/me'), { route: 'me', inviteCode: null });
     assert.deepEqual(parseLocation('/', '#/me/'), { route: 'me', inviteCode: null });
   });
+
+  test('parses /prompts/:id routes and optional #answer-:answerId hashes', () => {
+    assert.deepEqual(parseLocation('/prompts/42', ''), {
+      route: 'prompt',
+      inviteCode: null,
+      promptId: 42,
+      answerId: null,
+    });
+    assert.deepEqual(parseLocation('/prompts/42/', '#answer-7'), {
+      route: 'prompt',
+      inviteCode: null,
+      promptId: 42,
+      answerId: 7,
+    });
+    assert.deepEqual(parseLocation('/prompts/not-a-number', '#answer-abc'), {
+      route: 'prompt',
+      inviteCode: null,
+      promptId: null,
+      answerId: null,
+    });
+  });
 });

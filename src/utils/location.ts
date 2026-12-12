@@ -6,6 +6,18 @@ export interface WallLocation {
   route: WallRoute;
   /** The decoded invite code on /join/CODE, or null when missing or malformed. */
   inviteCode: string | null;
+  /** The prompt id on /prompts/:id, or null if missing/invalid. */
+  promptId?: number | null;
+  /** Optional answer id targeted via #answer-:answerId. */
+  answerId?: number | null;
+}
+
+function parsePositiveInt(raw: string | undefined): number | null {
+  if (!raw || !/^\d+$/.test(raw)) {
+    return null;
+  }
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
 /** Decodes a URI component without throwing on malformed percent-encoding. */
@@ -24,6 +36,16 @@ export function parseLocation(pathname: string, hash: string): WallLocation {
   const join = /^\/join\/([^/]+)\/?$/.exec(pathname);
   if (join) {
     return { route: 'join', inviteCode: safeDecodeURIComponent(join[1]) };
+  }
+  const promptMatch = /^\/prompts\/([^/]+)\/?$/.exec(pathname);
+  if (promptMatch) {
+    const answerMatch = /^#answer-(\d+)$/.exec(hash);
+    return {
+      route: 'prompt',
+      inviteCode: null,
+      promptId: parsePositiveInt(promptMatch[1]),
+      answerId: answerMatch ? parsePositiveInt(answerMatch[1]) : null,
+    };
   }
   const path = hash.replace(/^#/, '').replace(/\/+$/, '');
   return { route: path === '/me' ? 'me' : 'wall', inviteCode: null };

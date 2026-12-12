@@ -10,6 +10,7 @@ import { JoinPage } from './components/JoinPage';
 import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
+import { PromptPage } from './components/PromptPage';
 import { RecoveryFlow } from './components/RecoveryFlow';
 import { SketchHero } from './components/SketchHero';
 import { WelcomeStrip } from './components/WelcomeStrip';
@@ -50,7 +51,7 @@ function writeSortToUrl(sort: WallSort): void {
 
 /** Leave /join/CODE for the wall without a reload, so the invite link is not left in the bar. */
 function goToWall(): void {
-  window.history.replaceState(null, '', '/#/');
+  window.history.replaceState(null, '', '/');
 }
 
 function isUsablePrompt(value: WallPrompt | null): value is WallPrompt {
@@ -85,6 +86,7 @@ export default function App() {
   const [nextBefore, setNextBefore] = useState<number | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('loading');
+  const [wallLoaded, setWallLoaded] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [retryingWall, setRetryingWall] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -93,6 +95,7 @@ export default function App() {
   const promptsRef = useRef<WallPrompt[]>([]);
   const joinActionsRef = useRef<HTMLDivElement>(null);
   const hasLoadedRef = useRef(false);
+  const loadedSortRef = useRef<WallSort | null>(null);
   const wallRequestIdRef = useRef(0);
 
   useEffect(() => {
@@ -106,6 +109,7 @@ export default function App() {
     }
     setRetryingWall(true);
     setFeedError(null);
+    setWallLoaded(true);
     setOlderError(null);
 
     try {
@@ -254,11 +258,19 @@ export default function App() {
 
   useEffect(() => {
     // Load the wall on mount and whenever the active sort mode changes.
+    // Only fetch the wall feed when viewing the wall, so /prompts/:id avoids downloading the full feed.
+    if (location.route !== 'wall') {
+      return;
+    }
+    if (loadedSortRef.current === sort) {
+      return;
+    }
+    loadedSortRef.current = sort;
     setNextBefore(null);
     setNextCursor(null);
     setLoadingOlder(false);
     void loadWall(true, sort);
-  }, [sort]);
+  }, [location.route, sort]);
 
   const handleSortChange = (nextSort: WallSort): void => {
     if (nextSort === sort) {
@@ -399,6 +411,23 @@ export default function App() {
     }
   }, [location.route, sessionStatus, showMemberUI]);
 
+  const navigateToWall = (): void => {
+    if (window.location.pathname !== '/' || window.location.hash !== '') {
+      window.history.pushState(null, '', '/');
+    }
+    setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
+    window.scrollTo(0, 0);
+  };
+
+  const navigateToPrompt = (promptId: number): void => {
+    const target = `/prompts/${promptId}`;
+    if (window.location.pathname !== target || window.location.hash !== '') {
+      window.history.pushState(null, '', target);
+    }
+    setLocation({ route: 'prompt', inviteCode: null, promptId, answerId: null });
+    window.scrollTo(0, 0);
+  };
+
   const handleSignedIn = (user: WallUser): void => {
     writeSessionHint(user.signedIn === true);
     sessionRequestRef.current += 1;
@@ -410,8 +439,10 @@ export default function App() {
     setSignInError(null);
     setSignInNotice(null);
     setSignOutError(null);
-    // Your own posts may now show as yours; merge without discarding loaded pages.
-    void loadWall(false);
+    // Your own posts may now show as yours; merge without discarding loaded pages (if the wall is loaded).
+    if (wallLoaded) {
+      void loadWall(false);
+    }
   };
 
   const handleReauth = async (): Promise<boolean> => {
@@ -451,7 +482,7 @@ export default function App() {
     markWelcomePending();
     setShowWelcome(true);
     goToWall();
-    setLocation({ route: 'wall', inviteCode: null });
+    setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
     handleSignedIn(user);
     window.scrollTo(0, 0);
   };
@@ -497,7 +528,7 @@ export default function App() {
           // Ignore storage errors in restricted browsing contexts.
         }
         goToWall();
-        setLocation({ route: 'wall', inviteCode: null });
+        setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
       } else {
         setSignOutError(outcome.error);
       }
@@ -523,6 +554,7 @@ export default function App() {
         onInvitesLeftChange={handleInvitesLeftChange}
         signingIn={signingIn}
         onSignIn={() => void handleSignIn()}
+        onNavigateWall={navigateToWall}
       />
 
       <main className="wall-main">
@@ -540,6 +572,33 @@ export default function App() {
             onReplaceCode={handleReplaceJoinCode}
             onGoToWall={handleNavigateToWall}
           />
+        ) : route === 'prompt' ? (
+          <>
+            {signedIn && me && !me.displayName && !nameSkipped ? (
+              <div className="wall-column">
+                <NamePrompt
+                  onSaved={handleNameSaved}
+                  onSkip={() => setNameSkipped(true)}
+                  sessionExpired={sessionExpired}
+                  onReauth={handleReauth}
+                />
+              </div>
+            ) : null}
+            <PromptPage
+              promptId={location.promptId ?? null}
+              answerId={location.answerId ?? null}
+              me={me}
+              signedIn={showMemberUI}
+              sessionExpired={sessionExpired}
+              onReauth={handleReauth}
+              signingIn={signingIn}
+              signInError={signInError}
+              onSignIn={() => void handleSignIn()}
+              onNavigateToJoin={handleNavigateToJoin}
+              onBackToWall={navigateToWall}
+              onAnswerPosted={handleAnswerPosted}
+            />
+          </>
         ) : route === 'me' ? (
           sessionStatus === 'ready' && showMemberUI ? (
             <>
@@ -764,6 +823,7 @@ export default function App() {
                     signedIn={showMemberUI}
                     sessionExpired={sessionExpired}
                     onReauth={handleReauth}
+                    onOpenPrompt={navigateToPrompt}
                     onAnswerPosted={handleAnswerPosted}
                     onHidden={handleItemHidden}
                     onRequestJoin={showHero ? handleRequestJoin : undefined}

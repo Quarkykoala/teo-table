@@ -1,8 +1,9 @@
 /** TwoTable top bar: serif wordmark, tagline, then your name and nav, or Sign in for readers. */
 
+import type { MouseEvent } from 'react';
 import { InvitePopover } from './InvitePopover';
 
-export type WallRoute = 'wall' | 'me' | 'join';
+export type WallRoute = 'wall' | 'me' | 'join' | 'prompt';
 
 interface HeaderProps {
   route: WallRoute;
@@ -14,6 +15,7 @@ interface HeaderProps {
   onInvitesLeftChange: (invitesLeft: number) => void;
   signingIn: boolean;
   onSignIn: () => void;
+  onNavigateWall: () => void;
 }
 
 export function Header({
@@ -26,15 +28,24 @@ export function Header({
   onInvitesLeftChange,
   signingIn,
   onSignIn,
+  onNavigateWall,
 }: HeaderProps) {
   const onWall = route === 'wall';
   const onMe = route === 'me';
+
+  const handleWallClick = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    onNavigateWall();
+  };
 
   return (
     <header className="wall-header">
       <div className="wall-header-inner">
         <div className="wall-brand">
-          <a className="wall-title" href="/#/">
+          <a className="wall-title" href="/" onClick={handleWallClick}>
             TwoTable
           </a>
           <span className="wall-tagline">Written by people. Read by people.</span>
@@ -44,8 +55,9 @@ export function Header({
           {signedIn ? <span className="wall-user">{displayName}</span> : null}
           <a
             className={onWall ? 'wall-nav-link is-active' : 'wall-nav-link'}
-            href="/#/"
+            href="/"
             aria-current={onWall ? 'page' : undefined}
+            onClick={handleWallClick}
           >
             The Wall
           </a>

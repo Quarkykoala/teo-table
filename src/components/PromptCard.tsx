@@ -1,5 +1,6 @@
-/** One prompt on the wall: author, time, text, report link, answers and the answer box. */
+/** One prompt on the wall: author, time, text, share/listen/report actions, answers and the answer box. */
 
+import type { MouseEvent } from 'react';
 import type { WallAnswer, WallPrompt } from '../types';
 import { formatCraft, formatFullTime, formatRelativeTime } from '../utils/time';
 import { hasNewerActivity } from '../utils/wallState';
@@ -7,11 +8,18 @@ import { AnswerComposer } from './AnswerComposer';
 import { AnswerList } from './AnswerList';
 import { ListenButton } from './ListenButton';
 import { ReportLink } from './ReportLink';
+import { ShareButton } from './ShareButton';
 
 interface PromptCardProps {
   prompt: WallPrompt;
-  /** Members can answer and report; readers can read and listen. */
+  /** Members can answer and report; readers can read, listen, and share. */
   signedIn: boolean;
+  /** Render the prompt text as an <h1> on dedicated permalink pages. */
+  asHeading?: boolean;
+  /** Optional answer ID targeted via #answer-:answerId. */
+  highlightAnswerId?: number | null;
+  /** Optional SPA navigation handler when clicking the prompt permalink timestamp. */
+  onOpenPrompt?: (promptId: number) => void;
   sessionExpired?: boolean;
   onReauth?: () => Promise<boolean>;
   onAnswerPosted: (promptId: number, answer: WallAnswer | null) => void;
@@ -37,6 +45,9 @@ export function answerCountLabel(count: number): string {
 export function PromptCard({
   prompt,
   signedIn,
+  asHeading = false,
+  highlightAnswerId = null,
+  onOpenPrompt,
   sessionExpired = false,
   onReauth = noopReauth,
   onAnswerPosted,
@@ -46,6 +57,23 @@ export function PromptCard({
   const answers = Array.isArray(prompt.answers) ? prompt.answers : [];
   const answerCount = typeof prompt.answerCount === 'number' ? prompt.answerCount : answers.length;
   const showLatestActivity = hasNewerActivity(prompt);
+  const promptHref = `/prompts/${prompt.id}`;
+
+  const handleOpen = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (
+      !onOpenPrompt ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onOpenPrompt(prompt.id);
+  };
 
   return (
     <article className="prompt-card">
@@ -54,9 +82,17 @@ export function PromptCard({
           <span className="author-name">{prompt.author || 'Anonymous'}</span>
           <span className="meta">
             {' · '}
-            <time dateTime={prompt.createdAt} title={formatFullTime(prompt.createdAt)}>
-              {formatRelativeTime(prompt.createdAt)}
-            </time>
+            {onOpenPrompt ? (
+              <a className="prompt-time-link" href={promptHref} onClick={handleOpen}>
+                <time dateTime={prompt.createdAt} title={formatFullTime(prompt.createdAt)}>
+                  {formatRelativeTime(prompt.createdAt)}
+                </time>
+              </a>
+            ) : (
+              <time dateTime={prompt.createdAt} title={formatFullTime(prompt.createdAt)}>
+                {formatRelativeTime(prompt.createdAt)}
+              </time>
+            )}
             {' · '}
             {formatCraft(prompt)}
             {showLatestActivity ? (
@@ -74,12 +110,17 @@ export function PromptCard({
           </span>
         </div>
 
-        <p className="prompt-text">{prompt.text}</p>
+        {asHeading ? (
+          <h1 className="prompt-text">{prompt.text}</h1>
+        ) : (
+          <p className="prompt-text">{prompt.text}</p>
+        )}
 
         <div className="prompt-foot">
           <span className="answer-count">{answerCountLabel(answerCount)}</span>
           <span className="prompt-actions">
             <ListenButton prompt={prompt} />
+            <ShareButton prompt={prompt} />
             {!signedIn && onRequestJoin ? (
               <button
                 type="button"
@@ -103,8 +144,10 @@ export function PromptCard({
       </div>
 
       <AnswerList
+        promptId={prompt.id}
         answers={answers}
         signedIn={signedIn}
+        highlightAnswerId={highlightAnswerId}
         sessionExpired={sessionExpired}
         onReauth={onReauth}
         onHidden={onHidden}

@@ -7,6 +7,7 @@ import { ensureStartupInvites, parseInviteCount, startSessionPurgeSchedule } fro
 import { createApp } from './src/server/app.ts';
 import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
+import { renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
 import { createShutdownHandler } from './src/server/shutdown.ts';
 import { isUriError, sendInvalidUrlResponse } from './src/server/uriErrors.ts';
 import {
@@ -134,8 +135,23 @@ async function startServer(): Promise<void> {
   });
 
   if (IS_DEV && viteServer) {
-    app.use(viteServer.middlewares);
+    const devVite = viteServer;
+    app.get('/prompts/:id', async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const rawTemplate = fs.readFileSync(devIndexPath, 'utf-8');
+        const transformed = await devVite.transformIndexHtml(req.originalUrl, rawTemplate);
+        const reqOrigin = resolveOrigin(req, process.env.PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN);
+        const rendered = renderPromptPageHtml(db, String(req.params.id ?? ''), transformed, reqOrigin);
+        res.status(rendered.status).setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(rendered.html);
+      } catch (err) {
+        next(err);
+      }
+    });
+    app.use(devVite.middlewares);
   } else {
+    const prodHtml = cachedProdHtml ?? fs.readFileSync(distIndexPath, 'utf-8');
     // Hashed build files never change, so browsers can keep them for a year.
     app.use(
       '/assets',
@@ -146,6 +162,13 @@ async function startServer(): Promise<void> {
       }),
     );
     app.use(express.static(distPath, { index: false, maxAge: '1h' }));
+    app.get('/prompts/:id', (req: Request, res: Response) => {
+      const reqOrigin = resolveOrigin(req, process.env.PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN);
+      const rendered = renderPromptPageHtml(db, String(req.params.id ?? ''), prodHtml, reqOrigin);
+      res.status(rendered.status).setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(rendered.html);
+    });
     app.get('*', (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(distIndexPath);
