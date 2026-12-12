@@ -14,18 +14,32 @@ interface Rgba {
 }
 
 function parseColor(value: string): Rgba {
-  const match = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/.exec(
-    value.trim(),
-  );
-  if (!match) {
-    throw new Error(`Unsupported color format: ${value}`);
+  const trimmed = value.trim();
+  const rgbMatch =
+    /^rgba?\(\s*([\d.]+)(?:\s*,\s*|\s+)([\d.]+)(?:\s*,\s*|\s+)([\d.]+)(?:\s*(?:,|\/)\s*([\d.]+))?\s*\)$/.exec(
+      trimmed,
+    );
+  if (rgbMatch) {
+    return {
+      r: Number(rgbMatch[1]),
+      g: Number(rgbMatch[2]),
+      b: Number(rgbMatch[3]),
+      a: rgbMatch[4] === undefined ? 1 : Number(rgbMatch[4]),
+    };
   }
-  return {
-    r: Number(match[1]),
-    g: Number(match[2]),
-    b: Number(match[3]),
-    a: match[4] === undefined ? 1 : Number(match[4]),
-  };
+  const srgbMatch =
+    /^color\(srgb\s+([-+]?[\d.]+(?:e[-+]?\d+)?)\s+([-+]?[\d.]+(?:e[-+]?\d+)?)\s+([-+]?[\d.]+(?:e[-+]?\d+)?)(?:\s*\/\s*([\d.]+))?\s*\)$/i.exec(
+      trimmed,
+    );
+  if (srgbMatch) {
+    return {
+      r: Math.min(1, Math.max(0, Number(srgbMatch[1]))) * 255,
+      g: Math.min(1, Math.max(0, Number(srgbMatch[2]))) * 255,
+      b: Math.min(1, Math.max(0, Number(srgbMatch[3]))) * 255,
+      a: srgbMatch[4] === undefined ? 1 : Number(srgbMatch[4]),
+    };
+  }
+  throw new Error(`Unsupported color format: ${value}`);
 }
 
 function composite(fg: Rgba, bg: Rgba): Rgba {
@@ -74,11 +88,27 @@ async function getEffectiveColors(
       const fg = style.color;
 
       const parse = (raw: string): [number, number, number, number] => {
-        const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/.exec(
-          raw.trim(),
-        );
-        if (!m) return [255, 255, 255, 1];
-        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        const trimmed = raw.trim();
+        const m =
+          /^rgba?\(\s*([\d.]+)(?:\s*,\s*|\s+)([\d.]+)(?:\s*,\s*|\s+)([\d.]+)(?:\s*(?:,|\/)\s*([\d.]+))?\s*\)$/.exec(
+            trimmed,
+          );
+        if (m) {
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        }
+        const srgb =
+          /^color\(srgb\s+([-+]?[\d.]+(?:e[-+]?\d+)?)\s+([-+]?[\d.]+(?:e[-+]?\d+)?)\s+([-+]?[\d.]+(?:e[-+]?\d+)?)(?:\s*\/\s*([\d.]+))?\s*\)$/i.exec(
+            trimmed,
+          );
+        if (srgb) {
+          return [
+            Math.min(1, Math.max(0, Number(srgb[1]))) * 255,
+            Math.min(1, Math.max(0, Number(srgb[2]))) * 255,
+            Math.min(1, Math.max(0, Number(srgb[3]))) * 255,
+            srgb[4] === undefined ? 1 : Number(srgb[4]),
+          ];
+        }
+        return [255, 255, 255, 1];
       };
 
       const layers: Array<[number, number, number, number]> = [];
