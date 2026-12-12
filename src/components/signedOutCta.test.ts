@@ -17,6 +17,7 @@ const samplePrompt: WallPrompt = {
   spokenMs: 0,
   inputMethod: 'typed',
   createdAt: '2026-12-10T18:00:00.000Z',
+  lastActivityAt: '2026-12-10T18:00:00.000Z',
   answerCount: 1,
   answers: [
     {
