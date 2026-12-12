@@ -1,6 +1,6 @@
 /** The Wall: one shared, reverse-chronological feed of human prompts and answers. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage, getMe, getWall, signOut } from './api';
 import { executeSignOut } from './utils/signOut';
 import { CodeEntry } from './components/CodeEntry';
@@ -20,6 +20,7 @@ import { parseLocation, type WallLocation } from './utils/location';
 const WALL_PAGE_SIZE = 20;
 
 type FeedStatus = 'loading' | 'ready' | 'error';
+type SessionStatus = 'loading' | 'ready' | 'error';
 
 function readLocation(): WallLocation {
   return parseLocation(window.location.pathname, window.location.hash);
@@ -58,8 +59,10 @@ export default function App() {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [me, setMe] = useState<WallUser | null>(null);
+  const [sessionStatus, setSessionStatus] = useState<SessionStatus>('loading');
   const [meError, setMeError] = useState<string | null>(null);
   const [nameSkipped, setNameSkipped] = useState(false);
+  const sessionRequestRef = useRef(0);
 
   const [prompts, setPrompts] = useState<WallPrompt[]>([]);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
@@ -111,24 +114,33 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    getMe()
-      .then((user) => {
-        if (!cancelled) {
-          setMe(user);
-          setMeError(null);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setMeError(errorMessage(err));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+  const loadSession = useCallback(async (): Promise<void> => {
+    const requestId = ++sessionRequestRef.current;
+    setSessionStatus('loading');
+
+    try {
+      const user = await getMe();
+      if (sessionRequestRef.current !== requestId) {
+        return;
+      }
+      setMe(user);
+      setMeError(null);
+      setSessionStatus('ready');
+    } catch (err: unknown) {
+      if (sessionRequestRef.current !== requestId) {
+        return;
+      }
+      setMeError(errorMessage(err));
+      setSessionStatus('error');
+    }
   }, []);
+
+  useEffect(() => {
+    void loadSession();
+    return () => {
+      sessionRequestRef.current += 1;
+    };
+  }, [loadSession]);
 
   useEffect(() => {
     // The wall is loaded once on mount; later refreshes go through the handlers below.
@@ -188,20 +200,37 @@ export default function App() {
   };
 
   const handleNameSaved = (user: WallUser): void => {
+    sessionRequestRef.current += 1;
     setMe(user);
+    setMeError(null);
+    setSessionStatus('ready');
     setNameSkipped(true);
     // Your own posts now carry the new name, so pick that up in the feed.
     void loadWall(false);
   };
 
-  const signedIn = me?.signedIn === true;
+  const signedIn = sessionStatus === 'ready' && me?.signedIn === true;
   const displayName = me && me.displayName ? me.displayName : 'Someone';
-  // My posts is for members; a reader who lands there sees the wall.
-  const route: WallRoute = location.route === 'me' && me !== null && !signedIn ? 'wall' : location.route;
+  // My posts is for members; a reader who lands there is redirected to the wall once session resolves.
+  const route: WallRoute =
+    location.route === 'me' && sessionStatus === 'ready' && !signedIn ? 'wall' : location.route;
+  const showReaderHero =
+    (sessionStatus === 'ready' && !signedIn) ||
+    sessionStatus === 'error' ||
+    (sessionStatus === 'loading' && meError !== null);
+
+  useEffect(() => {
+    if (location.route === 'me' && sessionStatus === 'ready' && !signedIn) {
+      goToWall();
+      setLocation({ route: 'wall', inviteCode: null });
+    }
+  }, [location.route, sessionStatus, signedIn]);
 
   const handleSignedIn = (user: WallUser): void => {
+    sessionRequestRef.current += 1;
     setMe(user);
     setMeError(null);
+    setSessionStatus('ready');
     setSignInError(null);
     setSignOutError(null);
     // Your own posts may now show as yours; refresh.
@@ -243,7 +272,10 @@ export default function App() {
     try {
       const outcome = await executeSignOut({ signOut, getMe });
       if (outcome.signedOut) {
+        sessionRequestRef.current += 1;
         setMe(outcome.user);
+        setMeError(null);
+        setSessionStatus('ready');
         goToWall();
         setLocation({ route: 'wall', inviteCode: null });
       } else {
@@ -268,24 +300,53 @@ export default function App() {
         {route === 'join' ? (
           <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
         ) : route === 'me' ? (
-          <>
-            {signedIn && me && !me.displayName && !nameSkipped ? (
-              <div className="wall-column">
-                <NamePrompt
-                  onSaved={handleNameSaved}
-                  onSkip={() => setNameSkipped(true)}
-                />
+          sessionStatus === 'ready' && signedIn ? (
+            <>
+              {me && !me.displayName && !nameSkipped ? (
+                <div className="wall-column">
+                  <NamePrompt
+                    onSaved={handleNameSaved}
+                    onSkip={() => setNameSkipped(true)}
+                  />
+                </div>
+              ) : null}
+              <MePage
+                signingOut={signingOut}
+                signOutError={signOutError}
+                onSignOut={() => void handleSignOut()}
+              />
+            </>
+          ) : sessionStatus === 'error' || (sessionStatus === 'loading' && meError !== null) ? (
+            <div className="wall-column">
+              <h1 className="page-title">My posts</h1>
+              <div className="state-note state-error mt-6" role="alert">
+                <p>Could not check your session. {meError}</p>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={() => void loadSession()}
+                    disabled={sessionStatus === 'loading'}
+                  >
+                    Try again
+                  </button>
+                  <a href="/#/" className="button-secondary">
+                    Go to the wall
+                  </a>
+                </div>
               </div>
-            ) : null}
-            <MePage
-              signingOut={signingOut}
-              signOutError={signOutError}
-              onSignOut={() => void handleSignOut()}
-            />
-          </>
+            </div>
+          ) : (
+            <div className="wall-column">
+              <h1 className="page-title">My posts</h1>
+              <div className="state-note mt-6" role="status" aria-live="polite">
+                Checking your session…
+              </div>
+            </div>
+          )
         ) : (
           <>
-          {me !== null && !signedIn ? (
+          {showReaderHero ? (
             <SketchHero labelledBy="reader-heading">
               <p className="wall-kicker animate-editorial-up stagger-1">Written by people. Read by people.</p>
               <h1 className="wall-headline animate-editorial-up stagger-2" id="reader-heading">
@@ -313,7 +374,7 @@ export default function App() {
             </SketchHero>
           ) : null}
           <div className="wall-column">
-            {signedIn || me === null ? (
+            {!showReaderHero ? (
             <section className="wall-intro">
               <p className="wall-kicker animate-editorial-up stagger-1">
                 Written by people. Read by people.
@@ -329,9 +390,17 @@ export default function App() {
             ) : null}
 
             {meError ? (
-              <p className="notice" role="alert">
-                Could not load your name: {meError}
-              </p>
+              <div className="state-note state-error" role="alert">
+                <p>Could not load your session. {meError}</p>
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => void loadSession()}
+                  disabled={sessionStatus === 'loading'}
+                >
+                  Try again
+                </button>
+              </div>
             ) : null}
 
             {signedIn && me && !me.displayName && !nameSkipped ? (
