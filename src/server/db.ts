@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS prompts (
   spoken_ms INTEGER NOT NULL DEFAULT 0,
   spoken_chars INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
+  last_activity_at INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
@@ -180,6 +181,7 @@ export function createDatabase(filename: string, options: DatabaseOptions = {}):
 const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> = [
   ['prompts', 'spoken_ms', 'INTEGER NOT NULL DEFAULT 0'],
   ['prompts', 'spoken_chars', 'INTEGER NOT NULL DEFAULT 0'],
+  ['prompts', 'last_activity_at', 'INTEGER NOT NULL DEFAULT 0'],
   ['answers', 'spoken_ms', 'INTEGER NOT NULL DEFAULT 0'],
   ['answers', 'spoken_chars', 'INTEGER NOT NULL DEFAULT 0'],
   // Invite-only accounts: who invited whom, bans, and how many invites each person gets.
@@ -203,6 +205,20 @@ export function migrate(db: DatabaseSync): void {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
     }
   }
+  db.exec(`
+    UPDATE prompts
+    SET last_activity_at = MAX(
+      created_at,
+      COALESCE(
+        (SELECT MAX(a.created_at) FROM answers a
+         WHERE a.prompt_id = prompts.id
+           AND (SELECT COUNT(*) FROM reports r WHERE r.item_type = 'answer' AND r.item_id = a.id) < 3),
+        created_at
+      )
+    )
+    WHERE last_activity_at < created_at OR last_activity_at = 0
+  `);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_prompts_last_activity ON prompts(last_activity_at DESC, id DESC)');
 }
 
 export function seedIfEmpty(db: DatabaseSync, now = Date.now()): boolean {
@@ -217,14 +233,15 @@ export function seedIfEmpty(db: DatabaseSync, now = Date.now()): boolean {
     'INSERT OR IGNORE INTO users (id, display_name, created_at) VALUES (?, ?, ?)',
   );
   const insertPrompt = db.prepare(
-    `INSERT INTO prompts (user_id, text, anonymous, compose_ms, keystrokes, created_at)
-     VALUES (?, ?, 0, 0, ?, ?)`,
+    `INSERT INTO prompts (user_id, text, anonymous, compose_ms, keystrokes, created_at, last_activity_at)
+     VALUES (?, ?, 0, 0, ?, ?, ?)`,
   );
 
   insertUser.run(SEED_AUTHOR_ID, SEED_AUTHOR_NAME, now);
   const firstCreatedAt = now - SEED_PROMPTS.length * 60_000;
   SEED_PROMPTS.forEach((text, index) => {
-    insertPrompt.run(SEED_AUTHOR_ID, text, text.length, firstCreatedAt + index * 60_000);
+    const createdAt = firstCreatedAt + index * 60_000;
+    insertPrompt.run(SEED_AUTHOR_ID, text, text.length, createdAt, createdAt);
   });
 
   return true;

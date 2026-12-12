@@ -12,13 +12,21 @@ import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
 import { RecoveryFlow } from './components/RecoveryFlow';
 import { SketchHero } from './components/SketchHero';
+import { WelcomeStrip } from './components/WelcomeStrip';
+import {
+  clearWelcomePending,
+  isWelcomePending,
+  markWelcomePending,
+} from './components/welcomeState';
 import { WaitlistForm } from './components/WaitlistForm';
 import { KeyRound } from 'lucide-react';
 import { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } from './passkey';
-import type { WallAnswer, WallPrompt, WallUser } from './types';
+import type { WallAnswer, WallPrompt, WallSort, WallUser } from './types';
+import { scrollAndFocusJoinTarget } from './utils/focusJoin';
 import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 import { parseLocation, type WallLocation } from './utils/location';
-import { mergeNextBefore, mergeWallPrompts } from './utils/wallMerge';
+import { mergeNextBefore, mergeNextCursor, mergeWallPrompts } from './utils/wallMerge';
+import { applyPostedAnswer, parseWallSortParam } from './utils/wallState';
 
 const WALL_PAGE_SIZE = 20;
 const SIGN_OUT_STORAGE_KEY = 'twotable:signout';
@@ -30,22 +38,19 @@ function readLocation(): WallLocation {
   return parseLocation(window.location.pathname, window.location.hash);
 }
 
+function readSortFromSearch(): WallSort {
+  return parseWallSortParam(new URLSearchParams(window.location.search).get('sort'));
+}
+
+function writeSortToUrl(sort: WallSort): void {
+  const url = new URL(window.location.href);
+  url.searchParams.set('sort', sort);
+  window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
 /** Leave /join/CODE for the wall without a reload, so the invite link is not left in the bar. */
 function goToWall(): void {
   window.history.replaceState(null, '', '/#/');
-}
-
-function answersOf(prompt: WallPrompt): WallAnswer[] {
-  return Array.isArray(prompt.answers) ? prompt.answers : [];
-}
-
-function withAnswer(prompt: WallPrompt, answer: WallAnswer): WallPrompt {
-  const answers = answersOf(prompt);
-  if (answers.some((existing) => existing.id === answer.id)) {
-    return prompt;
-  }
-  const answerCount = typeof prompt.answerCount === 'number' ? prompt.answerCount : answers.length;
-  return { ...prompt, answers: [...answers, answer], answerCount: answerCount + 1 };
 }
 
 function isUsablePrompt(value: WallPrompt | null): value is WallPrompt {
@@ -70,10 +75,15 @@ export default function App() {
   const [meError, setMeError] = useState<string | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [nameSkipped, setNameSkipped] = useState(false);
+  const [showWelcome, setShowWelcome] = useState<boolean>(() => isWelcomePending());
+  const [invitesOpen, setInvitesOpen] = useState(false);
+  const [composerExpandSignal, setComposerExpandSignal] = useState(0);
   const sessionRequestRef = useRef(0);
 
   const [prompts, setPrompts] = useState<WallPrompt[]>([]);
+  const [sort, setSort] = useState<WallSort>(readSortFromSearch);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('loading');
   const [feedError, setFeedError] = useState<string | null>(null);
   const [retryingWall, setRetryingWall] = useState(false);
@@ -81,24 +91,26 @@ export default function App() {
   const [olderError, setOlderError] = useState<string | null>(null);
   const wasSignedInRef = useRef(false);
   const promptsRef = useRef<WallPrompt[]>([]);
+  const joinActionsRef = useRef<HTMLDivElement>(null);
   const hasLoadedRef = useRef(false);
-  const wallRequestSeqRef = useRef(0);
+  const wallRequestIdRef = useRef(0);
 
   useEffect(() => {
     promptsRef.current = prompts;
   }, [prompts]);
 
-  const loadWall = async (showLoading: boolean): Promise<void> => {
-    const requestSeq = ++wallRequestSeqRef.current;
+  const loadWall = async (showLoading: boolean, targetSort: WallSort = sort): Promise<void> => {
+    const requestId = ++wallRequestIdRef.current;
     if (showLoading) {
       setFeedStatus('loading');
     }
     setRetryingWall(true);
     setFeedError(null);
+    setOlderError(null);
 
     try {
-      const page = await getWall(null, WALL_PAGE_SIZE);
-      if (wallRequestSeqRef.current !== requestSeq) {
+      const page = await getWall({ sort: targetSort, limit: WALL_PAGE_SIZE });
+      if (requestId !== wallRequestIdRef.current) {
         return;
       }
       hasLoadedRef.current = true;
@@ -107,28 +119,37 @@ export default function App() {
         promptsRef.current = page.prompts;
         setPrompts(page.prompts);
         setNextBefore(page.nextBefore);
+        setNextCursor(page.nextCursor);
       } else {
-        const merged = mergeWallPrompts(previous, page.prompts);
+        const merged = mergeWallPrompts(previous, page.prompts, targetSort);
         promptsRef.current = merged;
         setPrompts(merged);
-        setNextBefore((previousNextBefore) => mergeNextBefore(previous, page, previousNextBefore));
+        setNextBefore((previousNextBefore) =>
+          mergeNextBefore(previous, page, previousNextBefore, targetSort),
+        );
+        setNextCursor((previousNextCursor) =>
+          mergeNextCursor(previous, page, previousNextCursor, targetSort),
+        );
       }
       setFeedStatus('ready');
     } catch (err) {
-      if (wallRequestSeqRef.current !== requestSeq) {
+      if (requestId !== wallRequestIdRef.current) {
         return;
       }
       setFeedError(errorMessage(err));
       setFeedStatus(showLoading || !hasLoadedRef.current ? 'error' : 'ready');
     } finally {
-      if (wallRequestSeqRef.current === requestSeq) {
+      if (wallRequestIdRef.current === requestId) {
         setRetryingWall(false);
       }
     }
   };
 
   useEffect(() => {
-    const handleChange = (): void => setLocation(readLocation());
+    const handleChange = (): void => {
+      setLocation(readLocation());
+      setSort(readSortFromSearch());
+    };
     window.addEventListener('hashchange', handleChange);
     window.addEventListener('popstate', handleChange);
     return () => {
@@ -136,6 +157,11 @@ export default function App() {
       window.removeEventListener('popstate', handleChange);
     };
   }, []);
+
+  useEffect(() => {
+    setSignInError(null);
+    setSignInNotice(null);
+  }, [location.route, location.inviteCode]);
 
   const loadSession = useCallback(async (): Promise<void> => {
     const requestId = ++sessionRequestRef.current;
@@ -227,34 +253,80 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // The wall is loaded once on mount; later refreshes go through the handlers below.
-    void loadWall(true);
-  }, []);
+    // Load the wall on mount and whenever the active sort mode changes.
+    setNextBefore(null);
+    setNextCursor(null);
+    setLoadingOlder(false);
+    void loadWall(true, sort);
+  }, [sort]);
+
+  const handleSortChange = (nextSort: WallSort): void => {
+    if (nextSort === sort) {
+      return;
+    }
+    writeSortToUrl(nextSort);
+    setSort(nextSort);
+  };
+
+  const hasOlderPage = nextCursor !== null || (sort === 'newest' && nextBefore !== null);
 
   const handleLoadOlder = async (): Promise<void> => {
-    if (nextBefore === null || loadingOlder) {
+    if (!hasOlderPage || loadingOlder) {
       return;
     }
 
+    const requestId = wallRequestIdRef.current;
     setLoadingOlder(true);
     setOlderError(null);
 
     try {
-      const page = await getWall(nextBefore, WALL_PAGE_SIZE);
+      const page = await getWall({
+        sort,
+        cursor: nextCursor,
+        before: sort === 'newest' ? nextBefore : null,
+        limit: WALL_PAGE_SIZE,
+      });
+      if (requestId !== wallRequestIdRef.current) {
+        return;
+      }
       setPrompts((previous) => {
         const known = new Set(previous.map((prompt) => prompt.id));
         const older = page.prompts.filter((prompt) => !known.has(prompt.id));
         return [...previous, ...older];
       });
       setNextBefore(page.nextBefore);
+      setNextCursor(page.nextCursor);
     } catch (err) {
+      if (requestId !== wallRequestIdRef.current) {
+        return;
+      }
       setOlderError(errorMessage(err));
     } finally {
-      setLoadingOlder(false);
+      if (requestId === wallRequestIdRef.current) {
+        setLoadingOlder(false);
+      }
     }
   };
 
+  useEffect(() => {
+    setInvitesOpen(false);
+  }, [location.route]);
+
+  const handleDismissWelcome = (): void => {
+    clearWelcomePending();
+    setShowWelcome(false);
+  };
+
+  const handleInvitesLeftChange = useCallback((invitesLeft: number): void => {
+    setMe((previous) =>
+      previous && previous.invitesLeft !== invitesLeft
+        ? { ...previous, invitesLeft }
+        : previous,
+    );
+  }, []);
+
   const handlePromptPosted = (posted: WallPrompt | null): void => {
+    handleDismissWelcome();
     if (!isUsablePrompt(posted)) {
       void loadWall(false);
       return;
@@ -268,15 +340,29 @@ export default function App() {
   };
 
   const handleAnswerPosted = (promptId: number, answer: WallAnswer | null): void => {
+    handleDismissWelcome();
     if (!isUsableAnswer(answer)) {
       void loadWall(false);
       return;
     }
 
     const posted: WallAnswer = answer;
-    setPrompts((previous) =>
-      previous.map((prompt) => (prompt.id === promptId ? withAnswer(prompt, posted) : prompt)),
-    );
+    setPrompts((previous) => applyPostedAnswer(previous, promptId, posted, sort));
+  };
+
+  const handleJumpToFirstAnswer = (): void => {
+    const firstPrompt = prompts[0];
+    if (firstPrompt) {
+      const textarea = document.getElementById(
+        `answer-text-${firstPrompt.id}`,
+      ) as HTMLTextAreaElement | null;
+      if (textarea) {
+        textarea.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        textarea.focus({ preventScroll: true });
+        return;
+      }
+    }
+    setComposerExpandSignal((count) => count + 1);
   };
 
   const handleItemHidden = (): void => {
@@ -348,10 +434,6 @@ export default function App() {
     setSigningIn(true);
     setSignInError(null);
     setSignInNotice(null);
-    if (location.route !== 'wall') {
-      goToWall();
-      setLocation({ route: 'wall', inviteCode: null });
-    }
     try {
       handleSignedIn(await signInWithPasskey());
     } catch (err) {
@@ -366,6 +448,8 @@ export default function App() {
   };
 
   const handleJoined = (user: WallUser): void => {
+    markWelcomePending();
+    setShowWelcome(true);
     goToWall();
     setLocation({ route: 'wall', inviteCode: null });
     handleSignedIn(user);
@@ -398,6 +482,8 @@ export default function App() {
     try {
       const outcome = await executeSignOut({ signOut, getMe });
       if (outcome.signedOut) {
+        handleDismissWelcome();
+        setInvitesOpen(false);
         writeSessionHint(outcome.user.signedIn === true);
         sessionRequestRef.current += 1;
         wasSignedInRef.current = false;
@@ -420,12 +506,21 @@ export default function App() {
     }
   };
 
+  const handleRequestJoin = (): void => {
+    scrollAndFocusJoinTarget(joinActionsRef.current);
+  };
+  const invitesLeft = me?.invitesLeft ?? 0;
+
   return (
     <div className="wall-app">
       <Header
         route={route}
         signedIn={isAuthenticated}
         displayName={displayName}
+        invitesLeft={invitesLeft}
+        invitesOpen={invitesOpen}
+        onInvitesOpenChange={setInvitesOpen}
+        onInvitesLeftChange={handleInvitesLeftChange}
         signingIn={signingIn}
         onSignIn={() => void handleSignIn()}
       />
@@ -435,6 +530,12 @@ export default function App() {
           <JoinPage
             code={location.inviteCode}
             me={me}
+            signInError={signInError}
+            signInNotice={signInNotice}
+            onClearSignInError={() => {
+              setSignInError(null);
+              setSignInNotice(null);
+            }}
             onJoined={handleJoined}
             onReplaceCode={handleReplaceJoinCode}
             onGoToWall={handleNavigateToWall}
@@ -453,6 +554,7 @@ export default function App() {
                 </div>
               ) : null}
               <MePage
+                displayName={me?.displayName ?? null}
                 signingOut={signingOut}
                 signOutError={signOutError}
                 onSignOut={() => void handleSignOut()}
@@ -498,12 +600,12 @@ export default function App() {
                 Anyone can read the wall. To ask or answer you need an invite from a member, so every
                 voice here belongs to a real person someone vouched for.
               </p>
-              <div className="sketch-hero-actions animate-editorial-up stagger-4">
+              <div className="sketch-hero-actions animate-editorial-up stagger-4" ref={joinActionsRef}>
                 <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={signingIn}>
                   <KeyRound className="button-icon" aria-hidden="true" />
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                 </button>
-                <CodeEntry onNavigate={handleNavigateToJoin} />
+                <CodeEntry id="invite-code-input" onNavigate={handleNavigateToJoin} />
                 <div className="recovery-link-row">
                   <button
                     type="button"
@@ -542,22 +644,7 @@ export default function App() {
               </div>
             </SketchHero>
           ) : null}
-          <div className="wall-column">
-            {!showHero ? (
-            <section className="wall-intro">
-              <p className="wall-kicker animate-editorial-up stagger-1">
-                Written by people. Read by people.
-              </p>
-              <h1 className="wall-headline animate-editorial-up stagger-2">
-                Ask the table something—<em>and hear real people answer.</em>
-              </h1>
-              <p className="wall-lede animate-editorial-up stagger-3">
-                Every prompt and answer here is typed or spoken by a person. Read each other’s words, post
-                under your name or anonymously, and take your time.
-              </p>
-            </section>
-            ) : null}
-
+          <div className={signedIn ? 'wall-column is-signed-in' : 'wall-column'}>
             {meError ? (
               <div className="state-note state-error" role="alert">
                 <p>Could not load your session. {meError}</p>
@@ -581,13 +668,51 @@ export default function App() {
               />
             ) : null}
 
+            {signedIn && showWelcome ? (
+              <WelcomeStrip
+                displayName={displayName}
+                invitesLeft={invitesLeft}
+                hasPrompts={prompts.length > 0}
+                onAnswerQuestion={handleJumpToFirstAnswer}
+                onShareInvite={() => setInvitesOpen(true)}
+                onDismiss={handleDismissWelcome}
+              />
+            ) : null}
+
             {showMemberUI ? (
               <Composer
                 onPosted={handlePromptPosted}
                 sessionExpired={sessionExpired}
                 onReauth={handleReauth}
+                expandSignal={composerExpandSignal}
               />
             ) : null}
+
+            <div className="wall-sort-bar">
+              <div className="wall-sort-tabs" role="tablist" aria-label="Sort prompts">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sort === 'activity'}
+                  className={sort === 'activity' ? 'wall-sort-tab is-active' : 'wall-sort-tab'}
+                  onClick={() => handleSortChange('activity')}
+                >
+                  Recent activity
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sort === 'newest'}
+                  className={sort === 'newest' ? 'wall-sort-tab is-active' : 'wall-sort-tab'}
+                  onClick={() => handleSortChange('newest')}
+                >
+                  Newest prompts
+                </button>
+              </div>
+              <p className="wall-sort-caption">
+                {sort === 'activity' ? 'Ordered by latest human answer' : 'Ordered by newest prompt'}
+              </p>
+            </div>
 
             {feedStatus === 'loading' ? (
               <div className="state-note" role="status">
@@ -641,11 +766,12 @@ export default function App() {
                     onReauth={handleReauth}
                     onAnswerPosted={handleAnswerPosted}
                     onHidden={handleItemHidden}
+                    onRequestJoin={showHero ? handleRequestJoin : undefined}
                   />
                 ))
               : null}
 
-            {feedStatus === 'ready' && nextBefore !== null ? (
+            {feedStatus === 'ready' && hasOlderPage ? (
               <div className="older-row">
                 <button
                   type="button"
@@ -661,6 +787,42 @@ export default function App() {
                   </p>
                 ) : null}
               </div>
+            ) : null}
+
+            {showHero && feedStatus === 'ready' ? (
+              <section className="box join-card" aria-labelledby="wall-join-heading">
+                <h2 className="box-head" id="wall-join-heading">
+                  Join the table
+                </h2>
+                <div className="box-body">
+                  <p className="help-text">
+                    Have an invite from a member, or already have a passkey? Sign in to ask a
+                    question or answer any prompt.
+                  </p>
+                  <div className="join-card-actions">
+                    <button
+                      type="button"
+                      className="button-primary"
+                      onClick={() => void handleSignIn()}
+                      disabled={signingIn}
+                    >
+                      <KeyRound className="button-icon" aria-hidden="true" />
+                      {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
+                    </button>
+                    <CodeEntry onNavigate={handleNavigateToJoin} />
+                    {signInNotice ? (
+                      <p className="form-note" role="status">
+                        {signInNotice}
+                      </p>
+                    ) : null}
+                    {signInError ? (
+                      <p className="form-error" role="alert">
+                        {signInError}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              </section>
             ) : null}
           </div>
           </>

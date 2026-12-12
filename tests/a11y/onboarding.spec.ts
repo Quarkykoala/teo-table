@@ -160,7 +160,7 @@ for (const viewport of VIEWPORTS) {
       expect(fontSize).toBe('16px');
 
       // 4. Touch targets >= 44x44px for header Sign in and form submit buttons.
-      for (const selector of ['.wall-signin', '.sketch-hero-actions .button-primary', '.code-entry button[type="submit"]']) {
+      for (const selector of ['.wall-signin', '.sketch-hero-actions .button-primary', '.sketch-hero-actions .code-entry button[type="submit"]']) {
         const box = await page.locator(selector).boundingBox();
         expect(box, `Bounding box for ${selector}`).not.toBeNull();
         expect(box!.height, `${selector} height`).toBeGreaterThanOrEqual(44);
@@ -181,7 +181,7 @@ for (const viewport of VIEWPORTS) {
       await expect(input).toHaveAttribute('required', '');
       await expect(input).toHaveAttribute('aria-required', 'true');
 
-      await page.locator('.code-entry button[type="submit"]').click();
+      await page.locator('.sketch-hero-actions .code-entry button[type="submit"]').click();
 
       const errorAlert = page.locator('#invite-code-input-error[role="alert"]');
       await expect(errorAlert).toBeVisible();

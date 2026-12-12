@@ -19,10 +19,17 @@ interface ComposerProps {
   onPosted: (prompt: WallPrompt | null) => void;
   sessionExpired: boolean;
   onReauth: () => Promise<boolean>;
+  expandSignal?: number;
 }
 
-export function Composer({ onPosted, sessionExpired, onReauth }: ComposerProps) {
+export function Composer({
+  onPosted,
+  sessionExpired,
+  onReauth,
+  expandSignal = 0,
+}: ComposerProps) {
   const [initialDraft] = useState(() => loadDraft(COMPOSER_DRAFT_ID));
+  const [expanded, setExpanded] = useState(() => initialDraft !== null);
   const [text, setText] = useState(() => initialDraft?.text ?? '');
   const [anonymous, setAnonymous] = useState(() => initialDraft?.anonymous ?? false);
   const [draftStatus, setDraftStatus] = useState<DraftStatus>(() =>
@@ -35,6 +42,19 @@ export function Composer({ onPosted, sessionExpired, onReauth }: ComposerProps) 
   const [reauthError, setReauthError] = useState<string | null>(null);
   const tracker = useComposeStats(initialDraft);
   const pendingStatsRef = useRef<ComposeStats | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (expandSignal > 0) {
+      setExpanded(true);
+    }
+  }, [expandSignal]);
+
+  useEffect(() => {
+    if (expanded) {
+      textareaRef.current?.focus();
+    }
+  }, [expanded]);
 
   useEffect(() => {
     if (text.length === 0) {
@@ -54,6 +74,15 @@ export function Composer({ onPosted, sessionExpired, onReauth }: ComposerProps) 
       setReauthError(null);
     }
   }, [sessionExpired, needsReauth]);
+
+  const handleExpand = (): void => {
+    setExpanded(true);
+  };
+
+  const handleCollapse = (): void => {
+    setExpanded(false);
+    setError(null);
+  };
 
   const handleChange = (value: string): void => {
     setText(value);
@@ -100,6 +129,7 @@ export function Composer({ onPosted, sessionExpired, onReauth }: ComposerProps) 
       pendingStatsRef.current = null;
       tracker.reset();
       clearDraft(COMPOSER_DRAFT_ID);
+      setExpanded(false);
       onPosted(created);
     } catch (err) {
       if (isUnauthorizedError(err)) {
@@ -145,11 +175,37 @@ export function Composer({ onPosted, sessionExpired, onReauth }: ComposerProps) 
         ? 'Draft saved in this tab'
         : null;
 
+  if (!expanded) {
+    return (
+      <section className="box composer-collapsed" aria-label="Ask the wall something">
+        <button
+          type="button"
+          className="composer-collapsed-trigger"
+          onClick={handleExpand}
+          onFocus={handleExpand}
+        >
+          <span className="composer-collapsed-label">Ask the wall something…</span>
+          <span className="composer-collapsed-btn">Write a prompt</span>
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section className="box" aria-labelledby="composer-heading">
-      <h2 className="box-head" id="composer-heading">
-        Ask the wall something…
-      </h2>
+      <div className="composer-expanded-head">
+        <h2 className="box-head" id="composer-heading">
+          Ask the wall something…
+        </h2>
+        <button
+          type="button"
+          className="link-button composer-cancel-btn"
+          onClick={handleCollapse}
+          disabled={submitting}
+        >
+          Cancel
+        </button>
+      </div>
       <form className="box-body" onSubmit={handleSubmit} noValidate>
         <HumanTextarea
           id="composer-text"
@@ -164,6 +220,7 @@ export function Composer({ onPosted, sessionExpired, onReauth }: ComposerProps) 
           draftNote={draftNote}
           disabled={submitting || retrying}
           tracker={tracker}
+          textareaRef={textareaRef}
         />
         <div className="form-row">
           <label className="checkbox-label" htmlFor="composer-anonymous">

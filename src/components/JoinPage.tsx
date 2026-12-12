@@ -25,12 +25,24 @@ type Status = 'checking' | 'valid' | 'invalid' | 'error';
 interface JoinPageProps {
   code: string | null;
   me: WallUser | null;
+  signInError?: string | null;
+  signInNotice?: string | null;
+  onClearSignInError?: () => void;
   onJoined: (user: WallUser) => void;
   onReplaceCode: (code: string) => void;
   onGoToWall?: () => void;
 }
 
-export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: JoinPageProps) {
+export function JoinPage({
+  code,
+  me,
+  signInError = null,
+  signInNotice = null,
+  onClearSignInError,
+  onJoined,
+  onReplaceCode,
+  onGoToWall,
+}: JoinPageProps) {
   const [status, setStatus] = useState<Status>(code ? 'checking' : 'invalid');
   const [invite, setInvite] = useState<InviteLookup | null>(null);
   const [name, setName] = useState('');
@@ -116,6 +128,7 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    onClearSignInError?.();
     if (!code) {
       setStatus('invalid');
       return;
@@ -236,6 +249,18 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
         TwoTable is a wall of questions answered by real people. Members get in by invitation, so
         everyone here was vouched for by someone.
       </p>
+
+      {signInNotice ? (
+        <p className="form-note" role="status">
+          {signInNotice}
+        </p>
+      ) : null}
+
+      {signInError ? (
+        <p className="form-error" role="alert">
+          {signInError}
+        </p>
+      ) : null}
 
       {status === 'checking' ? (
         <div className="state-note" role="status">
@@ -395,6 +420,9 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
                 setName(nextName);
                 if (error) {
                   setError(null);
+                }
+                if (signInError || signInNotice) {
+                  onClearSignInError?.();
                 }
                 if (notice) {
                   setNotice(null);
