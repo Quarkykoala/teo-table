@@ -62,7 +62,16 @@ import {
   suppressWaitlistByToken,
   type SuppressionReason,
 } from './waitlist.ts';
-import { createAnswer, createPrompt, getPromptById, listOwnPosts, listWall, reportItem } from './wall.ts';
+import {
+  createAnswer,
+  createPrompt,
+  deleteOwnAnswer,
+  deleteOwnPrompt,
+  getPromptById,
+  listOwnPosts,
+  listWall,
+  reportItem,
+} from './wall.ts';
 
 export const SESSION_COOKIE = 'tt_session';
 /** The pre-launch cookie identity. Only read, so its posts can move to a new passkey account. */
@@ -1184,6 +1193,29 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     res.status(201).json({ answer });
+  });
+
+  // Members can delete only their own posts. Someone else's id answers 404, same as a missing
+  // one, so the routes never confirm who wrote what (anonymous posts stay anonymous).
+  app.delete('/api/prompts/:id', requireMember, guardWrites, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const promptId = validatePromptId(req.params.id);
+    const result = promptId.ok ? deleteOwnPrompt(db, userId, promptId.value) : null;
+    if (!result) {
+      res.status(404).json({ error: 'Prompt not found.' });
+      return;
+    }
+    res.json({ deleted: true, answersRemoved: result.answersRemoved });
+  });
+
+  app.delete('/api/answers/:id', requireMember, guardWrites, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const answerId = validateItemId(req.params.id);
+    if (!answerId.ok || !deleteOwnAnswer(db, userId, answerId.value)) {
+      res.status(404).json({ error: 'Answer not found.' });
+      return;
+    }
+    res.json({ deleted: true });
   });
 
   app.post('/api/reports', requireMember, guardWrites, guardReports, (req: Request, res: Response) => {
