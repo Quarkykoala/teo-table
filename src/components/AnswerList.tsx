@@ -8,11 +8,19 @@ interface AnswerListProps {
   answers: WallAnswer[];
   /** Readers see answers; only members can report them. */
   signedIn: boolean;
+  sessionExpired: boolean;
+  onReauth: () => Promise<boolean>;
   /** Called when a report hides an answer (or its prompt), so the wall can refresh. */
   onHidden: () => void;
 }
 
-export function AnswerList({ answers, signedIn, onHidden }: AnswerListProps) {
+export function AnswerList({
+  answers,
+  signedIn,
+  sessionExpired,
+  onReauth,
+  onHidden,
+}: AnswerListProps) {
   if (answers.length === 0) {
     return null;
   }
@@ -35,7 +43,13 @@ export function AnswerList({ answers, signedIn, onHidden }: AnswerListProps) {
           <p className="answer-text">{answer.text}</p>
           {signedIn ? (
             <div className="answer-foot">
-              <ReportLink itemType="answer" itemId={answer.id} onHidden={onHidden} />
+              <ReportLink
+                itemType="answer"
+                itemId={answer.id}
+                onHidden={onHidden}
+                sessionExpired={sessionExpired}
+                onReauth={onReauth}
+              />
             </div>
           ) : null}
         </li>
