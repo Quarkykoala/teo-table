@@ -19,6 +19,7 @@ interface PromptPageProps {
   signingIn: boolean;
   signInError: string | null;
   onSignIn: () => void;
+  onNavigateToJoin: (code: string) => void;
   onBackToWall: () => void;
   onAnswerPosted?: (promptId: number, answer: WallAnswer | null) => void;
 }
@@ -40,6 +41,7 @@ export function PromptPage({
   signingIn,
   signInError,
   onSignIn,
+  onNavigateToJoin,
   onBackToWall,
   onAnswerPosted,
 }: PromptPageProps) {
@@ -175,7 +177,7 @@ export function PromptPage({
                     <KeyRound className="button-icon" aria-hidden="true" />
                     {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                   </button>
-                  <CodeEntry />
+                  <CodeEntry onNavigate={onNavigateToJoin} />
                 </div>
                 {signInError ? (
                   <p className="form-error" role="alert">

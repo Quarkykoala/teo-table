@@ -17,6 +17,7 @@ import { WaitlistForm } from './components/WaitlistForm';
 import { KeyRound } from 'lucide-react';
 import { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
+import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 import { parseLocation, type WallLocation } from './utils/location';
 
 const WALL_PAGE_SIZE = 20;
@@ -58,6 +59,7 @@ export default function App() {
   const [location, setLocation] = useState<WallLocation>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [likelySignedIn] = useState<boolean>(() => readSessionHint());
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
   const [showRecovery, setShowRecovery] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -129,6 +131,7 @@ export default function App() {
       if (sessionRequestRef.current !== requestId) {
         return;
       }
+      writeSessionHint(user.signedIn === true);
       setMe(user);
       setMeError(null);
       setSessionStatus('ready');
@@ -222,10 +225,10 @@ export default function App() {
   // My posts is for members; a reader who lands there is redirected to the wall once session resolves.
   const route: WallRoute =
     location.route === 'me' && sessionStatus === 'ready' && !signedIn ? 'wall' : location.route;
-  const showReaderHero =
-    (sessionStatus === 'ready' && !signedIn) ||
+  const showHero =
     sessionStatus === 'error' ||
-    (sessionStatus === 'loading' && meError !== null);
+    (sessionStatus === 'loading' && meError !== null) ||
+    shouldShowHero(me, likelySignedIn);
 
   useEffect(() => {
     if (location.route === 'me' && sessionStatus === 'ready' && !signedIn) {
@@ -252,6 +255,7 @@ export default function App() {
   };
 
   const handleSignedIn = (user: WallUser): void => {
+    writeSessionHint(user.signedIn === true);
     sessionRequestRef.current += 1;
     setMe(user);
     setMeError(null);
@@ -296,6 +300,23 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
+  const handleNavigateToJoin = (code: string): void => {
+    window.history.pushState(null, '', `/join/${encodeURIComponent(code)}`);
+    setLocation({ route: 'join', inviteCode: code });
+    window.scrollTo(0, 0);
+  };
+
+  const handleReplaceJoinCode = (code: string): void => {
+    window.history.replaceState(null, '', `/join/${encodeURIComponent(code)}`);
+    setLocation({ route: 'join', inviteCode: code });
+  };
+
+  const handleNavigateToWall = (): void => {
+    window.history.pushState(null, '', '/#/');
+    setLocation({ route: 'wall', inviteCode: null });
+    window.scrollTo(0, 0);
+  };
+
   const handleSignOut = async (): Promise<void> => {
     if (signingOut) {
       return;
@@ -305,6 +326,7 @@ export default function App() {
     try {
       const outcome = await executeSignOut({ signOut, getMe });
       if (outcome.signedOut) {
+        writeSessionHint(outcome.user.signedIn === true);
         sessionRequestRef.current += 1;
         setMe(outcome.user);
         setMeError(null);
@@ -332,7 +354,13 @@ export default function App() {
 
       <main className="wall-main">
         {route === 'join' ? (
-          <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
+          <JoinPage
+            code={location.inviteCode}
+            me={me}
+            onJoined={handleJoined}
+            onReplaceCode={handleReplaceJoinCode}
+            onGoToWall={handleNavigateToWall}
+          />
         ) : route === 'prompt' ? (
           <>
             {signedIn && me && !me.displayName && !nameSkipped ? (
@@ -351,6 +379,7 @@ export default function App() {
               signingIn={signingIn}
               signInError={signInError}
               onSignIn={() => void handleSignIn()}
+              onNavigateToJoin={handleNavigateToJoin}
               onBackToWall={navigateToWall}
               onAnswerPosted={handleAnswerPosted}
             />
@@ -402,7 +431,7 @@ export default function App() {
           )
         ) : (
           <>
-          {showReaderHero ? (
+          {showHero ? (
             <SketchHero labelledBy="reader-heading">
               <p className="wall-kicker animate-editorial-up stagger-1">Written by people. Read by people.</p>
               <h1 className="wall-headline animate-editorial-up stagger-2" id="reader-heading">
@@ -417,7 +446,7 @@ export default function App() {
                   <KeyRound className="button-icon" aria-hidden="true" />
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                 </button>
-                <CodeEntry />
+                <CodeEntry onNavigate={handleNavigateToJoin} />
                 <div className="recovery-link-row">
                   <button
                     type="button"
@@ -457,7 +486,7 @@ export default function App() {
             </SketchHero>
           ) : null}
           <div className="wall-column">
-            {!showReaderHero ? (
+            {!showHero ? (
             <section className="wall-intro">
               <p className="wall-kicker animate-editorial-up stagger-1">
                 Written by people. Read by people.

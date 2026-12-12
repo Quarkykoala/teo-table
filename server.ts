@@ -5,9 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureStartupInvites, parseInviteCount, startSessionPurgeSchedule } from './src/server/accounts.ts';
 import { createApp } from './src/server/app.ts';
-import { createDatabase, migrate, seedIfEmpty } from './src/server/db.ts';
+import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
 import { buildDefaultMeta, injectHtmlMeta, renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
+import { createShutdownHandler } from './src/server/shutdown.ts';
 import { isUriError, sendInvalidUrlResponse } from './src/server/uriErrors.ts';
 import {
   dispatchWaitlistDrip,
@@ -32,7 +33,6 @@ async function startServer(): Promise<void> {
   }
 
   const db = createDatabase(DATABASE_PATH);
-  migrate(db);
   const sessionPurge = startSessionPurgeSchedule(db);
   seedIfEmpty(db);
 
@@ -171,19 +171,14 @@ async function startServer(): Promise<void> {
     console.log(`TwoTable listening on http://localhost:${PORT} (${IS_DEV ? 'development' : 'production'})`);
   });
 
+  const shutdownHandler = createShutdownHandler({ server, db });
   const shutdown = (signal: string): void => {
-    console.log(`${signal} received, closing.`);
     sessionPurge.stop();
     if (dripTimer) {
       clearInterval(dripTimer);
       dripTimer = null;
     }
-    server.close(() => {
-      db.close();
-      process.exit(0);
-    });
-    // Do not hang forever on keep-alive connections.
-    setTimeout(() => process.exit(0), 5000).unref();
+    shutdownHandler(signal);
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
