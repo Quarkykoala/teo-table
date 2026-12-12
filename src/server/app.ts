@@ -29,6 +29,7 @@ import {
 } from './rateLimit.ts';
 import { SEED_AUTHOR_ID } from './seed.ts';
 import { setDisplayName } from './users.ts';
+import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.ts';
 import {
   isPlainObject,
   parseBefore,
@@ -306,6 +307,8 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
     next();
   });
+
+  app.use(validateRawUrl);
 
   if (fixedRelyingParty && wwwAliasHost) {
     app.use((req: Request, res: Response, next: NextFunction) => {
@@ -850,7 +853,15 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.status(404).json({ error: 'Not found.' });
   });
 
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (isUriError(err)) {
+      sendInvalidUrlResponse(req, res);
+      return;
+    }
     const status = errorStatus(err);
     if (status >= 500) {
       console.error(err);

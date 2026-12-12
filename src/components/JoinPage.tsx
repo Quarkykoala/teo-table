@@ -14,13 +14,13 @@ const MAX_NAME_LENGTH = 40;
 type Status = 'checking' | 'valid' | 'invalid' | 'error';
 
 interface JoinPageProps {
-  code: string;
+  code: string | null;
   me: WallUser | null;
   onJoined: (user: WallUser) => void;
 }
 
 export function JoinPage({ code, me, onJoined }: JoinPageProps) {
-  const [status, setStatus] = useState<Status>('checking');
+  const [status, setStatus] = useState<Status>(code ? 'checking' : 'invalid');
   const [invite, setInvite] = useState<InviteLookup | null>(null);
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
@@ -28,6 +28,12 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
+    if (!code) {
+      setInvite(null);
+      setError(null);
+      setStatus('invalid');
+      return;
+    }
     let cancelled = false;
     setStatus('checking');
     setError(null);
@@ -58,6 +64,10 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (!code) {
+      setStatus('invalid');
+      return;
+    }
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError('Type the name people will see.');
