@@ -1011,12 +1011,78 @@
   font-size: 13px;
 }
 
+.join-recovery {
+  background: #fff;
+  padding: 1.5rem;
+}
+
+.join-recovery-alert {
+  margin: 0;
+  font-size: 14px;
+  font-style: italic;
+  line-height: 1.6;
+  color: var(--color-terracotta-dark);
+  text-align: left;
+}
+
+.join-recovery-divider {
+  margin: 1rem 0;
+  border: 0;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.join-recovery-form {
+  margin: 0;
+}
+
+.join-recovery-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+@media (min-width: 480px) {
+  .join-recovery-row {
+    flex-direction: row;
+    align-items: stretch;
+  }
+}
+
+.join-recovery-row .wall-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.625rem 0.875rem;
+  font-size: 16px;
+}
+
+.join-recovery-row .button-primary {
+  flex-shrink: 0;
+  padding: 0.625rem 1.25rem;
+}
+
+.join-recovery-foot {
+  margin-top: 1rem;
+}
+
+.join-recovery-link {
+  font-size: 13px;
+  color: var(--color-ink-subtle);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--color-hairline);
+  transition: color 150ms, text-decoration-color 150ms;
+}
+
+.join-recovery-link:hover {
+  color: var(--color-ink);
+  text-decoration-color: var(--color-ink);
+}
+
 @media (max-width: 639px) {
   .join-actions .button-primary {
     width: 100%;
   }
 }
-
 .invite-list {
   margin: 0 0 1rem;
   padding: 0;
@@ -1546,7 +1612,7 @@
     width: 100%;
     height: auto;
     max-height: 30rem;
-    aspect-ratio: 4 / 3;
+    aspect-ratio: 1447 / 1087;
     object-position: 72% 60%;
     -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 28%);
     mask-image: linear-gradient(180deg, transparent 0%, #000 28%);
@@ -1776,4 +1842,73 @@
 
 .passkey-disclosure p {
   margin: 0;
+}
+
+/* My posts: delete your own prompt or answer, with an inline confirm step. */
+.me-delete-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.25rem;
+}
+
+.me-delete-trigger {
+  color: var(--color-terracotta-dark);
+}
+
+.me-delete-trigger:hover:not(:disabled) {
+  color: var(--color-terracotta-dark);
+  text-decoration: underline;
+}
+
+.me-delete-confirm {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.me-delete-question {
+  margin: 0 0 0.5rem;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.me-delete-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.me-delete-button {
+  min-height: 44px;
+  padding: 0 1.125rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-terracotta-dark);
+  color: var(--color-paper-card);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.me-delete-button:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.me-delete-button:focus-visible,
+.me-delete-trigger:focus-visible {
+  outline: 2px solid var(--color-ink-blue);
+  outline-offset: 2px;
+}
+
+/* Always rendered (live regions must exist before they change); only takes space when filled. */
+.me-delete-status:not(:empty) {
+  margin-bottom: 1rem;
+}
+
+.me-delete-status {
+  font-size: 14px;
+  color: var(--color-sage-dark);
 }

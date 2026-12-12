@@ -10,7 +10,7 @@ import { createApp } from './app.ts';
 import { createDatabase, migrate } from './db.ts';
 import { fakePasskeys, fakeResponse } from './fakePasskeys.ts';
 import { encodeWallCursor, parseCursor, parseSort } from './validation.ts';
-import { createAnswer, createPrompt, listWall } from './wall.ts';
+import { createAnswer, createPrompt, deleteOwnAnswer, listWall } from './wall.ts';
 
 describe('sort and cursor validation', () => {
   test('parseSort accepts activity, newest, or empty and rejects others', () => {
@@ -290,6 +290,29 @@ describe('activity sorting and composite cursor pagination', () => {
         server.close(() => resolve());
         server.closeAllConnections();
       });
+      db.close();
+    }
+  });
+
+  test('deleteOwnAnswer recomputes prompt last_activity_at', () => {
+    const db = createDatabase(':memory:');
+    try {
+      const now = 1_700_000_000_000;
+      db.prepare('INSERT INTO users (id, display_name, created_at) VALUES (?, ?, ?)').run('u1', 'Ada', now);
+      const p1 = createPrompt(db, { userId: 'u1', text: 'Older prompt', anonymous: false, composeMs: 1000, keystrokes: 10 }, now);
+      const p2 = createPrompt(db, { userId: 'u1', text: 'Newer prompt', anonymous: false, composeMs: 1000, keystrokes: 10 }, now + 10_000);
+      const ans = createAnswer(db, { userId: 'u1', promptId: p1.id, text: 'Bump answer', anonymous: false, composeMs: 1000, keystrokes: 10 }, now + 50_000);
+      assert.ok(ans);
+
+      // Before deletion, p1 is ranked first due to the answer.
+      assert.deepEqual(listWall(db, { sort: 'activity', limit: 10 }).prompts.map((p) => p.id), [p1.id, p2.id]);
+
+      // After deleting the answer, p1's last_activity_at reverts to its created_at, so p2 ranks first.
+      assert.equal(deleteOwnAnswer(db, 'u1', ans.id), true);
+      const afterDelete = listWall(db, { sort: 'activity', limit: 10 });
+      assert.deepEqual(afterDelete.prompts.map((p) => p.id), [p2.id, p1.id]);
+      assert.equal(afterDelete.prompts[1].lastActivityAt, p1.createdAt);
+    } finally {
       db.close();
     }
   });

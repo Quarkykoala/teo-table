@@ -304,6 +304,22 @@ export function createAnswer(
   };
 }
 
+function recomputePromptLastActivity(db: DatabaseSync, promptId: number): void {
+  db.prepare(
+    `UPDATE prompts
+     SET last_activity_at = MAX(
+       created_at,
+       COALESCE(
+         (SELECT MAX(a.created_at) FROM answers a
+          WHERE a.prompt_id = prompts.id
+            AND (SELECT COUNT(*) FROM reports r WHERE r.item_type = 'answer' AND r.item_id = a.id) < ?),
+         created_at
+       )
+     )
+     WHERE id = ?`,
+  ).run(HIDDEN_REPORT_THRESHOLD, promptId);
+}
+
 export function reportItem(
   db: DatabaseSync,
   input: ReportInput,
@@ -328,19 +344,7 @@ export function reportItem(
       .prepare('SELECT prompt_id FROM answers WHERE id = ?')
       .get(input.itemId) as unknown as { prompt_id: number } | undefined;
     if (answerRow) {
-      db.prepare(
-        `UPDATE prompts
-         SET last_activity_at = MAX(
-           created_at,
-           COALESCE(
-             (SELECT MAX(a.created_at) FROM answers a
-              WHERE a.prompt_id = prompts.id
-                AND (SELECT COUNT(*) FROM reports r WHERE r.item_type = 'answer' AND r.item_id = a.id) < ?),
-             created_at
-           )
-         )
-         WHERE id = ?`,
-      ).run(HIDDEN_REPORT_THRESHOLD, answerRow.prompt_id);
+      recomputePromptLastActivity(db, answerRow.prompt_id);
     }
   }
   return { hidden, reportCount };
@@ -383,4 +387,63 @@ export function listOwnPosts(db: DatabaseSync, userId: string): MePosts {
   }));
 
   return { prompts, answers };
+}
+
+/**
+ * Deletes the member's own answer, and any reports against it. Returns false when the answer
+ * does not exist or belongs to someone else, so callers can answer 404 either way.
+ */
+export function deleteOwnAnswer(db: DatabaseSync, userId: string, answerId: number): boolean {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = db
+      .prepare('SELECT prompt_id FROM answers WHERE id = ? AND user_id = ?')
+      .get(answerId, userId) as unknown as { prompt_id: number } | undefined;
+    if (!existing) {
+      db.exec('ROLLBACK');
+      return false;
+    }
+    db.prepare('DELETE FROM answers WHERE id = ? AND user_id = ?').run(answerId, userId);
+    db.prepare("DELETE FROM reports WHERE item_type = 'answer' AND item_id = ?").run(answerId);
+    recomputePromptLastActivity(db, existing.prompt_id);
+    db.exec('COMMIT');
+    return true;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+/**
+ * Deletes the member's own prompt together with every answer under it (including other
+ * members' answers, which have nothing to answer once the prompt is gone) and all reports
+ * against them. Returns the number of answers removed, or null when the prompt does not
+ * exist or belongs to someone else.
+ */
+export function deleteOwnPrompt(
+  db: DatabaseSync,
+  userId: string,
+  promptId: number,
+): { answersRemoved: number } | null {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const owned = db.prepare('SELECT 1 AS found FROM prompts WHERE id = ? AND user_id = ?').get(promptId, userId);
+    if (!owned) {
+      db.exec('ROLLBACK');
+      return null;
+    }
+    db.prepare(
+      `DELETE FROM reports
+        WHERE item_type = 'answer'
+          AND item_id IN (SELECT id FROM answers WHERE prompt_id = ?)`,
+    ).run(promptId);
+    const answers = db.prepare('DELETE FROM answers WHERE prompt_id = ?').run(promptId);
+    db.prepare("DELETE FROM reports WHERE item_type = 'prompt' AND item_id = ?").run(promptId);
+    db.prepare('DELETE FROM prompts WHERE id = ?').run(promptId);
+    db.exec('COMMIT');
+    return { answersRemoved: Number(answers.changes) };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
