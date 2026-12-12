@@ -128,6 +128,11 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    setSignInError(null);
+    setSignInNotice(null);
+  }, [location.route, location.inviteCode]);
+
   const loadSession = useCallback(async (): Promise<void> => {
     const requestId = ++sessionRequestRef.current;
     setSessionStatus('loading');
@@ -295,10 +300,6 @@ export default function App() {
     setSigningIn(true);
     setSignInError(null);
     setSignInNotice(null);
-    if (location.route !== 'wall') {
-      goToWall();
-      setLocation({ route: 'wall', inviteCode: null });
-    }
     try {
       handleSignedIn(await signInWithPasskey());
     } catch (err) {
@@ -385,6 +386,12 @@ export default function App() {
           <JoinPage
             code={location.inviteCode}
             me={me}
+            signInError={signInError}
+            signInNotice={signInNotice}
+            onClearSignInError={() => {
+              setSignInError(null);
+              setSignInNotice(null);
+            }}
             onJoined={handleJoined}
             onReplaceCode={handleReplaceJoinCode}
             onGoToWall={handleNavigateToWall}
