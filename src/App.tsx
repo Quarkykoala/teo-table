@@ -348,6 +348,7 @@ export default function App() {
                 </div>
               ) : null}
               <MePage
+                displayName={me?.displayName ?? null}
                 signingOut={signingOut}
                 signOutError={signOutError}
                 onSignOut={() => void handleSignOut()}
