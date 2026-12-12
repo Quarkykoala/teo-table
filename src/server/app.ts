@@ -54,7 +54,9 @@ import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.
 import {
   isPlainObject,
   parseBefore,
+  parseCursor,
   parseLimit,
+  parseSort,
   validateDisplayName,
   validateItemId,
   validateItemType,
@@ -1159,12 +1161,27 @@ export function createApp(options: CreateAppOptions): express.Express {
   // ---------- the wall ----------
 
   app.get('/api/wall', (req: Request, res: Response) => {
+    const sort = parseSort(req.query.sort);
+    if (!sort.ok) {
+      res.status(400).json({ error: sort.error });
+      return;
+    }
+    const cursor = parseCursor(req.query.cursor);
+    if (!cursor.ok) {
+      res.status(400).json({ error: cursor.error });
+      return;
+    }
     const before = parseBefore(req.query.before);
     if (!before.ok) {
       res.status(400).json({ error: before.error });
       return;
     }
-    const page: WallPage = listWall(db, { before: before.value, limit: parseLimit(req.query.limit) });
+    const page: WallPage = listWall(db, {
+      sort: sort.value,
+      cursor: cursor.value,
+      before: before.value,
+      limit: parseLimit(req.query.limit),
+    });
     res.json(page);
   });
 

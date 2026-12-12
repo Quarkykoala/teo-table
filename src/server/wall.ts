@@ -9,8 +9,10 @@ import type {
   WallAnswer,
   WallPage,
   WallPrompt,
+  WallSort,
 } from '../types.ts';
 import { authorName, getDisplayName } from './users.ts';
+import { encodeWallCursor, type WallCursor } from './validation.ts';
 
 export const HIDDEN_REPORT_THRESHOLD = 3;
 
@@ -23,6 +25,7 @@ interface PromptRow {
   spoken_ms: number;
   spoken_chars: number;
   created_at: number;
+  last_activity_at: number;
   display_name: string | null;
   report_count: number;
 }
@@ -56,6 +59,8 @@ interface OwnAnswerRow {
 }
 
 export interface WallQuery {
+  sort?: WallSort;
+  cursor?: WallCursor;
   before?: number;
   limit: number;
 }
@@ -76,7 +81,7 @@ export interface ReportInput {
 }
 
 const PROMPT_SELECT = `
-  SELECT p.id, p.text, p.anonymous, p.compose_ms, p.keystrokes, p.spoken_ms, p.spoken_chars, p.created_at,
+  SELECT p.id, p.text, p.anonymous, p.compose_ms, p.keystrokes, p.spoken_ms, p.spoken_chars, p.created_at, p.last_activity_at,
          u.display_name,
          (SELECT COUNT(*) FROM reports r WHERE r.item_type = 'prompt' AND r.item_id = p.id) AS report_count
   FROM prompts p
@@ -138,12 +143,14 @@ function selectAnswers(db: DatabaseSync, promptId: number, viewerId?: string): W
 
 function toWallPrompt(db: DatabaseSync, row: PromptRow, viewerId?: string): WallPrompt {
   const answers = selectAnswers(db, row.id, viewerId);
+  const lastActivityMs = row.last_activity_at > 0 ? row.last_activity_at : row.created_at;
   return {
     id: row.id,
     author: authorName(row.anonymous === 1, row.display_name),
     anonymous: row.anonymous === 1,
     text: row.text,
     createdAt: new Date(row.created_at).toISOString(),
+    lastActivityAt: new Date(lastActivityMs).toISOString(),
     composeMs: row.compose_ms,
     keystrokes: row.keystrokes,
     spokenMs: row.spoken_ms,
@@ -166,25 +173,48 @@ function hasOlderPrompts(db: DatabaseSync, beforeId: number): boolean {
 }
 
 export function listWall(db: DatabaseSync, query: WallQuery): WallPage {
+  const effectiveSort: WallSort = query.sort ?? (query.before !== undefined ? 'newest' : 'activity');
   const params: number[] = [HIDDEN_REPORT_THRESHOLD];
   let sql = `${PROMPT_SELECT}
     WHERE (SELECT COUNT(*) FROM reports r WHERE r.item_type = 'prompt' AND r.item_id = p.id) < ?`;
-  if (query.before !== undefined) {
-    sql += ' AND p.id < ?';
-    params.push(query.before);
+
+  if (effectiveSort === 'newest') {
+    const beforeId = query.before ?? query.cursor?.id;
+    if (beforeId !== undefined) {
+      sql += ' AND p.id < ?';
+      params.push(beforeId);
+    }
+    sql += ' ORDER BY p.id DESC LIMIT ?';
+  } else {
+    if (query.cursor !== undefined) {
+      sql += ' AND (p.last_activity_at, p.id) < (?, ?)';
+      params.push(query.cursor.lastActivityAt, query.cursor.id);
+    }
+    sql += ' ORDER BY p.last_activity_at DESC, p.id DESC LIMIT ?';
   }
-  sql += ' ORDER BY p.id DESC LIMIT ?';
-  params.push(query.limit);
+  params.push(query.limit + 1);
 
   const rows = db.prepare(sql).all(...params) as unknown as PromptRow[];
-  const prompts = rows.map((row) => toWallPrompt(db, row));
-  const lastPrompt = prompts.length > 0 ? prompts[prompts.length - 1] : undefined;
+  const hasMore = rows.length > query.limit;
+  const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
+  const prompts = pageRows.map((row) => toWallPrompt(db, row));
+  const lastRow = pageRows.length > 0 ? pageRows[pageRows.length - 1] : undefined;
+  const lastActivityMs = lastRow
+    ? lastRow.last_activity_at > 0
+      ? lastRow.last_activity_at
+      : lastRow.created_at
+    : 0;
+
+  const nextCursor =
+    hasMore && lastRow ? encodeWallCursor(lastActivityMs, lastRow.id) : null;
   const nextBefore =
-    prompts.length === query.limit && lastPrompt && hasOlderPrompts(db, lastPrompt.id)
-      ? lastPrompt.id
+    hasMore && lastRow
+      ? effectiveSort === 'newest' || hasOlderPrompts(db, lastRow.id)
+        ? lastRow.id
+        : null
       : null;
 
-  return { prompts, nextBefore };
+  return { prompts, nextBefore, nextCursor };
 }
 
 export function isPromptHidden(db: DatabaseSync, promptId: number): boolean {
@@ -198,8 +228,8 @@ export function createPrompt(
 ): WallPrompt {
   const result = db
     .prepare(
-      `INSERT INTO prompts (user_id, text, anonymous, compose_ms, keystrokes, spoken_ms, spoken_chars, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO prompts (user_id, text, anonymous, compose_ms, keystrokes, spoken_ms, spoken_chars, created_at, last_activity_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.userId,
@@ -210,14 +240,17 @@ export function createPrompt(
       input.spokenMs ?? 0,
       input.spokenChars ?? 0,
       now,
+      now,
     );
 
+  const isoNow = new Date(now).toISOString();
   return {
     id: Number(result.lastInsertRowid),
     author: authorName(input.anonymous, getDisplayName(db, input.userId)),
     anonymous: input.anonymous,
     text: input.text,
-    createdAt: new Date(now).toISOString(),
+    createdAt: isoNow,
+    lastActivityAt: isoNow,
     composeMs: input.composeMs,
     keystrokes: input.keystrokes,
     spokenMs: input.spokenMs ?? 0,
@@ -254,6 +287,10 @@ export function createAnswer(
       now,
     );
 
+  db.prepare(
+    'UPDATE prompts SET last_activity_at = MAX(last_activity_at, ?) WHERE id = ?',
+  ).run(now, input.promptId);
+
   return {
     id: Number(result.lastInsertRowid),
     author: authorName(input.anonymous, getDisplayName(db, input.userId)),
@@ -265,6 +302,22 @@ export function createAnswer(
     spokenMs: input.spokenMs ?? 0,
     inputMethod: inputMethodOf(input.spokenChars ?? 0, input.text.length),
   };
+}
+
+function recomputePromptLastActivity(db: DatabaseSync, promptId: number): void {
+  db.prepare(
+    `UPDATE prompts
+     SET last_activity_at = MAX(
+       created_at,
+       COALESCE(
+         (SELECT MAX(a.created_at) FROM answers a
+          WHERE a.prompt_id = prompts.id
+            AND (SELECT COUNT(*) FROM reports r WHERE r.item_type = 'answer' AND r.item_id = a.id) < ?),
+         created_at
+       )
+     )
+     WHERE id = ?`,
+  ).run(HIDDEN_REPORT_THRESHOLD, promptId);
 }
 
 export function reportItem(
@@ -285,7 +338,16 @@ export function reportItem(
   ).run(input.itemType, input.itemId, input.userId, now);
 
   const reportCount = countReports(db, input.itemType, input.itemId);
-  return { hidden: reportCount >= HIDDEN_REPORT_THRESHOLD, reportCount };
+  const hidden = reportCount >= HIDDEN_REPORT_THRESHOLD;
+  if (hidden && input.itemType === 'answer') {
+    const answerRow = db
+      .prepare('SELECT prompt_id FROM answers WHERE id = ?')
+      .get(input.itemId) as unknown as { prompt_id: number } | undefined;
+    if (answerRow) {
+      recomputePromptLastActivity(db, answerRow.prompt_id);
+    }
+  }
+  return { hidden, reportCount };
 }
 
 export function listOwnPosts(db: DatabaseSync, userId: string): MePosts {
@@ -334,12 +396,16 @@ export function listOwnPosts(db: DatabaseSync, userId: string): MePosts {
 export function deleteOwnAnswer(db: DatabaseSync, userId: string, answerId: number): boolean {
   db.exec('BEGIN IMMEDIATE');
   try {
-    const result = db.prepare('DELETE FROM answers WHERE id = ? AND user_id = ?').run(answerId, userId);
-    if (Number(result.changes) === 0) {
+    const existing = db
+      .prepare('SELECT prompt_id FROM answers WHERE id = ? AND user_id = ?')
+      .get(answerId, userId) as unknown as { prompt_id: number } | undefined;
+    if (!existing) {
       db.exec('ROLLBACK');
       return false;
     }
+    db.prepare('DELETE FROM answers WHERE id = ? AND user_id = ?').run(answerId, userId);
     db.prepare("DELETE FROM reports WHERE item_type = 'answer' AND item_id = ?").run(answerId);
+    recomputePromptLastActivity(db, existing.prompt_id);
     db.exec('COMMIT');
     return true;
   } catch (error) {
