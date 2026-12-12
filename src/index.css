@@ -1039,6 +1039,250 @@
   margin: 2rem 0 1rem;
 }
 
+/* --- passkeys and recovery ----------------------------------------------- */
+
+.passkey-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.passkey-row {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.passkey-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.passkey-summary {
+  font-size: 13.5px;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.passkey-rename-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-ink-subtle);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 150ms, background-color 150ms;
+}
+
+.passkey-rename-trigger:hover {
+  color: var(--color-ink);
+  background: rgba(34, 49, 79, 0.06);
+}
+
+.passkey-rename-icon {
+  width: 0.8125rem;
+  height: 0.8125rem;
+}
+
+.passkey-row-actions {
+  flex-shrink: 0;
+}
+
+.passkey-active-badge {
+  font-size: 12px;
+  color: var(--color-ink-subtle);
+}
+
+.passkey-pill-button {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  justify-content: center;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--color-hairline);
+  border-radius: 999px;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms;
+}
+
+.passkey-pill-button:hover:not(:disabled) {
+  background: var(--color-paper-warm);
+  border-color: rgba(34, 49, 79, 0.3);
+}
+
+.passkey-pill-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.passkey-edit-form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.passkey-edit-input {
+  flex: 1 1 12rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 13.5px;
+}
+
+.passkey-cancel-btn {
+  min-height: 30px;
+  font-size: 12px;
+}
+
+.passkey-add-row {
+  padding: 1rem 0 1.25rem;
+}
+
+.button-ink-pill {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 1.05rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-ink);
+  color: var(--color-paper-card);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms, transform 150ms;
+}
+
+.button-ink-pill:hover:not(:disabled) {
+  background: #162332;
+  transform: translateY(-1px);
+}
+
+.button-ink-pill:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.recovery-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.recovery-strip-text {
+  font-size: 13.5px;
+  color: var(--color-ink-muted);
+}
+
+.recovery-link-row {
+  flex-basis: 100%;
+  margin-top: -0.25rem;
+}
+
+.recovery-link-button {
+  min-height: 32px;
+  padding: 0;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.recovery-code-field {
+  margin-top: 0.75rem;
+}
+
+.recovery-code-input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.recovery-step-copy {
+  margin-top: 0.875rem;
+}
+
+/* --- recovery codes modal ------------------------------------------------ */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(34, 49, 79, 0.45);
+  backdrop-filter: blur(4px);
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 30rem;
+  max-height: 90vh;
+  margin-bottom: 0;
+  overflow-y: auto;
+}
+
+.recovery-code-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0.875rem;
+  list-style: none;
+  border: 1px solid var(--color-hairline);
+  border-radius: 0.5rem;
+  background: var(--color-paper);
+}
+
+.recovery-code-item {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: var(--color-ink);
+  user-select: all;
+}
+
+.recovery-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.recovery-confirm-check {
+  width: 100%;
+  font-size: 13.5px;
+  color: var(--color-ink);
+}
+
 /* --- sketch hero: the blue-ink table drawing, before sign-in ------------- */
 
 .sketch-hero {
@@ -1369,4 +1613,183 @@
   .field-hint {
     display: none;
   }
+}
+
+/* --- passkey handoff for in-app browsers, cancelled-prompt notes (from #31) --- */
+
+.handoff-card {
+  border-radius: 1rem;
+}
+
+.handoff-subtitle {
+  margin: 0 0 1rem;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+
+.handoff-callout {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-hairline);
+  border-radius: 0.75rem;
+  background: rgba(239, 229, 207, 0.7);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-ink-muted);
+}
+
+.handoff-callout p {
+  margin: 0;
+}
+
+.handoff-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-hairline);
+  border-radius: 0.75rem;
+  background: rgba(247, 240, 225, 0.7);
+}
+
+.handoff-code-label {
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.handoff-code-value {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--color-ink);
+  user-select: all;
+}
+
+.handoff-copy-btn {
+  width: 100%;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1.25rem;
+  border-radius: 0.75rem;
+  font-size: 15px;
+}
+
+.handoff-steps {
+  margin: 0 0 1rem;
+  padding-left: 1.25rem;
+  list-style: decimal;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-ink-muted);
+}
+
+.handoff-steps li + li {
+  margin-top: 0.375rem;
+}
+
+.handoff-url-field {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.handoff-url-label {
+  display: block;
+  margin-bottom: 0.375rem;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-ink-subtle);
+}
+
+.handoff-url-input {
+  padding: 0.55rem 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-ink-muted);
+}
+
+.passkey-disclosure {
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--color-hairline);
+  border-radius: 0.625rem;
+  background: rgba(239, 229, 207, 0.55);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-ink-muted);
+}
+
+.passkey-disclosure p {
+  margin: 0;
+}
+
+/* My posts: delete your own prompt or answer, with an inline confirm step. */
+.me-delete-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.25rem;
+}
+
+.me-delete-trigger {
+  color: var(--color-terracotta-dark);
+}
+
+.me-delete-trigger:hover:not(:disabled) {
+  color: var(--color-terracotta-dark);
+  text-decoration: underline;
+}
+
+.me-delete-confirm {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.me-delete-question {
+  margin: 0 0 0.5rem;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.me-delete-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.me-delete-button {
+  min-height: 44px;
+  padding: 0 1.125rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-terracotta-dark);
+  color: var(--color-paper-card);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.me-delete-button:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.me-delete-button:focus-visible,
+.me-delete-trigger:focus-visible {
+  outline: 2px solid var(--color-ink-blue);
+  outline-offset: 2px;
+}
+
+/* Always rendered (live regions must exist before they change); only takes space when filled. */
+.me-delete-status:not(:empty) {
+  margin-bottom: 1rem;
+}
+
+.me-delete-status {
+  font-size: 14px;
+  color: var(--color-sage-dark);
 }

@@ -10,10 +10,11 @@ import { JoinPage } from './components/JoinPage';
 import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
+import { RecoveryFlow } from './components/RecoveryFlow';
 import { SketchHero } from './components/SketchHero';
 import { WaitlistForm } from './components/WaitlistForm';
 import { KeyRound } from 'lucide-react';
-import { PasskeyCancelled, signInWithPasskey } from './passkey';
+import { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
 import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 import { parseLocation, type WallLocation } from './utils/location';
@@ -58,6 +59,8 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
   const [likelySignedIn] = useState<boolean>(() => readSessionHint());
+  const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [showRecovery, setShowRecovery] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [me, setMe] = useState<WallUser | null>(null);
@@ -236,6 +239,7 @@ export default function App() {
     setMeError(null);
     setSessionStatus('ready');
     setSignInError(null);
+    setSignInNotice(null);
     setSignOutError(null);
     // Your own posts may now show as yours; refresh.
     void loadWall(false);
@@ -247,6 +251,7 @@ export default function App() {
     }
     setSigningIn(true);
     setSignInError(null);
+    setSignInNotice(null);
     if (location.route !== 'wall') {
       goToWall();
       setLocation({ route: 'wall', inviteCode: null });
@@ -254,7 +259,11 @@ export default function App() {
     try {
       handleSignedIn(await signInWithPasskey());
     } catch (err) {
-      setSignInError(err instanceof PasskeyCancelled ? null : errorMessage(err));
+      if (err instanceof PasskeyCancelled) {
+        setSignInNotice(PASSKEY_SIGNIN_CANCELLED_NOTE);
+      } else {
+        setSignInError(errorMessage(err));
+      }
     } finally {
       setSigningIn(false);
     }
@@ -367,12 +376,39 @@ export default function App() {
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                 </button>
                 <CodeEntry />
+                <div className="recovery-link-row">
+                  <button
+                    type="button"
+                    className="link-button recovery-link-button"
+                    onClick={() => {
+                      setShowRecovery((open) => !open);
+                      setSignInError(null);
+                      setSignInNotice(null);
+                    }}
+                  >
+                    {showRecovery ? 'Hide account recovery' : 'Lost your passkey?'}
+                  </button>
+                </div>
+                {signInNotice ? (
+                  <p className="form-note" role="status">
+                    {signInNotice}
+                  </p>
+                ) : null}
                 {signInError ? (
                   <p className="form-error" role="alert">
                     {signInError}
                   </p>
                 ) : null}
               </div>
+              {showRecovery ? (
+                <RecoveryFlow
+                  onRecovered={(user) => {
+                    setShowRecovery(false);
+                    handleSignedIn(user);
+                  }}
+                  onCancel={() => setShowRecovery(false)}
+                />
+              ) : null}
               <div className="animate-editorial-up stagger-4">
                 <WaitlistForm showDivider />
               </div>

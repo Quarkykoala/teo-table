@@ -12,6 +12,9 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:4173',
     browserName: 'chromium',
     headless: true,
+    // Entrance animations fade content in; axe measuring mid-fade reports false contrast
+    // failures. The app's prefers-reduced-motion rules make content render at full opacity.
+    reducedMotion: 'reduce',
     launchOptions: {
       executablePath,
       args: ['--no-sandbox'],
