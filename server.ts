@@ -3,11 +3,12 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureStartupInvites, parseInviteCount } from './src/server/accounts.ts';
+import { ensureStartupInvites, parseInviteCount, startSessionPurgeSchedule } from './src/server/accounts.ts';
 import { createApp } from './src/server/app.ts';
 import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
 import { createShutdownHandler } from './src/server/shutdown.ts';
+import { isUriError, sendInvalidUrlResponse } from './src/server/uriErrors.ts';
 import {
   dispatchWaitlistDrip,
   parseDripBatchSize,
@@ -31,6 +32,7 @@ async function startServer(): Promise<void> {
   }
 
   const db = createDatabase(DATABASE_PATH);
+  const sessionPurge = startSessionPurgeSchedule(db);
   seedIfEmpty(db);
 
   if (!IS_DEV && !process.env.APP_ORIGIN) {
@@ -124,7 +126,15 @@ async function startServer(): Promise<void> {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(indexPath);
     });
-    app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      if (isUriError(err)) {
+        sendInvalidUrlResponse(req, res);
+        return;
+      }
       const status = typeof err === 'object' && err !== null && 'status' in err ? Number(err.status) : 500;
       res.status(status === 404 ? 404 : 500).end();
     });
@@ -136,6 +146,7 @@ async function startServer(): Promise<void> {
 
   const shutdownHandler = createShutdownHandler({ server, db });
   const shutdown = (signal: string): void => {
+    sessionPurge.stop();
     if (dripTimer) {
       clearInterval(dripTimer);
       dripTimer = null;

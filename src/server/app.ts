@@ -29,6 +29,7 @@ import {
 } from './rateLimit.ts';
 import { SEED_AUTHOR_ID } from './seed.ts';
 import { setDisplayName } from './users.ts';
+import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.ts';
 import {
   isPlainObject,
   parseBefore,
@@ -60,6 +61,7 @@ const MAX_PENDING_CEREMONIES = 5_000;
 export interface RateLimitOptions {
   max?: number;
   windowMs?: number;
+  maxEntries?: number;
 }
 
 export interface CreateAppOptions {
@@ -218,22 +220,27 @@ export function createApp(options: CreateAppOptions): express.Express {
   const limiter = new SlidingWindowRateLimiter(
     rateLimit?.max ?? WRITE_RATE_LIMIT_MAX,
     rateLimit?.windowMs ?? WRITE_RATE_LIMIT_WINDOW_MS,
+    rateLimit?.maxEntries,
   );
   const ipLimiter = new SlidingWindowRateLimiter(
     ipRateLimit?.max ?? IP_WRITE_LIMIT_MAX,
     ipRateLimit?.windowMs ?? WRITE_RATE_LIMIT_WINDOW_MS,
+    ipRateLimit?.maxEntries,
   );
   const reportLimiter = new SlidingWindowRateLimiter(
     reportRateLimit?.max ?? IP_REPORT_LIMIT_MAX,
     reportRateLimit?.windowMs ?? IP_REPORT_LIMIT_WINDOW_MS,
+    reportRateLimit?.maxEntries,
   );
   const authLimiter = new SlidingWindowRateLimiter(
     authRateLimit?.max ?? AUTH_LIMIT_MAX,
     authRateLimit?.windowMs ?? AUTH_LIMIT_WINDOW_MS,
+    authRateLimit?.maxEntries,
   );
   const waitlistLimiter = new SlidingWindowRateLimiter(
     waitlistRateLimit?.max ?? WAITLIST_LIMIT_MAX,
     waitlistRateLimit?.windowMs ?? WAITLIST_LIMIT_WINDOW_MS,
+    waitlistRateLimit?.maxEntries,
   );
 
   const ceremonies = new Map<string, PendingCeremony>();
@@ -275,6 +282,7 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('etag', false);
   // Gzip everything compressible, including the 27 MB speech engine (about 7 MB gzipped).
   app.use(compression());
   if (production) {
@@ -300,6 +308,8 @@ export function createApp(options: CreateAppOptions): express.Express {
     next();
   });
 
+  app.use(validateRawUrl);
+
   if (fixedRelyingParty && wwwAliasHost) {
     app.use((req: Request, res: Response, next: NextFunction) => {
       const requestHost = (req.hostname ?? '').toLowerCase().replace(/\.$/, '');
@@ -312,6 +322,15 @@ export function createApp(options: CreateAppOptions): express.Express {
       next();
     });
   }
+
+  // Dynamic API responses depend on session state and must never be cached by browsers or proxies.
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.vary('Cookie');
+    delete req.headers['if-none-match'];
+    delete req.headers['if-modified-since'];
+    next();
+  });
 
   app.use('/api', express.json({ limit: JSON_BODY_LIMIT }));
 
@@ -839,7 +858,15 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.status(404).json({ error: 'Not found.' });
   });
 
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (isUriError(err)) {
+      sendInvalidUrlResponse(req, res);
+      return;
+    }
     const status = errorStatus(err);
     if (status >= 500) {
       console.error(err);

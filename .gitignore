@@ -9,3 +9,5 @@ data/
 .env*
 !.env.example
 .commandcode/
+playwright-report/
+test-results/
