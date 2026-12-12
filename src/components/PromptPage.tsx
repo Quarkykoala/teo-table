@@ -16,6 +16,9 @@ interface PromptPageProps {
   answerId: number | null;
   me: WallUser | null;
   signedIn: boolean;
+  /** Session lapsed mid-visit: keep member UI mounted and offer inline passkey re-auth. */
+  sessionExpired?: boolean;
+  onReauth?: () => Promise<boolean>;
   signingIn: boolean;
   signInError: string | null;
   onSignIn: () => void;
@@ -38,6 +41,8 @@ export function PromptPage({
   answerId,
   me,
   signedIn,
+  sessionExpired,
+  onReauth,
   signingIn,
   signInError,
   onSignIn,
@@ -157,6 +162,8 @@ export function PromptPage({
           <PromptCard
             prompt={prompt}
             signedIn={signedIn}
+            sessionExpired={sessionExpired}
+            onReauth={onReauth}
             asHeading
             highlightAnswerId={answerId}
             onAnswerPosted={handleAnswerPosted}

@@ -1,7 +1,7 @@
 /** The Wall: one shared, reverse-chronological feed of human prompts and answers. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { errorMessage, getMe, getWall, signOut } from './api';
+import { errorMessage, getMe, getWall, onUnauthorized, signOut } from './api';
 import { executeSignOut } from './utils/signOut';
 import { CodeEntry } from './components/CodeEntry';
 import { Composer } from './components/Composer';
@@ -26,9 +26,11 @@ import type { WallAnswer, WallPrompt, WallSort, WallUser } from './types';
 import { scrollAndFocusJoinTarget } from './utils/focusJoin';
 import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 import { parseLocation, type WallLocation } from './utils/location';
+import { mergeNextBefore, mergeNextCursor, mergeWallPrompts } from './utils/wallMerge';
 import { applyPostedAnswer, parseWallSortParam } from './utils/wallState';
 
 const WALL_PAGE_SIZE = 20;
+const SIGN_OUT_STORAGE_KEY = 'twotable:signout';
 
 type FeedStatus = 'loading' | 'ready' | 'error';
 type SessionStatus = 'loading' | 'ready' | 'error';
@@ -72,6 +74,7 @@ export default function App() {
   const [me, setMe] = useState<WallUser | null>(null);
   const [sessionStatus, setSessionStatus] = useState<SessionStatus>('loading');
   const [meError, setMeError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [nameSkipped, setNameSkipped] = useState(false);
   const [showWelcome, setShowWelcome] = useState<boolean>(() => isWelcomePending());
   const [invitesOpen, setInvitesOpen] = useState(false);
@@ -88,10 +91,16 @@ export default function App() {
   const [retryingWall, setRetryingWall] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
+  const wasSignedInRef = useRef(false);
+  const promptsRef = useRef<WallPrompt[]>([]);
   const joinActionsRef = useRef<HTMLDivElement>(null);
   const hasLoadedRef = useRef(false);
   const loadedSortRef = useRef<WallSort | null>(null);
   const wallRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    promptsRef.current = prompts;
+  }, [prompts]);
 
   const loadWall = async (showLoading: boolean, targetSort: WallSort = sort): Promise<void> => {
     const requestId = ++wallRequestIdRef.current;
@@ -109,9 +118,23 @@ export default function App() {
         return;
       }
       hasLoadedRef.current = true;
-      setPrompts(page.prompts);
-      setNextBefore(page.nextBefore);
-      setNextCursor(page.nextCursor);
+      const previous = promptsRef.current;
+      if (showLoading || previous.length === 0) {
+        promptsRef.current = page.prompts;
+        setPrompts(page.prompts);
+        setNextBefore(page.nextBefore);
+        setNextCursor(page.nextCursor);
+      } else {
+        const merged = mergeWallPrompts(previous, page.prompts, targetSort);
+        promptsRef.current = merged;
+        setPrompts(merged);
+        setNextBefore((previousNextBefore) =>
+          mergeNextBefore(previous, page, previousNextBefore, targetSort),
+        );
+        setNextCursor((previousNextCursor) =>
+          mergeNextCursor(previous, page, previousNextCursor, targetSort),
+        );
+      }
       setFeedStatus('ready');
     } catch (err) {
       if (requestId !== wallRequestIdRef.current) {
@@ -153,10 +176,14 @@ export default function App() {
       if (sessionRequestRef.current !== requestId) {
         return;
       }
+      wasSignedInRef.current = user.signedIn === true;
       writeSessionHint(user.signedIn === true);
       setMe(user);
       setMeError(null);
       setSessionStatus('ready');
+      if (user.signedIn) {
+        setSessionExpired(false);
+      }
     } catch (err: unknown) {
       if (sessionRequestRef.current !== requestId) {
         return;
@@ -174,6 +201,63 @@ export default function App() {
   }, [loadSession]);
 
   useEffect(() => {
+    return onUnauthorized(() => {
+      if (wasSignedInRef.current) {
+        setSessionExpired(true);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const revalidateSession = (): void => {
+      void getMe()
+        .then((user) => {
+          if (cancelled) {
+            return;
+          }
+          if (user.signedIn) {
+            wasSignedInRef.current = true;
+            setMe(user);
+            setMeError(null);
+            setSessionStatus('ready');
+            setSessionExpired(false);
+          } else if (wasSignedInRef.current) {
+            setSessionExpired(true);
+          } else {
+            setMe(user);
+            setSessionStatus('ready');
+          }
+        })
+        .catch(() => {
+          // Ignore transient network failures during background session checks.
+        });
+    };
+
+    const handleVisibility = (): void => {
+      if (document.visibilityState === 'visible') {
+        revalidateSession();
+      }
+    };
+
+    const handleStorage = (event: StorageEvent): void => {
+      if (event.key === SIGN_OUT_STORAGE_KEY) {
+        revalidateSession();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    // Load the wall on mount and whenever the active sort mode changes.
     // Only fetch the wall feed when viewing the wall, so /prompts/:id avoids downloading the full feed.
     if (location.route !== 'wall') {
       return;
@@ -308,21 +392,24 @@ export default function App() {
   };
 
   const signedIn = sessionStatus === 'ready' && me?.signedIn === true;
+  const isAuthenticated = signedIn && !sessionExpired;
+  const showMemberUI = signedIn || sessionExpired;
   const displayName = me && me.displayName ? me.displayName : 'Someone';
   // My posts is for members; a reader who lands there is redirected to the wall once session resolves.
   const route: WallRoute =
-    location.route === 'me' && sessionStatus === 'ready' && !signedIn ? 'wall' : location.route;
+    location.route === 'me' && sessionStatus === 'ready' && !showMemberUI ? 'wall' : location.route;
   const showHero =
-    sessionStatus === 'error' ||
-    (sessionStatus === 'loading' && meError !== null) ||
-    shouldShowHero(me, likelySignedIn);
+    !showMemberUI &&
+    (sessionStatus === 'error' ||
+      (sessionStatus === 'loading' && meError !== null) ||
+      shouldShowHero(me, likelySignedIn));
 
   useEffect(() => {
-    if (location.route === 'me' && sessionStatus === 'ready' && !signedIn) {
+    if (location.route === 'me' && sessionStatus === 'ready' && !showMemberUI) {
       goToWall();
       setLocation({ route: 'wall', inviteCode: null });
     }
-  }, [location.route, sessionStatus, signedIn]);
+  }, [location.route, sessionStatus, showMemberUI]);
 
   const navigateToWall = (): void => {
     if (window.location.pathname !== '/' || window.location.hash !== '') {
@@ -344,15 +431,30 @@ export default function App() {
   const handleSignedIn = (user: WallUser): void => {
     writeSessionHint(user.signedIn === true);
     sessionRequestRef.current += 1;
+    wasSignedInRef.current = user.signedIn === true;
     setMe(user);
+    setSessionExpired(false);
     setMeError(null);
     setSessionStatus('ready');
     setSignInError(null);
     setSignInNotice(null);
     setSignOutError(null);
-    // Your own posts may now show as yours; refresh if the wall is already loaded.
+    // Your own posts may now show as yours; merge without discarding loaded pages (if the wall is loaded).
     if (wallLoaded) {
       void loadWall(false);
+    }
+  };
+
+  const handleReauth = async (): Promise<boolean> => {
+    try {
+      const user = await signInWithPasskey();
+      handleSignedIn(user);
+      return true;
+    } catch (err) {
+      if (err instanceof PasskeyCancelled) {
+        return false;
+      }
+      throw err;
     }
   };
 
@@ -415,9 +517,16 @@ export default function App() {
         setInvitesOpen(false);
         writeSessionHint(outcome.user.signedIn === true);
         sessionRequestRef.current += 1;
+        wasSignedInRef.current = false;
+        setSessionExpired(false);
         setMe(outcome.user);
         setMeError(null);
         setSessionStatus('ready');
+        try {
+          window.localStorage.setItem(SIGN_OUT_STORAGE_KEY, String(Date.now()));
+        } catch {
+          // Ignore storage errors in restricted browsing contexts.
+        }
         goToWall();
         setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
       } else {
@@ -437,7 +546,7 @@ export default function App() {
     <div className="wall-app">
       <Header
         route={route}
-        signedIn={signedIn}
+        signedIn={isAuthenticated}
         displayName={displayName}
         invitesLeft={invitesLeft}
         invitesOpen={invitesOpen}
@@ -470,6 +579,8 @@ export default function App() {
                 <NamePrompt
                   onSaved={handleNameSaved}
                   onSkip={() => setNameSkipped(true)}
+                  sessionExpired={sessionExpired}
+                  onReauth={handleReauth}
                 />
               </div>
             ) : null}
@@ -477,7 +588,9 @@ export default function App() {
               promptId={location.promptId ?? null}
               answerId={location.answerId ?? null}
               me={me}
-              signedIn={signedIn}
+              signedIn={showMemberUI}
+              sessionExpired={sessionExpired}
+              onReauth={handleReauth}
               signingIn={signingIn}
               signInError={signInError}
               onSignIn={() => void handleSignIn()}
@@ -487,13 +600,15 @@ export default function App() {
             />
           </>
         ) : route === 'me' ? (
-          sessionStatus === 'ready' && signedIn ? (
+          sessionStatus === 'ready' && showMemberUI ? (
             <>
               {me && !me.displayName && !nameSkipped ? (
                 <div className="wall-column">
                   <NamePrompt
                     onSaved={handleNameSaved}
                     onSkip={() => setNameSkipped(true)}
+                    sessionExpired={sessionExpired}
+                    onReauth={handleReauth}
                   />
                 </div>
               ) : null}
@@ -603,8 +718,13 @@ export default function App() {
               </div>
             ) : null}
 
-            {signedIn && me && !me.displayName && !nameSkipped ? (
-              <NamePrompt onSaved={handleNameSaved} onSkip={() => setNameSkipped(true)} />
+            {showMemberUI && me && !me.displayName && !nameSkipped ? (
+              <NamePrompt
+                onSaved={handleNameSaved}
+                onSkip={() => setNameSkipped(true)}
+                sessionExpired={sessionExpired}
+                onReauth={handleReauth}
+              />
             ) : null}
 
             {signedIn && showWelcome ? (
@@ -618,9 +738,11 @@ export default function App() {
               />
             ) : null}
 
-            {signedIn ? (
+            {showMemberUI ? (
               <Composer
                 onPosted={handlePromptPosted}
+                sessionExpired={sessionExpired}
+                onReauth={handleReauth}
                 expandSignal={composerExpandSignal}
               />
             ) : null}
@@ -698,7 +820,9 @@ export default function App() {
                   <PromptCard
                     key={prompt.id}
                     prompt={prompt}
-                    signedIn={signedIn}
+                    signedIn={showMemberUI}
+                    sessionExpired={sessionExpired}
+                    onReauth={handleReauth}
                     onOpenPrompt={navigateToPrompt}
                     onAnswerPosted={handleAnswerPosted}
                     onHidden={handleItemHidden}

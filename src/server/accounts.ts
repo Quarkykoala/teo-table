@@ -6,7 +6,7 @@
  * token is stored, so a database leak does not hand out live sessions.
  */
 
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { GeneratedRecoveryCodes, PasskeyView } from '../types.ts';
 
@@ -21,6 +21,7 @@ const INVITE_LENGTH = 10;
 const INVITE_PATTERN = new RegExp(`^[${INVITE_ALPHABET}]{${INVITE_LENGTH}}$`);
 const RECOVERY_SCRYPT_PARAMS = { N: 4096, r: 8, p: 1 } as const;
 const RECOVERY_HASH_BYTES = 32;
+const DUMMY_RECOVERY_SALT = '00000000000000000000000000000000';
 
 export interface StoredCredential {
   id: string;
@@ -518,8 +519,24 @@ function hashRecoveryCode(normalizedCode: string, salt: string): Buffer {
   return scryptSync(normalizedCode, salt, RECOVERY_HASH_BYTES, RECOVERY_SCRYPT_PARAMS);
 }
 
-function verifyRecoveryCodeHash(normalizedCode: string, salt: string, expectedHex: string): boolean {
-  const actual = hashRecoveryCode(normalizedCode, salt);
+function hashRecoveryCodeAsync(normalizedCode: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scrypt(normalizedCode, salt, RECOVERY_HASH_BYTES, RECOVERY_SCRYPT_PARAMS, (err, derivedKey) => {
+      if (err) {
+        reject(err);
+      } else {
+        resolve(derivedKey);
+      }
+    });
+  });
+}
+
+async function verifyRecoveryCodeHashAsync(
+  normalizedCode: string,
+  salt: string,
+  expectedHex: string,
+): Promise<boolean> {
+  const actual = await hashRecoveryCodeAsync(normalizedCode, salt);
   const expected = Buffer.from(expectedHex, 'hex');
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
@@ -585,16 +602,24 @@ export function regenerateRecoveryCodes(
   };
 }
 
+export interface VerifiedRecoveryCode {
+  recoveryCodeId: number;
+  userId: string;
+  displayName: string;
+  /** Number of unused recovery codes that will remain once this code is consumed. */
+  remainingAfterUse: number;
+}
+
 /**
- * Validates and atomically consumes one unused recovery code for a non-banned member matching
- * `displayName` (case-insensitive). Returns the matched userId and remaining unused count, or null.
+ * Validates one unused recovery code for a non-banned member matching `displayName`
+ * (case-insensitive) without marking it used. Candidate rows are read outside any SQLite
+ * transaction and verified with asynchronous scrypt so SQLite writes are never blocked.
  */
-export function consumeRecoveryCode(
+export async function verifyRecoveryCode(
   db: DatabaseSync,
   displayName: string,
   rawCode: string,
-  now: number,
-): { userId: string; displayName: string; remaining: number } | null {
+): Promise<VerifiedRecoveryCode | null> {
   const normalized = normalizeRecoveryCode(rawCode);
   if (!normalized) {
     return null;
@@ -604,55 +629,110 @@ export function consumeRecoveryCode(
     return null;
   }
 
+  const candidates = db
+    .prepare(
+      `SELECT rc.id, rc.user_id AS userId, u.display_name AS displayName, rc.salt, rc.code_hash AS codeHash
+         FROM recovery_codes rc
+         JOIN users u ON u.id = rc.user_id
+        WHERE LOWER(TRIM(u.display_name)) = LOWER(?)
+          AND u.banned_at IS NULL
+          AND rc.used_at IS NULL`,
+    )
+    .all(trimmedName) as Array<{
+    id: number;
+    userId: string;
+    displayName: string;
+    salt: string;
+    codeHash: string;
+  }>;
+
+  if (candidates.length === 0) {
+    // Perform one dummy scrypt derivation so unknown display names do not short-circuit immediately.
+    await hashRecoveryCodeAsync(normalized, DUMMY_RECOVERY_SALT);
+    return null;
+  }
+
+  let matched: { id: number; userId: string; displayName: string } | null = null;
+  for (const candidate of candidates) {
+    if (await verifyRecoveryCodeHashAsync(normalized, candidate.salt, candidate.codeHash)) {
+      matched = { id: candidate.id, userId: candidate.userId, displayName: candidate.displayName };
+    }
+  }
+
+  if (!matched) {
+    return null;
+  }
+
+  const unusedForUser = candidates.filter((candidate) => candidate.userId === matched.userId).length;
+  return {
+    recoveryCodeId: matched.id,
+    userId: matched.userId,
+    displayName: matched.displayName,
+    remainingAfterUse: Math.max(0, unusedForUser - 1),
+  };
+}
+
+export interface CompleteRecoveryInput {
+  userId: string;
+  recoveryCodeId: number;
+  credential: Omit<StoredCredential, 'userId'>;
+  label: string;
+}
+
+export type CompleteRecoveryResult =
+  | { ok: true }
+  | { ok: false; reason: 'banned' | 'code_used' | 'credential_exists' };
+
+/**
+ * Atomically marks the recovery code as used and enrolls the replacement passkey in one short
+ * `BEGIN IMMEDIATE` transaction, preventing concurrent recoveries from redeeming the same code.
+ */
+export function completeRecovery(
+  db: DatabaseSync,
+  input: CompleteRecoveryInput,
+  now: number,
+): CompleteRecoveryResult {
   db.exec('BEGIN IMMEDIATE');
   try {
-    const candidates = db
-      .prepare(
-        `SELECT rc.id, rc.user_id AS userId, u.display_name AS displayName, rc.salt, rc.code_hash AS codeHash
-           FROM recovery_codes rc
-           JOIN users u ON u.id = rc.user_id
-          WHERE LOWER(TRIM(u.display_name)) = LOWER(?)
-            AND u.banned_at IS NULL
-            AND rc.used_at IS NULL`,
-      )
-      .all(trimmedName) as Array<{
-      id: number;
-      userId: string;
-      displayName: string;
-      salt: string;
-      codeHash: string;
-    }>;
-
-    let matched: { id: number; userId: string; displayName: string } | null = null;
-    for (const candidate of candidates) {
-      if (verifyRecoveryCodeHash(normalized, candidate.salt, candidate.codeHash)) {
-        matched = { id: candidate.id, userId: candidate.userId, displayName: candidate.displayName };
-      }
+    const activeUser = db
+      .prepare('SELECT 1 FROM users WHERE id = ? AND banned_at IS NULL')
+      .get(input.userId);
+    if (!activeUser) {
+      db.exec('ROLLBACK');
+      return { ok: false, reason: 'banned' };
     }
 
-    if (!matched) {
+    const existingCredential = db
+      .prepare('SELECT 1 FROM credentials WHERE id = ?')
+      .get(input.credential.id);
+    if (existingCredential) {
       db.exec('ROLLBACK');
-      return null;
+      return { ok: false, reason: 'credential_exists' };
     }
 
     const updated = db
-      .prepare('UPDATE recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL')
-      .run(now, matched.id);
+      .prepare('UPDATE recovery_codes SET used_at = ? WHERE id = ? AND user_id = ? AND used_at IS NULL')
+      .run(now, input.recoveryCodeId, input.userId);
     if (Number(updated.changes) !== 1) {
       db.exec('ROLLBACK');
-      return null;
+      return { ok: false, reason: 'code_used' };
     }
 
-    const remainingRow = db
-      .prepare('SELECT COUNT(*) AS count FROM recovery_codes WHERE user_id = ? AND used_at IS NULL')
-      .get(matched.userId) as { count: number } | undefined;
+    db.prepare(
+      `INSERT INTO credentials (id, user_id, public_key, counter, transports, label, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      input.credential.id,
+      input.userId,
+      input.credential.publicKey,
+      input.credential.counter,
+      JSON.stringify(input.credential.transports),
+      input.label,
+      now,
+    );
 
     db.exec('COMMIT');
-    return {
-      userId: matched.userId,
-      displayName: matched.displayName,
-      remaining: Number(remainingRow?.count ?? 0),
-    };
+    return { ok: true };
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;

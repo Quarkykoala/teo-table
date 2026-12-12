@@ -20,12 +20,16 @@ interface PromptCardProps {
   highlightAnswerId?: number | null;
   /** Optional SPA navigation handler when clicking the prompt permalink timestamp. */
   onOpenPrompt?: (promptId: number) => void;
+  sessionExpired?: boolean;
+  onReauth?: () => Promise<boolean>;
   onAnswerPosted: (promptId: number, answer: WallAnswer | null) => void;
   /** Called when a report hides this prompt, so the wall can refresh. */
   onHidden: () => void;
   /** Called when a signed-out reader clicks "Answer this prompt" to jump to the join flow. */
   onRequestJoin?: () => void;
 }
+
+const noopReauth = async (): Promise<boolean> => false;
 
 export function answerCountLabel(count: number): string {
   const safeCount = typeof count === 'number' && count > 0 ? Math.floor(count) : 0;
@@ -44,6 +48,8 @@ export function PromptCard({
   asHeading = false,
   highlightAnswerId = null,
   onOpenPrompt,
+  sessionExpired = false,
+  onReauth = noopReauth,
   onAnswerPosted,
   onHidden,
   onRequestJoin,
@@ -124,7 +130,15 @@ export function PromptCard({
                 Answer this prompt
               </button>
             ) : null}
-            {signedIn ? <ReportLink itemType="prompt" itemId={prompt.id} onHidden={onHidden} /> : null}
+            {signedIn ? (
+              <ReportLink
+                itemType="prompt"
+                itemId={prompt.id}
+                onHidden={onHidden}
+                sessionExpired={sessionExpired}
+                onReauth={onReauth}
+              />
+            ) : null}
           </span>
         </div>
       </div>
@@ -134,9 +148,18 @@ export function PromptCard({
         answers={answers}
         signedIn={signedIn}
         highlightAnswerId={highlightAnswerId}
+        sessionExpired={sessionExpired}
+        onReauth={onReauth}
         onHidden={onHidden}
       />
-      {signedIn ? <AnswerComposer promptId={prompt.id} onPosted={onAnswerPosted} /> : null}
+      {signedIn ? (
+        <AnswerComposer
+          promptId={prompt.id}
+          onPosted={onAnswerPosted}
+          sessionExpired={sessionExpired}
+          onReauth={onReauth}
+        />
+      ) : null}
     </article>
   );
 }

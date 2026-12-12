@@ -104,7 +104,7 @@ export function PasskeysPanel({ onSignedOut }: PasskeysPanelProps) {
     setError(null);
     setNotice(null);
     try {
-      const result = await deletePasskey(id);
+      const result = await runWithReauth(() => deletePasskey(id));
       setPasskeys((prev) => prev.filter((item) => item.id !== id));
       if (result.signedOutCurrent && onSignedOut) {
         onSignedOut();
@@ -112,7 +112,9 @@ export function PasskeysPanel({ onSignedOut }: PasskeysPanelProps) {
         setNotice('Passkey removed and any sessions signed in with it have been ended.');
       }
     } catch (err) {
-      setError(errorMessage(err));
+      if (!(err instanceof PasskeyCancelled)) {
+        setError(errorMessage(err));
+      }
     } finally {
       setRemovingId(null);
     }

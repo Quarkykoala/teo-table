@@ -9,7 +9,7 @@ import {
   SESSION_TTL_MS,
   addCredential,
   canClaimLegacyUser,
-  consumeRecoveryCode,
+  completeRecovery,
   createMemberInvite,
   createSession,
   deleteCredential,
@@ -31,6 +31,7 @@ import {
   registerAccount,
   renameCredential,
   touchSessionReauth,
+  verifyRecoveryCode,
   type InviteLookup,
   type SessionInfo,
 } from './accounts.ts';
@@ -188,6 +189,7 @@ interface PendingCeremony {
   userId?: string;
   displayName?: string;
   inviteCode?: string;
+  recoveryCodeId?: number;
   label?: string;
 }
 
@@ -335,6 +337,22 @@ export function createApp(options: CreateAppOptions): express.Express {
     const ceremony = ceremonies.get(raw);
     ceremonies.delete(raw);
     if (!ceremony || ceremony.kind !== kind || ceremony.expiresAt <= now()) {
+      return null;
+    }
+    return ceremony;
+  };
+
+  /** Reads an active ceremony without removing it so failed verification can retry until expiry. */
+  const peekCeremony = (raw: unknown, kind: PendingCeremony['kind']): PendingCeremony | null => {
+    if (typeof raw !== 'string') {
+      return null;
+    }
+    const ceremony = ceremonies.get(raw);
+    if (!ceremony || ceremony.kind !== kind) {
+      return null;
+    }
+    if (ceremony.expiresAt <= now()) {
+      ceremonies.delete(raw);
       return null;
     }
     return ceremony;
@@ -1025,7 +1043,10 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json({ passkey: updated });
   });
 
-  app.delete('/api/auth/passkeys/:id', requireMember, (req: Request, res: Response) => {
+  app.delete('/api/auth/passkeys/:id', requireMember, guardAuth, (req: Request, res: Response) => {
+    if (!requireRecentReauth(res, 'Confirm your current passkey before removing a passkey.')) {
+      return;
+    }
     const userId = String(res.locals.userId);
     const credentialId = String(req.params.id ?? '');
     const result = deleteCredential(db, userId, credentialId);
@@ -1093,8 +1114,8 @@ export function createApp(options: CreateAppOptions): express.Express {
         return;
       }
 
-      const consumed = consumeRecoveryCode(db, displayName.value, body.recoveryCode, time);
-      if (!consumed) {
+      const verified = await verifyRecoveryCode(db, displayName.value, body.recoveryCode);
+      if (!verified) {
         res.status(400).json({
           error: 'That name and recovery code did not match. Check both and try another unused code.',
         });
@@ -1102,22 +1123,23 @@ export function createApp(options: CreateAppOptions): express.Express {
       }
 
       const relyingParty = relyingPartyFor(req);
-      const excludeCredentials = listCredentialDescriptors(db, consumed.userId);
+      const excludeCredentials = listCredentialDescriptors(db, verified.userId);
       const ceremony = await passkeys.registrationOptions({
         ...relyingParty,
-        userId: consumed.userId,
-        userName: consumed.displayName,
+        userId: verified.userId,
+        userName: verified.displayName,
         excludeCredentials,
       });
       const ceremonyId = startCeremony({
         kind: 'recovery',
         challenge: ceremony.challenge,
-        expiresAt: time + CEREMONY_TTL_MS,
+        expiresAt: now() + CEREMONY_TTL_MS,
         relyingParty,
-        userId: consumed.userId,
+        userId: verified.userId,
+        recoveryCodeId: verified.recoveryCodeId,
         label: inferDeviceLabel(req.get('user-agent')),
       });
-      res.json({ ceremonyId, options: ceremony.options, remainingCodes: consumed.remaining });
+      res.json({ ceremonyId, options: ceremony.options, remainingCodes: verified.remainingAfterUse });
     } catch (error) {
       next(error);
     }
@@ -1126,9 +1148,13 @@ export function createApp(options: CreateAppOptions): express.Express {
   app.post('/api/auth/recovery/verify', guardAuth, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const body = bodyOf(req);
-      const ceremony = takeCeremony(body.ceremonyId, 'recovery');
-      if (!ceremony || !ceremony.userId) {
-        res.status(400).json({ error: 'That recovery step expired. Use another unused recovery code to try again.' });
+      const ceremonyId = typeof body.ceremonyId === 'string' ? body.ceremonyId : null;
+      const ceremony = peekCeremony(ceremonyId, 'recovery');
+      if (!ceremony || !ceremony.userId || ceremony.recoveryCodeId === undefined) {
+        res.status(400).json({
+          error: 'That recovery step expired. Start over with your recovery code to try again.',
+          code: 'CEREMONY_EXPIRED',
+        });
         return;
       }
       const credential = await passkeys.verifyRegistration({
@@ -1140,9 +1166,8 @@ export function createApp(options: CreateAppOptions): express.Express {
         res.status(400).json({ error: 'Your new passkey could not be verified. Please try again.' });
         return;
       }
-      if (findCredential(db, credential.id)) {
-        res.status(409).json({ error: 'That passkey is already registered. Sign in with it instead.' });
-        return;
+      if (ceremonyId) {
+        ceremonies.delete(ceremonyId);
       }
       let label = ceremony.label ?? inferDeviceLabel(req.get('user-agent'));
       if (body.label !== undefined && body.label !== null && String(body.label).trim().length > 0) {
@@ -1151,7 +1176,30 @@ export function createApp(options: CreateAppOptions): express.Express {
           label = parsedLabel.value;
         }
       }
-      addCredential(db, ceremony.userId, credential, label, now());
+      const completed = completeRecovery(
+        db,
+        {
+          userId: ceremony.userId,
+          recoveryCodeId: ceremony.recoveryCodeId,
+          credential,
+          label,
+        },
+        now(),
+      );
+      if (!completed.ok) {
+        if (completed.reason === 'credential_exists') {
+          res.status(409).json({ error: 'That passkey is already registered. Sign in with it instead.' });
+          return;
+        }
+        if (completed.reason === 'banned') {
+          res.status(403).json({ error: 'This account is no longer active.' });
+          return;
+        }
+        res.status(409).json({
+          error: 'That recovery code was already used. Start over with another unused recovery code.',
+        });
+        return;
+      }
       signIn(res, ceremony.userId, credential.id);
       res.json(accountView(ceremony.userId));
     } catch (error) {

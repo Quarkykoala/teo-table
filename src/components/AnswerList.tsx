@@ -13,6 +13,8 @@ interface AnswerListProps {
   signedIn: boolean;
   /** Optional answer ID targeted via #answer-:answerId to highlight and scroll into view. */
   highlightAnswerId?: number | null;
+  sessionExpired: boolean;
+  onReauth: () => Promise<boolean>;
   /** Called when a report hides an answer (or its prompt), so the wall can refresh. */
   onHidden: () => void;
 }
@@ -56,7 +58,15 @@ function AnswerCopyLink({ promptId, answerId }: { promptId: number; answerId: nu
   );
 }
 
-export function AnswerList({ promptId, answers, signedIn, highlightAnswerId, onHidden }: AnswerListProps) {
+export function AnswerList({
+  promptId,
+  answers,
+  signedIn,
+  highlightAnswerId,
+  sessionExpired,
+  onReauth,
+  onHidden,
+}: AnswerListProps) {
   useEffect(() => {
     if (typeof highlightAnswerId !== 'number') {
       return;
@@ -95,7 +105,15 @@ export function AnswerList({ promptId, answers, signedIn, highlightAnswerId, onH
             <p className="answer-text">{answer.text}</p>
             <div className="answer-foot">
               <AnswerCopyLink promptId={promptId} answerId={answer.id} />
-              {signedIn ? <ReportLink itemType="answer" itemId={answer.id} onHidden={onHidden} /> : null}
+              {signedIn ? (
+                <ReportLink
+                  itemType="answer"
+                  itemId={answer.id}
+                  onHidden={onHidden}
+                  sessionExpired={sessionExpired}
+                  onReauth={onReauth}
+                />
+              ) : null}
             </div>
           </li>
         );
