@@ -1,11 +1,19 @@
 /** /join/CODE — accept an invite: pick a name, create a passkey, and you are in. */
 
-import { KeyRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, Copy, KeyRound } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { errorMessage, lookupInvite } from '../api';
-import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey';
+import { errorMessage, lookupInvite, regenerateRecoveryCodes } from '../api';
+import {
+  PASSKEY_CREATE_CANCELLED_NOTE,
+  PasskeyCancelled,
+  joinWithPasskey,
+  passkeysSupported,
+} from '../passkey';
 import type { InviteLookup, WallUser } from '../types';
+import { FormField, focusFirstInvalidField } from './FormField';
+import { displayInviteCode, inviteLink } from './InvitesPanel';
+import { RecoveryCodesModal } from './RecoveryCodesModal';
 import { SketchHero } from './SketchHero';
 import { WaitlistForm } from './WaitlistForm';
 
@@ -14,20 +22,32 @@ const MAX_NAME_LENGTH = 40;
 type Status = 'checking' | 'valid' | 'invalid' | 'error';
 
 interface JoinPageProps {
-  code: string;
+  code: string | null;
   me: WallUser | null;
   onJoined: (user: WallUser) => void;
 }
 
 export function JoinPage({ code, me, onJoined }: JoinPageProps) {
-  const [status, setStatus] = useState<Status>('checking');
+  const [status, setStatus] = useState<Status>(code ? 'checking' : 'invalid');
   const [invite, setInvite] = useState<InviteLookup | null>(null);
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [joinedUser, setJoinedUser] = useState<WallUser | null>(null);
+  const [initialCodes, setInitialCodes] = useState<string[] | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
+    if (!code) {
+      setInvite(null);
+      setError(null);
+      setStatus('invalid');
+      return;
+    }
     let cancelled = false;
     setStatus('checking');
     setError(null);
@@ -58,23 +78,94 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (!code) {
+      setStatus('invalid');
+      return;
+    }
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError('Type the name people will see.');
+      setNotice(null);
+      focusFirstInvalidField(event.currentTarget, nameInputRef.current);
       return;
     }
     if (trimmed.length > MAX_NAME_LENGTH) {
       setError(`Keep your name under ${MAX_NAME_LENGTH} characters.`);
+      setNotice(null);
+      focusFirstInvalidField(event.currentTarget, nameInputRef.current);
       return;
     }
     setJoining(true);
     setError(null);
+    setNotice(null);
     try {
-      onJoined(await joinWithPasskey(code, trimmed));
+      const user = await joinWithPasskey(code, trimmed);
+      try {
+        const generated = await regenerateRecoveryCodes();
+        setJoinedUser(user);
+        setInitialCodes(generated.codes);
+      } catch {
+        // If code generation fails, still let the member enter the wall; they can generate on /#/me.
+        onJoined(user);
+      }
     } catch (err) {
-      setError(err instanceof PasskeyCancelled ? null : errorMessage(err));
+      if (err instanceof PasskeyCancelled) {
+        setNotice(PASSKEY_CREATE_CANCELLED_NOTE);
+      } else {
+        setError(errorMessage(err));
+      }
     } finally {
       setJoining(false);
+    }
+  };
+
+  if (initialCodes && joinedUser) {
+    return (
+      <RecoveryCodesModal
+        codes={initialCodes}
+        title="Save your recovery codes"
+        description="Welcome to TwoTable. Save these 8 one-time recovery codes somewhere safe — if you ever lose this device, one code lets you regain access and create a new passkey."
+        doneLabel="Continue to the wall"
+        onDone={() => {
+          const user = joinedUser;
+          setInitialCodes(null);
+          setJoinedUser(null);
+          onJoined(user);
+        }}
+      />
+    );
+  }
+
+  const formattedCode = code ? displayInviteCode(code) : '';
+  const shareUrl = code ? inviteLink(code) : '';
+
+  const handleCopyLink = async (): Promise<void> => {
+    let didCopy = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        didCopy = true;
+      } catch {
+        didCopy = false;
+      }
+    }
+    if (!didCopy && urlInputRef.current) {
+      try {
+        urlInputRef.current.focus();
+        urlInputRef.current.select();
+        urlInputRef.current.setSelectionRange(0, shareUrl.length);
+        didCopy = document.execCommand('copy');
+      } catch {
+        didCopy = false;
+      }
+    }
+    if (didCopy) {
+      setCopyState('copied');
+      window.setTimeout(() => setCopyState('idle'), 2400);
+    } else {
+      urlInputRef.current?.focus();
+      urlInputRef.current?.select();
+      setCopyState('manual');
     }
   };
 
@@ -91,22 +182,22 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
 
   return (
     <SketchHero labelledBy="join-headline">
-        <p className="wall-kicker animate-editorial-up stagger-1">You are invited</p>
-        <h1 className="wall-headline animate-editorial-up stagger-2" id="join-headline">
-          {invite?.inviterName ? (
-            <>
-              {invite.inviterName} saved you <em>a seat at the table.</em>
-            </>
-          ) : (
-            <>
-              Pull up a chair—<em>there is a seat for you.</em>
-            </>
-          )}
-        </h1>
-        <p className="wall-lede animate-editorial-up stagger-3">
-          TwoTable is a wall of questions answered by real people. Members get in by invitation, so
-          everyone here was vouched for by someone.
-        </p>
+      <p className="wall-kicker animate-editorial-up stagger-1">You are invited</p>
+      <h1 className="wall-headline animate-editorial-up stagger-2" id="join-headline">
+        {invite?.inviterName ? (
+          <>
+            {invite.inviterName} saved you <em>a seat at the table.</em>
+          </>
+        ) : (
+          <>
+            Pull up a chair—<em>there is a seat for you.</em>
+          </>
+        )}
+      </h1>
+      <p className="wall-lede animate-editorial-up stagger-3">
+        TwoTable is a wall of questions answered by real people. Members get in by invitation, so
+        everyone here was vouched for by someone.
+      </p>
 
       {status === 'checking' ? (
         <div className="state-note" role="status">
@@ -138,12 +229,68 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       ) : null}
 
       {status === 'valid' && !passkeysSupported() ? (
-        <div className="state-note state-error" role="alert">
-          <p>
-            This browser cannot create passkeys. Open the link in an up-to-date Safari, Chrome, Edge or
-            Firefox, on your phone or computer.
-          </p>
-        </div>
+        <section
+          className="box handoff-card animate-editorial-up stagger-4"
+          aria-labelledby="join-handoff-heading"
+        >
+          <h2 className="box-head" id="join-handoff-heading">
+            Join TwoTable
+          </h2>
+          <div className="box-body">
+            <p className="handoff-subtitle">
+              Open this invite in Safari or Chrome to create your passkey.
+            </p>
+            <div className="handoff-callout" role="status">
+              <p>
+                In-app browsers block passkeys. Copy your invite link below and paste it into your
+                main browser to finish joining.
+              </p>
+            </div>
+            <div className="handoff-code-box">
+              <span className="handoff-code-label">Your invite code</span>
+              <code className="handoff-code-value" id="handoff-invite-code">
+                {formattedCode}
+              </code>
+            </div>
+            <button
+              type="button"
+              className="button-primary handoff-copy-btn"
+              onClick={() => void handleCopyLink()}
+            >
+              {copyState === 'copied' ? (
+                <Check className="button-icon" aria-hidden="true" />
+              ) : (
+                <Copy className="button-icon" aria-hidden="true" />
+              )}
+              <span>{copyState === 'copied' ? 'Invite link copied!' : 'Copy invite link'}</span>
+            </button>
+            <ol className="handoff-steps">
+              <li>Tap Copy invite link above.</li>
+              <li>Open Safari, Chrome, Edge, or Firefox and paste the link.</li>
+            </ol>
+            <div className="handoff-url-field">
+              <label className="handoff-url-label" htmlFor="handoff-invite-url">
+                Or copy this link directly
+              </label>
+              <input
+                ref={urlInputRef}
+                id="handoff-invite-url"
+                className="wall-input handoff-url-input"
+                type="url"
+                readOnly
+                value={shareUrl}
+                onFocus={(event) => event.currentTarget.select()}
+                onClick={(event) => event.currentTarget.select()}
+              />
+            </div>
+            {copyState === 'manual' ? (
+              <p className="form-note" role="status">
+                Automatic copy is blocked in this browser. The invite link above is selected—press
+                and hold (or use Ctrl/Cmd+C) to copy it.
+              </p>
+            ) : null}
+          </div>
+        </section>
       ) : null}
 
       {status === 'valid' && passkeysSupported() ? (
@@ -152,41 +299,38 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
             Join TwoTable
           </h2>
           <form className="box-body" onSubmit={handleSubmit} noValidate>
-            <label className="field-label" htmlFor="join-name-input">
-              Your name on the wall
-            </label>
-            <input
+            <FormField
               id="join-name-input"
-              className="wall-input"
-              type="text"
+              label="Your name on the wall"
               value={name}
+              required
+              showRequiredIndicator
+              error={error}
+              helperText="No password or email needed. Your passkey uses your device’s face, fingerprint, or screen lock and stays local to your device—TwoTable never sees your biometric data. You can still post anonymously any time."
+              helperClassName="help-text join-help passkey-disclosure"
               maxLength={MAX_NAME_LENGTH}
               autoComplete="nickname"
               placeholder="First name or a nickname"
-              required
-              aria-required="true"
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'join-name-error join-name-help' : 'join-name-help'}
-              onChange={(event) => {
-                setName(event.target.value);
+              inputRef={nameInputRef}
+              onChange={(nextName) => {
+                setName(nextName);
                 if (error) {
                   setError(null);
                 }
+                if (notice) {
+                  setNotice(null);
+                }
               }}
             />
-            <p id="join-name-help" className="help-text join-help">
-              No password. Your phone or computer saves a passkey and unlocks it with your face,
-              fingerprint or screen lock. You can still post anonymously any time.
-            </p>
-            <div className="form-row form-row-end">
+            <div className="form-row form-row-end join-actions">
               <button type="submit" className="button-primary" disabled={joining}>
                 <KeyRound className="button-icon" aria-hidden="true" />
                 {joining ? 'Waiting for your device…' : 'Create passkey and join'}
               </button>
             </div>
-            {error ? (
-              <p id="join-name-error" className="form-error" role="alert">
-                {error}
+            {notice ? (
+              <p className="form-note" role="status">
+                {notice}
               </p>
             ) : null}
           </form>

@@ -1,9 +1,10 @@
 /** "Choose a name" box shown while the server has no display name for you. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage, isUnauthorizedError, updateDisplayName } from '../api';
 import type { WallUser } from '../types';
+import { FormField, focusFirstInvalidField } from './FormField';
 import { SessionRecoveryBar } from './SessionRecoveryBar';
 
 const MAX_NAME_LENGTH = 40;
@@ -22,6 +23,7 @@ export function NamePrompt({ onSaved, onSkip, sessionExpired, onReauth }: NamePr
   const [needsReauth, setNeedsReauth] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [reauthError, setReauthError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!sessionExpired && needsReauth) {
@@ -30,14 +32,16 @@ export function NamePrompt({ onSaved, onSkip, sessionExpired, onReauth }: NamePr
     }
   }, [sessionExpired, needsReauth]);
 
-  const submitName = async (): Promise<void> => {
+  const submitName = async (form?: HTMLFormElement | null): Promise<void> => {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError('Type a name first.');
+      focusFirstInvalidField(form ?? null, nameInputRef.current);
       return;
     }
     if (trimmed.length > MAX_NAME_LENGTH) {
       setError(`Keep your name under ${MAX_NAME_LENGTH} characters.`);
+      focusFirstInvalidField(form ?? null, nameInputRef.current);
       return;
     }
 
@@ -69,7 +73,7 @@ export function NamePrompt({ onSaved, onSkip, sessionExpired, onReauth }: NamePr
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    await submitName();
+    await submitName(event.currentTarget);
   };
 
   const handleReauthAndRetry = async (): Promise<void> => {
@@ -97,22 +101,20 @@ export function NamePrompt({ onSaved, onSkip, sessionExpired, onReauth }: NamePr
         Choose a name
       </h2>
       <form className="box-body" onSubmit={handleSubmit} noValidate>
-        <p className="help-text">
-          This is the name your posts appear under. You can still post anonymously at any time.
-        </p>
-        <label className="field-label" htmlFor="display-name-input">
-          Your display name
-        </label>
-        <input
+        <FormField
           id="display-name-input"
-          className="wall-input"
-          type="text"
+          label="Your display name"
           value={name}
+          required
+          error={error}
+          helperText="This is the name your posts appear under. You can still post anonymously at any time."
+          helperClassName="help-text join-help"
           maxLength={MAX_NAME_LENGTH}
           autoComplete="nickname"
           disabled={saving || retrying}
-          onChange={(event) => {
-            setName(event.target.value);
+          inputRef={nameInputRef}
+          onChange={(nextName) => {
+            setName(nextName);
             if (error) {
               setError(null);
             }
@@ -133,11 +135,6 @@ export function NamePrompt({ onSaved, onSkip, sessionExpired, onReauth }: NamePr
             error={reauthError}
             onRetry={() => void handleReauthAndRetry()}
           />
-        ) : null}
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
         ) : null}
       </form>
     </section>
