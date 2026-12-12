@@ -21,10 +21,9 @@
  */
 
 import 'dotenv/config';
-import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import { banUser, createRootInvites, inviteBranch, unbanUser } from '../src/server/accounts.ts';
-import { migrate } from '../src/server/db.ts';
+import { createDatabase } from '../src/server/db.ts';
 import { createEmailSenderFromEnv } from '../src/server/email.ts';
 import {
   dispatchWaitlistDrip,
@@ -43,10 +42,8 @@ if (!fs.existsSync(databasePath)) {
   process.exit(1);
 }
 
-const db = new DatabaseSync(databasePath);
-db.exec('PRAGMA foreign_keys = ON');
 // The tool may run before the server has started on a new release; bring the schema up to date.
-migrate(db);
+const db = createDatabase(databasePath);
 
 const appOrigin = (process.env.APP_ORIGIN || 'http://localhost:3000').replace(/\/+$/, '');
 
@@ -120,7 +117,7 @@ function remove(): void {
     console.error(`${itemType} ${itemId} not found.`);
     process.exit(1);
   }
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     if (itemType === 'prompt') {
       db.prepare(
@@ -332,9 +329,12 @@ async function main(): Promise<void> {
           '                          waitlist | drip [count] | suppress <email> [reason]',
         ].join('\n'),
       );
-      process.exit(command ? 1 : 0);
+      process.exitCode = command ? 1 : 0;
   }
 }
 
-await main();
-db.close();
+try {
+  await main();
+} finally {
+  db.close();
+}

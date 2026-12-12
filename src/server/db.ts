@@ -134,10 +134,44 @@ CREATE INDEX IF NOT EXISTS idx_waitlist_dispatch ON waitlist_entries(status, sup
 CREATE INDEX IF NOT EXISTS idx_waitlist_invite ON waitlist_entries(invite_code);
 `;
 
-export function createDatabase(filename: string): DatabaseSync {
+export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
+
+export interface DatabaseOptions {
+  busyTimeoutMs?: number;
+}
+
+export function parseBusyTimeoutMs(raw: string | undefined = process.env.SQLITE_BUSY_TIMEOUT_MS): number {
+  if (raw === undefined || raw.trim() === '') {
+    return DEFAULT_BUSY_TIMEOUT_MS;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0) {
+    return DEFAULT_BUSY_TIMEOUT_MS;
+  }
+  return parsed;
+}
+
+function normalizeBusyTimeoutMs(value: number | undefined): number {
+  if (value === undefined) {
+    return parseBusyTimeoutMs();
+  }
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
+    return DEFAULT_BUSY_TIMEOUT_MS;
+  }
+  return value;
+}
+
+export function openDatabase(filename: string, options: DatabaseOptions = {}): DatabaseSync {
+  const busyTimeoutMs = normalizeBusyTimeoutMs(options.busyTimeoutMs);
   const db = new DatabaseSync(filename);
+  db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
+  return db;
+}
+
+export function createDatabase(filename: string, options: DatabaseOptions = {}): DatabaseSync {
+  const db = openDatabase(filename, options);
   migrate(db);
   return db;
 }
