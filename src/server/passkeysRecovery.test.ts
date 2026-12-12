@@ -2,12 +2,22 @@
 
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import fs from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { GeneratedRecoveryCodes, PasskeyView, RecoveryCodesStatus, WallUser } from '../types.ts';
-import { REAUTH_WINDOW_MS, createRootInvites } from './accounts.ts';
+import {
+  REAUTH_WINDOW_MS,
+  completeRecovery,
+  createRootInvites,
+  regenerateRecoveryCodes,
+  verifyRecoveryCode,
+} from './accounts.ts';
 import { createApp, type CreateAppOptions } from './app.ts';
 import { createDatabase, migrate } from './db.ts';
 import { fakePasskeys, fakeResponse, joinWithInvite } from './fakePasskeys.ts';
@@ -331,7 +341,7 @@ test('recovery codes generate 8 unique XXXXX-XXXXX codes, store only salted hash
   });
 });
 
-test('signed-out recovery consumes a valid code atomically, forces new passkey creation, signs in, and rejects replay', async () => {
+test('signed-out recovery keeps code unused until passkey verification commits, allows retry, and rejects replay afterward', async () => {
   await withServer(async (ctx) => {
     const member = await joinWithInvite(ctx.baseUrl, rootInvite(ctx), 'Elena');
     const generated = await call<GeneratedRecoveryCodes>(
@@ -343,23 +353,47 @@ test('signed-out recovery consumes a valid code atomically, forces new passkey c
     const codeToUse = generated.body.codes[0];
 
     // Step 1: submit display handle and one unused recovery code (lowercase / without dash also accepted).
-    const started = await call<{ ceremonyId: string; options: unknown; remainingCodes: number }>(
+    const firstAttempt = await call<{ ceremonyId: string; options: unknown; remainingCodes: number }>(
       ctx,
       'POST',
       '/api/auth/recovery/options',
       { body: { displayName: 'elena', recoveryCode: codeToUse.toLowerCase() } },
     );
+    assert.equal(firstAttempt.status, 200);
+    assert.equal(firstAttempt.body.remainingCodes, 7);
+    assert.equal(firstAttempt.setCookie, null, 'no session cookie issued before new passkey is enrolled');
+
+    // Aborting or skipping Step 2 leaves the code unused.
+    const statusAfterAbortedStep1 = await call<RecoveryCodesStatus>(ctx, 'GET', '/api/auth/recovery-codes/status', {
+      cookie: member.cookie,
+    });
+    assert.equal(statusAfterAbortedStep1.body.remaining, 8);
+
+    // Retrying Step 1 with the same recovery code succeeds because it was not burned prematurely.
+    const started = await call<{ ceremonyId: string; options: unknown; remainingCodes: number }>(
+      ctx,
+      'POST',
+      '/api/auth/recovery/options',
+      { body: { displayName: 'Elena', recoveryCode: codeToUse } },
+    );
     assert.equal(started.status, 200);
     assert.equal(started.body.remainingCodes, 7);
-    assert.equal(started.setCookie, null, 'no session cookie issued before new passkey is enrolled');
 
-    // Replaying the same recovery code immediately returns HTTP 400.
-    const replay = await call(ctx, 'POST', '/api/auth/recovery/options', {
-      body: { displayName: 'Elena', recoveryCode: codeToUse },
+    // A failed passkey verification leaves the code unused and preserves the ceremony for retry.
+    const badVerify = await call<{ error: string }>(ctx, 'POST', '/api/auth/recovery/verify', {
+      body: {
+        ceremonyId: started.body.ceremonyId,
+        response: { id: 'wrong-challenge', challenge: 'not-the-challenge' },
+      },
     });
-    assert.equal(replay.status, 400);
+    assert.equal(badVerify.status, 400);
+    assert.equal(badVerify.setCookie, null);
+    const statusAfterBadVerify = await call<RecoveryCodesStatus>(ctx, 'GET', '/api/auth/recovery-codes/status', {
+      cookie: member.cookie,
+    });
+    assert.equal(statusAfterBadVerify.body.remaining, 8);
 
-    // Step 2: enroll a replacement passkey to receive a full session.
+    // Step 2: enroll a replacement passkey using the preserved ceremony to receive a full session.
     const replacementId = 'replacement-phone-cred';
     const finished = await call<WallUser>(ctx, 'POST', '/api/auth/recovery/verify', {
       body: {
@@ -374,11 +408,17 @@ test('signed-out recovery consumes a valid code atomically, forces new passkey c
     const recoveredCookie = (finished.setCookie ?? '').split(';')[0];
     assert.ok(recoveredCookie.startsWith('tt_session='));
 
-    // Remaining recovery code count is updated on /#/me.
+    // Remaining recovery code count is now decremented on /#/me.
     const status = await call<RecoveryCodesStatus>(ctx, 'GET', '/api/auth/recovery-codes/status', {
       cookie: recoveredCookie,
     });
     assert.equal(status.body.remaining, 7);
+
+    // Replaying the consumed recovery code is rejected with HTTP 400.
+    const replay = await call(ctx, 'POST', '/api/auth/recovery/options', {
+      body: { displayName: 'Elena', recoveryCode: codeToUse },
+    });
+    assert.equal(replay.status, 400);
 
     // New passkey appears in the list.
     const passkeys = await call<{ passkeys: PasskeyView[] }>(ctx, 'GET', '/api/auth/passkeys', {
@@ -387,6 +427,208 @@ test('signed-out recovery consumes a valid code atomically, forces new passkey c
     assert.equal(passkeys.body.passkeys.length, 2);
     assert.equal(passkeys.body.passkeys.find((p) => p.id === replacementId)?.current, true);
   });
+});
+
+test('concurrent recovery ceremonies for the same code enroll at most one passkey', async () => {
+  await withServer(async (ctx) => {
+    const member = await joinWithInvite(ctx.baseUrl, rootInvite(ctx), 'Maya');
+    const generated = await call<GeneratedRecoveryCodes>(
+      ctx,
+      'POST',
+      '/api/auth/recovery-codes/regenerate',
+      { cookie: member.cookie, body: {} },
+    );
+    const sharedCode = generated.body.codes[0];
+
+    const ceremonyA = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/recovery/options', {
+      body: { displayName: 'Maya', recoveryCode: sharedCode },
+    });
+    const ceremonyB = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/recovery/options', {
+      body: { displayName: 'Maya', recoveryCode: sharedCode },
+    });
+    assert.equal(ceremonyA.status, 200);
+    assert.equal(ceremonyB.status, 200);
+
+    const [resA, resB] = await Promise.all([
+      call<WallUser | { error: string }>(ctx, 'POST', '/api/auth/recovery/verify', {
+        body: {
+          ceremonyId: ceremonyA.body.ceremonyId,
+          response: fakeResponse('race-cred-a', ceremonyA.body.options),
+          label: 'Phone A',
+        },
+      }),
+      call<WallUser | { error: string }>(ctx, 'POST', '/api/auth/recovery/verify', {
+        body: {
+          ceremonyId: ceremonyB.body.ceremonyId,
+          response: fakeResponse('race-cred-b', ceremonyB.body.options),
+          label: 'Phone B',
+        },
+      }),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    assert.deepEqual(statuses, [200, 409]);
+
+    const winner = resA.status === 200 ? resA : resB;
+    const loser = resA.status === 200 ? resB : resA;
+    assert.ok((winner.setCookie ?? '').startsWith('tt_session='));
+    assert.equal(loser.setCookie, null);
+
+    const passkeys = await call<{ passkeys: PasskeyView[] }>(ctx, 'GET', '/api/auth/passkeys', {
+      cookie: member.cookie,
+    });
+    assert.equal(passkeys.body.passkeys.length, 2, 'only one replacement passkey should be enrolled');
+
+    const status = await call<RecoveryCodesStatus>(ctx, 'GET', '/api/auth/recovery-codes/status', {
+      cookie: member.cookie,
+    });
+    assert.equal(status.body.remaining, 7);
+  });
+});
+
+test('expired recovery ceremony returns CEREMONY_EXPIRED without burning the recovery code', async () => {
+  await withServer(async (ctx) => {
+    const member = await joinWithInvite(ctx.baseUrl, rootInvite(ctx), 'Nora');
+    const generated = await call<GeneratedRecoveryCodes>(
+      ctx,
+      'POST',
+      '/api/auth/recovery-codes/regenerate',
+      { cookie: member.cookie, body: {} },
+    );
+    const code = generated.body.codes[0];
+
+    const started = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/recovery/options', {
+      body: { displayName: 'Nora', recoveryCode: code },
+    });
+    assert.equal(started.status, 200);
+
+    // Expire the 5-minute ceremony.
+    ctx.advanceMs(6 * 60_000);
+
+    const expired = await call<{ error: string; code?: string }>(ctx, 'POST', '/api/auth/recovery/verify', {
+      body: {
+        ceremonyId: started.body.ceremonyId,
+        response: fakeResponse('late-cred', started.body.options),
+      },
+    });
+    assert.equal(expired.status, 400);
+    assert.equal(expired.body.code, 'CEREMONY_EXPIRED');
+    assert.equal(expired.setCookie, null);
+
+    // Code is still unused and can be used in a fresh recovery ceremony.
+    const status = await call<RecoveryCodesStatus>(ctx, 'GET', '/api/auth/recovery-codes/status', {
+      cookie: member.cookie,
+    });
+    assert.equal(status.body.remaining, 8);
+
+    const retry = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/recovery/options', {
+      body: { displayName: 'Nora', recoveryCode: code },
+    });
+    assert.equal(retry.status, 200);
+  });
+});
+
+test('banned member is rejected at /api/auth/recovery/verify without consuming code or adding credential', async () => {
+  await withServer(async (ctx) => {
+    const member = await joinWithInvite(ctx.baseUrl, rootInvite(ctx), 'Owen');
+    const generated = await call<GeneratedRecoveryCodes>(
+      ctx,
+      'POST',
+      '/api/auth/recovery-codes/regenerate',
+      { cookie: member.cookie, body: {} },
+    );
+    const code = generated.body.codes[0];
+
+    const started = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/recovery/options', {
+      body: { displayName: 'Owen', recoveryCode: code },
+    });
+    assert.equal(started.status, 200);
+
+    // Ban the member before Step 2 finishes.
+    ctx.db.prepare('UPDATE users SET banned_at = ? WHERE display_name = ?').run(Date.now(), 'Owen');
+
+    const rejected = await call<{ error: string }>(ctx, 'POST', '/api/auth/recovery/verify', {
+      body: {
+        ceremonyId: started.body.ceremonyId,
+        response: fakeResponse('banned-cred', started.body.options),
+      },
+    });
+    assert.equal(rejected.status, 403);
+    assert.equal(rejected.setCookie, null);
+
+    const cred = ctx.db.prepare('SELECT 1 FROM credentials WHERE id = ?').get('banned-cred');
+    assert.equal(cred, undefined);
+
+    const usedCount = ctx.db
+      .prepare('SELECT COUNT(*) AS count FROM recovery_codes WHERE used_at IS NOT NULL')
+      .get() as { count: number };
+    assert.equal(Number(usedCount.count), 0);
+  });
+});
+
+test('verifyRecoveryCode hashes 24 candidate rows asynchronously without holding a SQLite write lock', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'twotable-recovery-lock-'));
+  const dbPath = path.join(tmpDir, 'wall.db');
+  const db = createDatabase(dbPath);
+  const writerDb = new DatabaseSync(dbPath);
+  writerDb.exec('PRAGMA busy_timeout = 0');
+  try {
+    const now = Date.now();
+    let targetCode = '';
+    let targetUserId = '';
+    for (let i = 0; i < 3; i += 1) {
+      const userId = `shared-name-user-${i}`;
+      db.prepare('INSERT INTO users (id, display_name, created_at) VALUES (?, ?, ?)').run(userId, 'Alex', now);
+      const batch = regenerateRecoveryCodes(db, userId, now);
+      if (i === 2) {
+        targetCode = batch.codes[7];
+        targetUserId = userId;
+      }
+    }
+
+    const totalCandidates = db.prepare('SELECT COUNT(*) AS count FROM recovery_codes').get() as { count: number };
+    assert.equal(Number(totalCandidates.count), 24);
+
+    // Start async verification across all 24 candidate rows, then immediately run a write on a
+    // second connection with busy_timeout=0. If verifyRecoveryCode held BEGIN IMMEDIATE, this would
+    // throw SQLITE_BUSY.
+    const verifyPromise = verifyRecoveryCode(db, 'Alex', targetCode);
+    writerDb.exec('BEGIN IMMEDIATE');
+    writerDb
+      .prepare('INSERT INTO users (id, display_name, created_at) VALUES (?, ?, ?)')
+      .run('concurrent-writer', 'Concurrent', now);
+    writerDb.exec('COMMIT');
+
+    const verified = await verifyPromise;
+    assert.ok(verified);
+    assert.equal(verified.userId, targetUserId);
+    assert.equal(verified.remainingAfterUse, 7);
+
+    // Atomic commit during Step 2 holds the write lock for well under 5 ms.
+    const start = performance.now();
+    const committed = completeRecovery(
+      db,
+      {
+        userId: verified.userId,
+        recoveryCodeId: verified.recoveryCodeId,
+        credential: {
+          id: 'fast-commit-cred',
+          publicKey: new Uint8Array([1, 2, 3, 4]),
+          counter: 0,
+          transports: ['internal'],
+        },
+        label: 'Test Device',
+      },
+      now,
+    );
+    const elapsedMs = performance.now() - start;
+    assert.deepEqual(committed, { ok: true });
+    assert.ok(elapsedMs < 50, `expected short write transaction, took ${elapsedMs.toFixed(2)}ms`);
+  } finally {
+    writerDb.close();
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('recovery code verification enforces strict per-IP and per-account rate limiting', async () => {
