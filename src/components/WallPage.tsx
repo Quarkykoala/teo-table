@@ -16,7 +16,7 @@ interface WallPageProps {
   me: WallUser | null;
   meError: string | null;
   sessionStatus: 'loading' | 'ready' | 'error';
-  showReaderHero: boolean;
+  showHero: boolean;
   signedIn: boolean;
   signingIn: boolean;
   signInError: string | null;
@@ -31,6 +31,7 @@ interface WallPageProps {
   loadingOlder: boolean;
   olderError: string | null;
   onSignIn: () => void;
+  onNavigateToJoin: (code: string) => void;
   onToggleRecovery: () => void;
   onRecovered: (user: WallUser) => void;
   onCancelRecovery: () => void;
@@ -49,7 +50,7 @@ export function WallPage({
   me,
   meError,
   sessionStatus,
-  showReaderHero,
+  showHero,
   signedIn,
   signingIn,
   signInError,
@@ -64,6 +65,7 @@ export function WallPage({
   loadingOlder,
   olderError,
   onSignIn,
+  onNavigateToJoin,
   onToggleRecovery,
   onRecovered,
   onCancelRecovery,
@@ -79,7 +81,7 @@ export function WallPage({
 }: WallPageProps) {
   return (
     <>
-      {showReaderHero ? (
+      {showHero ? (
         <SketchHero labelledBy="reader-heading">
           <p className="wall-kicker animate-editorial-up stagger-1">Written by people. Read by people.</p>
           <h1 className="wall-headline animate-editorial-up stagger-2" id="reader-heading">
@@ -94,7 +96,7 @@ export function WallPage({
               <KeyRound className="button-icon" aria-hidden="true" />
               {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
             </button>
-            <CodeEntry />
+            <CodeEntry onNavigate={onNavigateToJoin} />
             <div className="recovery-link-row">
               <button
                 type="button"
@@ -124,7 +126,7 @@ export function WallPage({
         </SketchHero>
       ) : null}
       <div className="wall-column">
-        {!showReaderHero ? (
+        {!showHero ? (
           <section className="wall-intro">
             <p className="wall-kicker animate-editorial-up stagger-1">
               Written by people. Read by people.

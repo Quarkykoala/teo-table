@@ -22,6 +22,8 @@ export function SketchHero({ labelledBy, imagePriority = 'high', children }: Ske
           src={tableArt}
           alt="A blue-ink drawing of two women and a man talking and smiling across a small café table"
           className="sketch-hero-art"
+          width={1447}
+          height={1087}
           decoding="async"
           fetchPriority={imagePriority === 'high' ? 'high' : undefined}
           onError={() => setImgError(true)}

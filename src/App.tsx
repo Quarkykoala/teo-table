@@ -6,6 +6,7 @@ import { executeSignOut } from './utils/signOut';
 import { Header, type WallRoute } from './components/Header';
 import type { FeedStatus } from './components/WallPage';
 import type { WallAnswer, WallPrompt, WallUser } from './types';
+import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 import { parseLocation, type WallLocation } from './utils/location';
 
 const JoinPage = lazy(() => import('./components/JoinPage').then((m) => ({ default: m.JoinPage })));
@@ -49,6 +50,7 @@ export default function App() {
   const [location, setLocation] = useState<WallLocation>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [likelySignedIn] = useState<boolean>(() => readSessionHint());
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
   const [showRecovery, setShowRecovery] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -120,6 +122,7 @@ export default function App() {
       if (sessionRequestRef.current !== requestId) {
         return;
       }
+      writeSessionHint(user.signedIn === true);
       setMe(user);
       setMeError(null);
       setSessionStatus('ready');
@@ -137,10 +140,10 @@ export default function App() {
   // My posts is for members; a reader who lands there is redirected to the wall once session resolves.
   const route: WallRoute =
     location.route === 'me' && sessionStatus === 'ready' && !signedIn ? 'wall' : location.route;
-  const showReaderHero =
-    (sessionStatus === 'ready' && !signedIn) ||
+  const showHero =
     sessionStatus === 'error' ||
-    (sessionStatus === 'loading' && meError !== null);
+    (sessionStatus === 'loading' && meError !== null) ||
+    shouldShowHero(me, likelySignedIn);
 
   useEffect(() => {
     void loadSession();
@@ -228,6 +231,7 @@ export default function App() {
   };
 
   const handleSignedIn = (user: WallUser): void => {
+    writeSessionHint(user.signedIn === true);
     sessionRequestRef.current += 1;
     setMe(user);
     setMeError(null);
@@ -275,6 +279,23 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
+  const handleNavigateToJoin = (code: string): void => {
+    window.history.pushState(null, '', `/join/${encodeURIComponent(code)}`);
+    setLocation({ route: 'join', inviteCode: code });
+    window.scrollTo(0, 0);
+  };
+
+  const handleReplaceJoinCode = (code: string): void => {
+    window.history.replaceState(null, '', `/join/${encodeURIComponent(code)}`);
+    setLocation({ route: 'join', inviteCode: code });
+  };
+
+  const handleNavigateToWall = (): void => {
+    window.history.pushState(null, '', '/#/');
+    setLocation({ route: 'wall', inviteCode: null });
+    window.scrollTo(0, 0);
+  };
+
   const handleSignOut = async (): Promise<void> => {
     if (signingOut) {
       return;
@@ -284,6 +305,7 @@ export default function App() {
     try {
       const outcome = await executeSignOut({ signOut, getMe });
       if (outcome.signedOut) {
+        writeSessionHint(outcome.user.signedIn === true);
         sessionRequestRef.current += 1;
         setMe(outcome.user);
         setMeError(null);
@@ -309,9 +331,15 @@ export default function App() {
       />
 
       <main className="wall-main">
-        <Suspense fallback={null}>
+        <Suspense fallback={<div style={{ minHeight: '100vh' }} aria-hidden="true" />}>
           {route === 'join' ? (
-            <JoinPage code={location.inviteCode} me={me} onJoined={handleJoined} />
+            <JoinPage
+              code={location.inviteCode}
+              me={me}
+              onJoined={handleJoined}
+              onReplaceCode={handleReplaceJoinCode}
+              onGoToWall={handleNavigateToWall}
+            />
           ) : route === 'me' ? (
             sessionStatus === 'ready' && signedIn ? (
               <MePage
@@ -355,7 +383,7 @@ export default function App() {
               me={me}
               meError={meError}
               sessionStatus={sessionStatus}
-              showReaderHero={showReaderHero}
+              showHero={showHero}
               signedIn={signedIn}
               signingIn={signingIn}
               signInError={signInError}
@@ -370,6 +398,7 @@ export default function App() {
               loadingOlder={loadingOlder}
               olderError={olderError}
               onSignIn={() => void handleSignIn()}
+              onNavigateToJoin={handleNavigateToJoin}
               onToggleRecovery={() => {
                 setShowRecovery((open) => !open);
                 setSignInError(null);

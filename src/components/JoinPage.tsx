@@ -2,7 +2,7 @@
 
 import { Check, Copy, KeyRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, MouseEvent } from 'react';
 import { errorMessage, lookupInvite, regenerateRecoveryCodes } from '../api';
 import {
   PASSKEY_CREATE_CANCELLED_NOTE,
@@ -13,6 +13,7 @@ import {
 import type { InviteLookup, WallUser } from '../types';
 import { FormField, focusFirstInvalidField } from './FormField';
 import { displayInviteCode, inviteLink } from './InvitesPanel';
+import { parseTypedCode } from './inviteCodeInput';
 import { RecoveryCodesModal } from './RecoveryCodesModal';
 import { SketchHero } from './SketchHero';
 import { WaitlistForm } from './WaitlistForm';
@@ -25,20 +26,25 @@ interface JoinPageProps {
   code: string | null;
   me: WallUser | null;
   onJoined: (user: WallUser) => void;
+  onReplaceCode: (code: string) => void;
+  onGoToWall?: () => void;
 }
 
-export function JoinPage({ code, me, onJoined }: JoinPageProps) {
+export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: JoinPageProps) {
   const [status, setStatus] = useState<Status>(code ? 'checking' : 'invalid');
   const [invite, setInvite] = useState<InviteLookup | null>(null);
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryInput, setRetryInput] = useState('');
+  const [retryError, setRetryError] = useState<string | null>(null);
   const [joinedUser, setJoinedUser] = useState<WallUser | null>(null);
   const [initialCodes, setInitialCodes] = useState<string[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const retryInputRef = useRef<HTMLInputElement>(null);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
@@ -50,6 +56,7 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
     }
     let cancelled = false;
     setStatus('checking');
+    setInvite(null);
     setError(null);
     lookupInvite(code)
       .then((result) => {
@@ -74,6 +81,37 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
       return;
     }
     setRetryCount((count) => count + 1);
+  };
+
+  const handleRetrySubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const parsed = parseTypedCode(retryInput);
+    if (!parsed) {
+      setRetryError('Invite codes are 10 letters and numbers, like ABCDE-FGHJK, or a full invite link.');
+      focusFirstInvalidField(event.currentTarget, retryInputRef.current);
+      return;
+    }
+    setRetryError(null);
+    onReplaceCode(parsed);
+    if (parsed === code) {
+      setRetryCount((count) => count + 1);
+    }
+  };
+
+  const handleWallLinkClick = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (
+      !onGoToWall ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onGoToWall();
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -207,12 +245,53 @@ export function JoinPage({ code, me, onJoined }: JoinPageProps) {
 
       {status === 'invalid' ? (
         <>
-          <div className="state-note state-error" role="alert">
-            <p>
-              This invite link has already been used or no longer works. Ask whoever sent it for a new
-              one. You can still <a href="/#/">read the wall</a>.
+          <section className="box join-recovery animate-editorial-up stagger-4" aria-label="Try another invite code">
+            <p className="join-recovery-alert" role="alert">
+              This invite link has already been used or no longer works. Check for a typo below, or
+              ask whoever sent it for a new one.
             </p>
-          </div>
+            <hr className="join-recovery-divider" />
+            <form className="join-recovery-form" onSubmit={handleRetrySubmit} noValidate>
+              <label className="field-label" htmlFor="join-retry-code-input">
+                Try another code or paste an invite link
+              </label>
+              <div className="join-recovery-row">
+                <input
+                  id="join-retry-code-input"
+                  ref={retryInputRef}
+                  className="wall-input"
+                  type="text"
+                  value={retryInput}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="ABCDE-FGHJK or https://curiousdates.com/join/..."
+                  required
+                  aria-required="true"
+                  aria-invalid={retryError ? true : undefined}
+                  aria-describedby={retryError ? 'join-retry-code-error' : undefined}
+                  onChange={(event) => {
+                    setRetryInput(event.target.value);
+                    if (retryError) {
+                      setRetryError(null);
+                    }
+                  }}
+                />
+                <button type="submit" className="button-primary">
+                  Check code
+                </button>
+              </div>
+              {retryError ? (
+                <p id="join-retry-code-error" className="form-error" role="alert">
+                  {retryError}
+                </p>
+              ) : null}
+            </form>
+            <div className="join-recovery-foot">
+              <a className="join-recovery-link" href="/#/" onClick={handleWallLinkClick}>
+                Or read the wall without an account
+              </a>
+            </div>
+          </section>
           <div className="join-waitlist-wrap">
             <WaitlistForm heading="Want a fresh invite when the next seat opens?" />
           </div>
