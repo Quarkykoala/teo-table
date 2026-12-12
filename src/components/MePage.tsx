@@ -79,6 +79,7 @@ function DeleteControl({
 
 interface MePageProps {
   showNamePrompt: boolean;
+  displayName?: string | null;
   signingOut: boolean;
   signOutError: string | null;
   onNameSaved: (user: WallUser) => void;
@@ -88,6 +89,7 @@ interface MePageProps {
 
 export function MePage({
   showNamePrompt,
+  displayName = null,
   signingOut,
   signOutError,
   onNameSaved,
@@ -189,7 +191,7 @@ export function MePage({
         Everything you have written on the wall, including anonymous posts. Only you can see this page.
       </p>
 
-      <InvitesPanel />
+      <InvitesPanel displayName={displayName} />
 
       <PasskeysPanel onSignedOut={onSignOut} />
 

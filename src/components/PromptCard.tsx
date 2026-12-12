@@ -3,6 +3,7 @@
 import type { WallAnswer, WallPrompt } from '../types';
 import { answerCountLabel } from '../utils/labels';
 import { formatCraft, formatFullTime, formatRelativeTime } from '../utils/time';
+import { hasNewerActivity } from '../utils/wallState';
 import { AnswerComposer } from './AnswerComposer';
 import { AnswerList } from './AnswerList';
 import { ListenButton } from './ListenButton';
@@ -17,11 +18,14 @@ interface PromptCardProps {
   onAnswerPosted: (promptId: number, answer: WallAnswer | null) => void;
   /** Called when a report hides this prompt, so the wall can refresh. */
   onHidden: () => void;
+  /** Called when a signed-out reader clicks "Answer this prompt" to jump to the join flow. */
+  onRequestJoin?: () => void;
 }
 
-export function PromptCard({ prompt, signedIn, onAnswerPosted, onHidden }: PromptCardProps) {
+export function PromptCard({ prompt, signedIn, onAnswerPosted, onHidden, onRequestJoin }: PromptCardProps) {
   const answers = Array.isArray(prompt.answers) ? prompt.answers : [];
   const answerCount = typeof prompt.answerCount === 'number' ? prompt.answerCount : answers.length;
+  const showLatestActivity = hasNewerActivity(prompt);
 
   return (
     <article className="prompt-card">
@@ -35,6 +39,18 @@ export function PromptCard({ prompt, signedIn, onAnswerPosted, onHidden }: Promp
             </time>
             {' · '}
             {formatCraft(prompt)}
+            {showLatestActivity ? (
+              <>
+                {' · '}
+                <time
+                  className="prompt-activity"
+                  dateTime={prompt.lastActivityAt}
+                  title={formatFullTime(prompt.lastActivityAt)}
+                >
+                  Latest answer {formatRelativeTime(prompt.lastActivityAt)}
+                </time>
+              </>
+            ) : null}
           </span>
         </div>
 
@@ -44,6 +60,15 @@ export function PromptCard({ prompt, signedIn, onAnswerPosted, onHidden }: Promp
           <span className="answer-count">{answerCountLabel(answerCount)}</span>
           <span className="prompt-actions">
             <ListenButton prompt={prompt} />
+            {!signedIn && onRequestJoin ? (
+              <button
+                type="button"
+                className="link-button prompt-join-trigger"
+                onClick={onRequestJoin}
+              >
+                Answer this prompt
+              </button>
+            ) : null}
             {signedIn ? <ReportLink itemType="prompt" itemId={prompt.id} onHidden={onHidden} /> : null}
           </span>
         </div>

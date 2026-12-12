@@ -1,7 +1,9 @@
 /** /#/ — the shared wall feed, reader hero, and prompt composer. */
 
+import { useRef } from 'react';
 import { KeyRound } from 'lucide-react';
-import type { WallAnswer, WallPrompt, WallUser } from '../types';
+import type { WallAnswer, WallPrompt, WallSort, WallUser } from '../types';
+import { scrollAndFocusJoinTarget } from '../utils/focusJoin';
 import { CodeEntry } from './CodeEntry';
 import { Composer } from './Composer';
 import { NamePrompt } from './NamePrompt';
@@ -9,6 +11,7 @@ import { PromptCard } from './PromptCard';
 import { RecoveryFlow } from './RecoveryFlow';
 import { SketchHero } from './SketchHero';
 import { WaitlistForm } from './WaitlistForm';
+import { WelcomeStrip } from './WelcomeStrip';
 
 export type FeedStatus = 'loading' | 'ready' | 'error';
 
@@ -18,13 +21,18 @@ interface WallPageProps {
   sessionStatus: 'loading' | 'ready' | 'error';
   showHero: boolean;
   signedIn: boolean;
+  displayName: string;
+  invitesLeft: number;
+  showWelcome: boolean;
+  composerExpandSignal: number;
   signingIn: boolean;
   signInError: string | null;
   signInNotice: string | null;
   showRecovery: boolean;
   nameSkipped: boolean;
   prompts: WallPrompt[];
-  nextBefore: number | null;
+  sort: WallSort;
+  hasOlderPage: boolean;
   feedStatus: FeedStatus;
   feedError: string | null;
   retryingWall: boolean;
@@ -38,9 +46,13 @@ interface WallPageProps {
   onRetrySession: () => void;
   onNameSaved: (user: WallUser) => void;
   onSkipName: () => void;
+  onAnswerQuestion: () => void;
+  onShareInvite: () => void;
+  onDismissWelcome: () => void;
   onPromptPosted: (posted: WallPrompt | null) => void;
   onAnswerPosted: (promptId: number, answer: WallAnswer | null) => void;
   onItemHidden: () => void;
+  onSortChange: (nextSort: WallSort) => void;
   onRetryWall: () => void;
   onRetryRefresh: () => void;
   onLoadOlder: () => void;
@@ -52,13 +64,18 @@ export function WallPage({
   sessionStatus,
   showHero,
   signedIn,
+  displayName,
+  invitesLeft,
+  showWelcome,
+  composerExpandSignal,
   signingIn,
   signInError,
   signInNotice,
   showRecovery,
   nameSkipped,
   prompts,
-  nextBefore,
+  sort,
+  hasOlderPage,
   feedStatus,
   feedError,
   retryingWall,
@@ -72,13 +89,23 @@ export function WallPage({
   onRetrySession,
   onNameSaved,
   onSkipName,
+  onAnswerQuestion,
+  onShareInvite,
+  onDismissWelcome,
   onPromptPosted,
   onAnswerPosted,
   onItemHidden,
+  onSortChange,
   onRetryWall,
   onRetryRefresh,
   onLoadOlder,
 }: WallPageProps) {
+  const joinActionsRef = useRef<HTMLDivElement>(null);
+
+  const handleRequestJoin = (): void => {
+    scrollAndFocusJoinTarget(joinActionsRef.current);
+  };
+
   return (
     <>
       {showHero ? (
@@ -91,12 +118,12 @@ export function WallPage({
             Anyone can read the wall. To ask or answer you need an invite from a member, so every
             voice here belongs to a real person someone vouched for.
           </p>
-          <div className="sketch-hero-actions animate-editorial-up stagger-4">
+          <div className="sketch-hero-actions animate-editorial-up stagger-4" ref={joinActionsRef}>
             <button type="button" className="button-primary" onClick={onSignIn} disabled={signingIn}>
               <KeyRound className="button-icon" aria-hidden="true" />
               {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
             </button>
-            <CodeEntry onNavigate={onNavigateToJoin} />
+            <CodeEntry id="invite-code-input" onNavigate={onNavigateToJoin} />
             <div className="recovery-link-row">
               <button
                 type="button"
@@ -125,22 +152,7 @@ export function WallPage({
           </div>
         </SketchHero>
       ) : null}
-      <div className="wall-column">
-        {!showHero ? (
-          <section className="wall-intro">
-            <p className="wall-kicker animate-editorial-up stagger-1">
-              Written by people. Read by people.
-            </p>
-            <h1 className="wall-headline animate-editorial-up stagger-2">
-              Ask the table something—<em>and hear real people answer.</em>
-            </h1>
-            <p className="wall-lede animate-editorial-up stagger-3">
-              Every prompt and answer here is typed or spoken by a person. Read each other’s words, post
-              under your name or anonymously, and take your time.
-            </p>
-          </section>
-        ) : null}
-
+      <div className={signedIn ? 'wall-column is-signed-in' : 'wall-column'}>
         {meError ? (
           <div className="state-note state-error" role="alert">
             <p>Could not load your session. {meError}</p>
@@ -159,7 +171,49 @@ export function WallPage({
           <NamePrompt onSaved={onNameSaved} onSkip={onSkipName} />
         ) : null}
 
-        {signedIn ? <Composer onPosted={onPromptPosted} /> : null}
+        {signedIn && showWelcome ? (
+          <WelcomeStrip
+            displayName={displayName}
+            invitesLeft={invitesLeft}
+            hasPrompts={prompts.length > 0}
+            onAnswerQuestion={onAnswerQuestion}
+            onShareInvite={onShareInvite}
+            onDismiss={onDismissWelcome}
+          />
+        ) : null}
+
+        {signedIn ? (
+          <Composer
+            onPosted={onPromptPosted}
+            expandSignal={composerExpandSignal}
+          />
+        ) : null}
+
+        <div className="wall-sort-bar">
+          <div className="wall-sort-tabs" role="tablist" aria-label="Sort prompts">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sort === 'activity'}
+              className={sort === 'activity' ? 'wall-sort-tab is-active' : 'wall-sort-tab'}
+              onClick={() => onSortChange('activity')}
+            >
+              Recent activity
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sort === 'newest'}
+              className={sort === 'newest' ? 'wall-sort-tab is-active' : 'wall-sort-tab'}
+              onClick={() => onSortChange('newest')}
+            >
+              Newest prompts
+            </button>
+          </div>
+          <p className="wall-sort-caption">
+            {sort === 'activity' ? 'Ordered by latest human answer' : 'Ordered by newest prompt'}
+          </p>
+        </div>
 
         {feedStatus === 'loading' ? (
           <div className="state-note" role="status">
@@ -211,11 +265,12 @@ export function WallPage({
                 signedIn={signedIn}
                 onAnswerPosted={onAnswerPosted}
                 onHidden={onItemHidden}
+                onRequestJoin={showHero ? handleRequestJoin : undefined}
               />
             ))
           : null}
 
-        {feedStatus === 'ready' && nextBefore !== null ? (
+        {feedStatus === 'ready' && hasOlderPage ? (
           <div className="older-row">
             <button
               type="button"
@@ -231,6 +286,42 @@ export function WallPage({
               </p>
             ) : null}
           </div>
+        ) : null}
+
+        {showHero && feedStatus === 'ready' ? (
+          <section className="box join-card" aria-labelledby="wall-join-heading">
+            <h2 className="box-head" id="wall-join-heading">
+              Join the table
+            </h2>
+            <div className="box-body">
+              <p className="help-text">
+                Have an invite from a member, or already have a passkey? Sign in to ask a
+                question or answer any prompt.
+              </p>
+              <div className="join-card-actions">
+                <button
+                  type="button"
+                  className="button-primary"
+                  onClick={onSignIn}
+                  disabled={signingIn}
+                >
+                  <KeyRound className="button-icon" aria-hidden="true" />
+                  {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
+                </button>
+                <CodeEntry onNavigate={onNavigateToJoin} />
+                {signInNotice ? (
+                  <p className="form-note" role="status">
+                    {signInNotice}
+                  </p>
+                ) : null}
+                {signInError ? (
+                  <p className="form-error" role="alert">
+                    {signInError}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </section>
         ) : null}
       </div>
     </>

@@ -1,10 +1,11 @@
 /**
- * The blue-ink drawing of three people talking across a café table, full width, with the page's
- * words on the paper side. Used where people meet TwoTable before signing in.
+ * After Hours opening: a night street where one window lights up, then another — someone writing
+ * on the left, someone reading on the right. The middle of the illustration stays open for the
+ * page's words. Used where people meet TwoTable before signing in.
  */
 
 import { useState, type ReactNode } from 'react';
-import tableArt from '../assets/images/table-of-three.webp';
+import nightArt from '../assets/images/night-windows.webp';
 
 interface SketchHeroProps {
   labelledBy: string;
@@ -12,24 +13,46 @@ interface SketchHeroProps {
   children: ReactNode;
 }
 
+/** [left %, top %, size px] — a few stars over the rooftops, twinkling twice on arrival. */
+const STARS: Array<[number, number, number]> = [
+  [26, 60, 8],
+  [31, 19, 6],
+  [73, 68, 7],
+  [76, 23, 10],
+  [63, 12, 7],
+  [23, 30, 5],
+  [37, 78, 5],
+  [72, 44, 4],
+];
+
 export function SketchHero({ labelledBy, imagePriority = 'high', children }: SketchHeroProps) {
   const [imgError, setImgError] = useState(false);
 
   return (
     <section className="sketch-hero" aria-labelledby={labelledBy}>
-      {!imgError ? (
-        <img
-          src={tableArt}
-          alt="A blue-ink drawing of two women and a man talking and smiling across a small café table"
-          className="sketch-hero-art"
-          width={1447}
-          height={1087}
-          decoding="async"
-          fetchPriority={imagePriority === 'high' ? 'high' : undefined}
-          onError={() => setImgError(true)}
-        />
-      ) : null}
-      <div className="sketch-hero-wash" aria-hidden="true" />
+      <div className="sketch-hero-night" aria-hidden="true">
+        {!imgError ? (
+          <img
+            src={nightArt}
+            alt=""
+            className="sketch-hero-art"
+            width={2172}
+            height={724}
+            decoding="async"
+            fetchPriority={imagePriority === 'high' ? 'high' : undefined}
+            onError={() => setImgError(true)}
+          />
+        ) : null}
+        <div className="sketch-hero-light is-writer" />
+        <div className="sketch-hero-light is-reader" />
+        {STARS.map(([x, y, size], i) => (
+          <i
+            key={i}
+            className="sketch-hero-star"
+            style={{ left: `${x}%`, top: `${y}%`, width: size, animationDelay: `${250 + i * 155}ms` }}
+          />
+        ))}
+      </div>
       <div className="sketch-hero-content">{children}</div>
     </section>
   );

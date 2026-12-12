@@ -5,9 +5,15 @@ import { errorMessage, getMe, getWall, signOut } from './api';
 import { executeSignOut } from './utils/signOut';
 import { Header, type WallRoute } from './components/Header';
 import type { FeedStatus } from './components/WallPage';
-import type { WallAnswer, WallPrompt, WallUser } from './types';
+import {
+  clearWelcomePending,
+  isWelcomePending,
+  markWelcomePending,
+} from './components/welcomeState';
+import type { WallAnswer, WallPrompt, WallSort, WallUser } from './types';
 import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 import { parseLocation, type WallLocation } from './utils/location';
+import { applyPostedAnswer, parseWallSortParam } from './utils/wallState';
 
 const JoinPage = lazy(() => import('./components/JoinPage').then((m) => ({ default: m.JoinPage })));
 const MePage = lazy(() => import('./components/MePage').then((m) => ({ default: m.MePage })));
@@ -20,22 +26,19 @@ function readLocation(): WallLocation {
   return parseLocation(window.location.pathname, window.location.hash);
 }
 
+function readSortFromSearch(): WallSort {
+  return parseWallSortParam(new URLSearchParams(window.location.search).get('sort'));
+}
+
+function writeSortToUrl(sort: WallSort): void {
+  const url = new URL(window.location.href);
+  url.searchParams.set('sort', sort);
+  window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
 /** Leave /join/CODE for the wall without a reload, so the invite link is not left in the bar. */
 function goToWall(): void {
   window.history.replaceState(null, '', '/#/');
-}
-
-function answersOf(prompt: WallPrompt): WallAnswer[] {
-  return Array.isArray(prompt.answers) ? prompt.answers : [];
-}
-
-function withAnswer(prompt: WallPrompt, answer: WallAnswer): WallPrompt {
-  const answers = answersOf(prompt);
-  if (answers.some((existing) => existing.id === answer.id)) {
-    return prompt;
-  }
-  const answerCount = typeof prompt.answerCount === 'number' ? prompt.answerCount : answers.length;
-  return { ...prompt, answers: [...answers, answer], answerCount: answerCount + 1 };
 }
 
 function isUsablePrompt(value: WallPrompt | null): value is WallPrompt {
@@ -59,52 +62,64 @@ export default function App() {
   const [sessionStatus, setSessionStatus] = useState<SessionStatus>('loading');
   const [meError, setMeError] = useState<string | null>(null);
   const [nameSkipped, setNameSkipped] = useState(false);
+  const [showWelcome, setShowWelcome] = useState<boolean>(() => isWelcomePending());
+  const [invitesOpen, setInvitesOpen] = useState(false);
+  const [composerExpandSignal, setComposerExpandSignal] = useState(0);
   const sessionRequestRef = useRef(0);
 
   const [prompts, setPrompts] = useState<WallPrompt[]>([]);
+  const [sort, setSort] = useState<WallSort>(readSortFromSearch);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('loading');
   const [feedError, setFeedError] = useState<string | null>(null);
   const [retryingWall, setRetryingWall] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
   const wallRequestedRef = useRef(false);
+  const loadedSortRef = useRef<WallSort | null>(null);
   const hasLoadedRef = useRef(false);
-  const wallRequestSeqRef = useRef(0);
+  const wallRequestIdRef = useRef(0);
 
-  const loadWall = async (showLoading: boolean): Promise<void> => {
+  const loadWall = async (showLoading: boolean, targetSort: WallSort = sort): Promise<void> => {
     wallRequestedRef.current = true;
-    const requestSeq = ++wallRequestSeqRef.current;
+    loadedSortRef.current = targetSort;
+    const requestId = ++wallRequestIdRef.current;
     if (showLoading) {
       setFeedStatus('loading');
     }
     setRetryingWall(true);
     setFeedError(null);
+    setOlderError(null);
 
     try {
-      const page = await getWall(null, WALL_PAGE_SIZE);
-      if (wallRequestSeqRef.current !== requestSeq) {
+      const page = await getWall({ sort: targetSort, limit: WALL_PAGE_SIZE });
+      if (requestId !== wallRequestIdRef.current) {
         return;
       }
       hasLoadedRef.current = true;
       setPrompts(page.prompts);
       setNextBefore(page.nextBefore);
+      setNextCursor(page.nextCursor);
       setFeedStatus('ready');
     } catch (err) {
-      if (wallRequestSeqRef.current !== requestSeq) {
+      if (requestId !== wallRequestIdRef.current) {
         return;
       }
       setFeedError(errorMessage(err));
       setFeedStatus(showLoading || !hasLoadedRef.current ? 'error' : 'ready');
     } finally {
-      if (wallRequestSeqRef.current === requestSeq) {
+      if (wallRequestIdRef.current === requestId) {
         setRetryingWall(false);
       }
     }
   };
 
   useEffect(() => {
-    const handleChange = (): void => setLocation(readLocation());
+    const handleChange = (): void => {
+      setLocation(readLocation());
+      setSort(readSortFromSearch());
+    };
     window.addEventListener('hashchange', handleChange);
     window.addEventListener('popstate', handleChange);
     return () => {
@@ -112,6 +127,11 @@ export default function App() {
       window.removeEventListener('popstate', handleChange);
     };
   }, []);
+
+  useEffect(() => {
+    setSignInError(null);
+    setSignInNotice(null);
+  }, [location.route, location.inviteCode]);
 
   const loadSession = useCallback(async (): Promise<void> => {
     const requestId = ++sessionRequestRef.current;
@@ -153,11 +173,17 @@ export default function App() {
   }, [loadSession]);
 
   useEffect(() => {
-    // Only fetch the wall when the resolved route is 'wall'; later refreshes go through handlers.
-    if (route === 'wall' && !wallRequestedRef.current) {
-      void loadWall(true);
+    // Only fetch the wall when the resolved route is 'wall', on first visit or when sort changes.
+    if (route !== 'wall') {
+      return;
     }
-  }, [route]);
+    if (!wallRequestedRef.current || loadedSortRef.current !== sort) {
+      setNextBefore(null);
+      setNextCursor(null);
+      setLoadingOlder(false);
+      void loadWall(true, sort);
+    }
+  }, [route, sort]);
 
   useEffect(() => {
     if (location.route === 'me' && sessionStatus === 'ready' && !signedIn) {
@@ -166,30 +192,73 @@ export default function App() {
     }
   }, [location.route, sessionStatus, signedIn]);
 
+  const handleSortChange = (nextSort: WallSort): void => {
+    if (nextSort === sort) {
+      return;
+    }
+    writeSortToUrl(nextSort);
+    setSort(nextSort);
+  };
+
+  const hasOlderPage = nextCursor !== null || (sort === 'newest' && nextBefore !== null);
+
   const handleLoadOlder = async (): Promise<void> => {
-    if (nextBefore === null || loadingOlder) {
+    if (!hasOlderPage || loadingOlder) {
       return;
     }
 
+    const requestId = wallRequestIdRef.current;
     setLoadingOlder(true);
     setOlderError(null);
 
     try {
-      const page = await getWall(nextBefore, WALL_PAGE_SIZE);
+      const page = await getWall({
+        sort,
+        cursor: nextCursor,
+        before: sort === 'newest' ? nextBefore : null,
+        limit: WALL_PAGE_SIZE,
+      });
+      if (requestId !== wallRequestIdRef.current) {
+        return;
+      }
       setPrompts((previous) => {
         const known = new Set(previous.map((prompt) => prompt.id));
         const older = page.prompts.filter((prompt) => !known.has(prompt.id));
         return [...previous, ...older];
       });
       setNextBefore(page.nextBefore);
+      setNextCursor(page.nextCursor);
     } catch (err) {
+      if (requestId !== wallRequestIdRef.current) {
+        return;
+      }
       setOlderError(errorMessage(err));
     } finally {
-      setLoadingOlder(false);
+      if (requestId === wallRequestIdRef.current) {
+        setLoadingOlder(false);
+      }
     }
   };
 
+  useEffect(() => {
+    setInvitesOpen(false);
+  }, [location.route]);
+
+  const handleDismissWelcome = (): void => {
+    clearWelcomePending();
+    setShowWelcome(false);
+  };
+
+  const handleInvitesLeftChange = useCallback((invitesLeft: number): void => {
+    setMe((previous) =>
+      previous && previous.invitesLeft !== invitesLeft
+        ? { ...previous, invitesLeft }
+        : previous,
+    );
+  }, []);
+
   const handlePromptPosted = (posted: WallPrompt | null): void => {
+    handleDismissWelcome();
     if (!isUsablePrompt(posted)) {
       void loadWall(false);
       return;
@@ -203,15 +272,29 @@ export default function App() {
   };
 
   const handleAnswerPosted = (promptId: number, answer: WallAnswer | null): void => {
+    handleDismissWelcome();
     if (!isUsableAnswer(answer)) {
       void loadWall(false);
       return;
     }
 
     const posted: WallAnswer = answer;
-    setPrompts((previous) =>
-      previous.map((prompt) => (prompt.id === promptId ? withAnswer(prompt, posted) : prompt)),
-    );
+    setPrompts((previous) => applyPostedAnswer(previous, promptId, posted, sort));
+  };
+
+  const handleJumpToFirstAnswer = (): void => {
+    const firstPrompt = prompts[0];
+    if (firstPrompt) {
+      const textarea = document.getElementById(
+        `answer-text-${firstPrompt.id}`,
+      ) as HTMLTextAreaElement | null;
+      if (textarea) {
+        textarea.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        textarea.focus({ preventScroll: true });
+        return;
+      }
+    }
+    setComposerExpandSignal((count) => count + 1);
   };
 
   const handleItemHidden = (): void => {
@@ -250,10 +333,6 @@ export default function App() {
     setSigningIn(true);
     setSignInError(null);
     setSignInNotice(null);
-    if (location.route !== 'wall') {
-      goToWall();
-      setLocation({ route: 'wall', inviteCode: null });
-    }
     try {
       const { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } = await import('./passkey');
       try {
@@ -273,6 +352,8 @@ export default function App() {
   };
 
   const handleJoined = (user: WallUser): void => {
+    markWelcomePending();
+    setShowWelcome(true);
     goToWall();
     setLocation({ route: 'wall', inviteCode: null });
     handleSignedIn(user);
@@ -305,6 +386,8 @@ export default function App() {
     try {
       const outcome = await executeSignOut({ signOut, getMe });
       if (outcome.signedOut) {
+        handleDismissWelcome();
+        setInvitesOpen(false);
         writeSessionHint(outcome.user.signedIn === true);
         sessionRequestRef.current += 1;
         setMe(outcome.user);
@@ -320,12 +403,18 @@ export default function App() {
     }
   };
 
+  const invitesLeft = me?.invitesLeft ?? 0;
+
   return (
     <div className="wall-app">
       <Header
         route={route}
         signedIn={signedIn}
         displayName={displayName}
+        invitesLeft={invitesLeft}
+        invitesOpen={invitesOpen}
+        onInvitesOpenChange={setInvitesOpen}
+        onInvitesLeftChange={handleInvitesLeftChange}
         signingIn={signingIn}
         onSignIn={() => void handleSignIn()}
       />
@@ -336,6 +425,12 @@ export default function App() {
             <JoinPage
               code={location.inviteCode}
               me={me}
+              signInError={signInError}
+              signInNotice={signInNotice}
+              onClearSignInError={() => {
+                setSignInError(null);
+                setSignInNotice(null);
+              }}
               onJoined={handleJoined}
               onReplaceCode={handleReplaceJoinCode}
               onGoToWall={handleNavigateToWall}
@@ -344,6 +439,7 @@ export default function App() {
             sessionStatus === 'ready' && signedIn ? (
               <MePage
                 showNamePrompt={Boolean(me && !me.displayName && !nameSkipped)}
+                displayName={me?.displayName ?? null}
                 signingOut={signingOut}
                 signOutError={signOutError}
                 onNameSaved={handleNameSaved}
@@ -385,13 +481,18 @@ export default function App() {
               sessionStatus={sessionStatus}
               showHero={showHero}
               signedIn={signedIn}
+              displayName={displayName}
+              invitesLeft={invitesLeft}
+              showWelcome={showWelcome}
+              composerExpandSignal={composerExpandSignal}
               signingIn={signingIn}
               signInError={signInError}
               signInNotice={signInNotice}
               showRecovery={showRecovery}
               nameSkipped={nameSkipped}
               prompts={prompts}
-              nextBefore={nextBefore}
+              sort={sort}
+              hasOlderPage={hasOlderPage}
               feedStatus={feedStatus}
               feedError={feedError}
               retryingWall={retryingWall}
@@ -412,9 +513,13 @@ export default function App() {
               onRetrySession={() => void loadSession()}
               onNameSaved={handleNameSaved}
               onSkipName={() => setNameSkipped(true)}
+              onAnswerQuestion={handleJumpToFirstAnswer}
+              onShareInvite={() => setInvitesOpen(true)}
+              onDismissWelcome={handleDismissWelcome}
               onPromptPosted={handlePromptPosted}
               onAnswerPosted={handleAnswerPosted}
               onItemHidden={handleItemHidden}
+              onSortChange={handleSortChange}
               onRetryWall={() => void loadWall(true)}
               onRetryRefresh={() => void loadWall(false)}
               onLoadOlder={() => void handleLoadOlder()}

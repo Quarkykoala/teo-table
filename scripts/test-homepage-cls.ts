@@ -381,8 +381,8 @@ describe('homepage CLS and session hint stability (headless Chromium)', () => {
         assert.equal(beforeMe.hasPasskeyBtn, true);
         assert.equal(beforeMe.hasComposer, false);
         assert.equal(beforeMe.hasMyPosts, false);
-        assert.equal(beforeMe.imgWidthAttr, '1447');
-        assert.equal(beforeMe.imgHeightAttr, '1087');
+        assert.equal(beforeMe.imgWidthAttr, '2172');
+        assert.equal(beforeMe.imgHeightAttr, '724');
 
         meGate.release();
 
@@ -392,7 +392,7 @@ describe('homepage CLS and session hint stability (headless Chromium)', () => {
             cdp.evaluate<boolean>(`(() => {
               const img = document.querySelector('img.sketch-hero-art');
               const hasPrompts = document.querySelectorAll('.prompt-card').length > 0;
-              return Boolean(img && img.complete && img.naturalWidth === 1447 && img.naturalHeight === 1087 && hasPrompts);
+              return Boolean(img && img.complete && img.naturalWidth === 2172 && img.naturalHeight === 724 && hasPrompts);
             })()`),
           8000,
           'hero image decode and wall load',

@@ -1,7 +1,7 @@
 /** A textarea that refuses pasted text, counts real typing, and accepts on-device dictation. */
 
 import { useState } from 'react';
-import type { ChangeEvent, ClipboardEvent, DragEvent } from 'react';
+import type { ChangeEvent, ClipboardEvent, DragEvent, Ref } from 'react';
 import { MicButton } from './MicButton';
 import type { ComposeStatsTracker } from './useComposeStats';
 
@@ -19,6 +19,7 @@ interface HumanTextareaProps {
   hint?: string;
   disabled?: boolean;
   tracker: ComposeStatsTracker;
+  textareaRef?: Ref<HTMLTextAreaElement>;
 }
 
 export function HumanTextarea({
@@ -33,6 +34,7 @@ export function HumanTextarea({
   hint,
   disabled = false,
   tracker,
+  textareaRef,
 }: HumanTextareaProps) {
   const [pasteBlocked, setPasteBlocked] = useState(false);
   const noteId = `${id}-paste-note`;
@@ -69,6 +71,7 @@ export function HumanTextarea({
         {label}
       </label>
       <textarea
+        ref={textareaRef}
         id={id}
         className="wall-textarea"
         value={value}

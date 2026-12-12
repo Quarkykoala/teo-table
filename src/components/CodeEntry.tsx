@@ -1,14 +1,17 @@
 /** "Have a code?" on the home page: type or paste an invite code or link to get to the join page. */
 
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, useId, useRef, useState } from 'react';
 import { FormField, focusFirstInvalidField } from './FormField';
 import { parseTypedCode } from './inviteCodeInput';
 
 interface CodeEntryProps {
+  id?: string;
   onNavigate: (code: string) => void;
 }
 
-export function CodeEntry({ onNavigate }: CodeEntryProps) {
+export function CodeEntry({ id, onNavigate }: CodeEntryProps) {
+  const generatedId = useId();
+  const inputId = id ?? generatedId;
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -27,7 +30,7 @@ export function CodeEntry({ onNavigate }: CodeEntryProps) {
   return (
     <form className="code-entry" onSubmit={handleSubmit} noValidate>
       <FormField
-        id="invite-code-input"
+        id={inputId}
         label="Have an invite code?"
         labelClassName="gate-note"
         value={value}
