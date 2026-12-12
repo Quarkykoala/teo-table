@@ -1,20 +1,22 @@
 /** /join/CODE — accept an invite: pick a name, create a passkey, and you are in. */
 
 import { KeyRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent } from 'react';
 import { errorMessage, lookupInvite } from '../api';
 import { PasskeyCancelled, joinWithPasskey, passkeysSupported } from '../passkey';
 import type { InviteLookup, WallUser } from '../types';
+import { FormField, focusFirstInvalidField } from './FormField';
 import { parseTypedCode } from './inviteCodeInput';
 import { SketchHero } from './SketchHero';
+import { WaitlistForm } from './WaitlistForm';
 
 const MAX_NAME_LENGTH = 40;
 
 type Status = 'checking' | 'valid' | 'invalid' | 'error';
 
 interface JoinPageProps {
-  code: string;
+  code: string | null;
   me: WallUser | null;
   onJoined: (user: WallUser) => void;
   onReplaceCode: (code: string) => void;
@@ -22,16 +24,24 @@ interface JoinPageProps {
 }
 
 export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: JoinPageProps) {
-  const [status, setStatus] = useState<Status>('checking');
+  const [status, setStatus] = useState<Status>(code ? 'checking' : 'invalid');
   const [invite, setInvite] = useState<InviteLookup | null>(null);
   const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryInput, setRetryInput] = useState('');
   const [retryError, setRetryError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const retryInputRef = useRef<HTMLInputElement>(null);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
+    if (!code) {
+      setInvite(null);
+      setError(null);
+      setStatus('invalid');
+      return;
+    }
     let cancelled = false;
     setStatus('checking');
     setInvite(null);
@@ -66,6 +76,7 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
     const parsed = parseTypedCode(retryInput);
     if (!parsed) {
       setRetryError('Invite codes are 10 letters and numbers, like ABCDE-FGHJK, or a full invite link.');
+      focusFirstInvalidField(event.currentTarget, retryInputRef.current);
       return;
     }
     setRetryError(null);
@@ -93,13 +104,19 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (!code) {
+      setStatus('invalid');
+      return;
+    }
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError('Type the name people will see.');
+      focusFirstInvalidField(event.currentTarget, nameInputRef.current);
       return;
     }
     if (trimmed.length > MAX_NAME_LENGTH) {
       setError(`Keep your name under ${MAX_NAME_LENGTH} characters.`);
+      focusFirstInvalidField(event.currentTarget, nameInputRef.current);
       return;
     }
     setJoining(true);
@@ -150,52 +167,58 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
       ) : null}
 
       {status === 'invalid' ? (
-        <section className="box join-recovery animate-editorial-up stagger-4" aria-label="Try another invite code">
-          <p className="join-recovery-alert" role="alert">
-            This invite link has already been used or no longer works. Check for a typo below, or
-            ask whoever sent it for a new one.
-          </p>
-          <hr className="join-recovery-divider" />
-          <form className="join-recovery-form" onSubmit={handleRetrySubmit} noValidate>
-            <label className="field-label" htmlFor="join-retry-code-input">
-              Try another code or paste an invite link
-            </label>
-            <div className="join-recovery-row">
-              <input
-                id="join-retry-code-input"
-                className="wall-input"
-                type="text"
-                value={retryInput}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="ABCDE-FGHJK or https://curiousdates.com/join/..."
-                required
-                aria-required="true"
-                aria-invalid={retryError ? true : undefined}
-                aria-describedby={retryError ? 'join-retry-code-error' : undefined}
-                onChange={(event) => {
-                  setRetryInput(event.target.value);
-                  if (retryError) {
-                    setRetryError(null);
-                  }
-                }}
-              />
-              <button type="submit" className="button-primary">
-                Check code
-              </button>
+        <>
+          <section className="box join-recovery animate-editorial-up stagger-4" aria-label="Try another invite code">
+            <p className="join-recovery-alert" role="alert">
+              This invite link has already been used or no longer works. Check for a typo below, or
+              ask whoever sent it for a new one.
+            </p>
+            <hr className="join-recovery-divider" />
+            <form className="join-recovery-form" onSubmit={handleRetrySubmit} noValidate>
+              <label className="field-label" htmlFor="join-retry-code-input">
+                Try another code or paste an invite link
+              </label>
+              <div className="join-recovery-row">
+                <input
+                  id="join-retry-code-input"
+                  ref={retryInputRef}
+                  className="wall-input"
+                  type="text"
+                  value={retryInput}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="ABCDE-FGHJK or https://curiousdates.com/join/..."
+                  required
+                  aria-required="true"
+                  aria-invalid={retryError ? true : undefined}
+                  aria-describedby={retryError ? 'join-retry-code-error' : undefined}
+                  onChange={(event) => {
+                    setRetryInput(event.target.value);
+                    if (retryError) {
+                      setRetryError(null);
+                    }
+                  }}
+                />
+                <button type="submit" className="button-primary">
+                  Check code
+                </button>
+              </div>
+              {retryError ? (
+                <p id="join-retry-code-error" className="form-error" role="alert">
+                  {retryError}
+                </p>
+              ) : null}
+            </form>
+            <div className="join-recovery-foot">
+              <a className="join-recovery-link" href="/#/" onClick={handleWallLinkClick}>
+                Or read the wall without an account
+              </a>
             </div>
-            {retryError ? (
-              <p id="join-retry-code-error" className="form-error" role="alert">
-                {retryError}
-              </p>
-            ) : null}
-          </form>
-          <div className="join-recovery-foot">
-            <a className="join-recovery-link" href="/#/" onClick={handleWallLinkClick}>
-              Or read the wall without an account
-            </a>
+          </section>
+          <div className="join-waitlist-wrap">
+            <WaitlistForm heading="Want a fresh invite when the next seat opens?" />
           </div>
-        </section>
+        </>
       ) : null}
 
       {status === 'error' ? (
@@ -222,43 +245,32 @@ export function JoinPage({ code, me, onJoined, onReplaceCode, onGoToWall }: Join
             Join TwoTable
           </h2>
           <form className="box-body" onSubmit={handleSubmit} noValidate>
-            <label className="field-label" htmlFor="join-name-input">
-              Your name on the wall
-            </label>
-            <input
+            <FormField
               id="join-name-input"
-              className="wall-input"
-              type="text"
+              label="Your name on the wall"
               value={name}
+              required
+              showRequiredIndicator
+              error={error}
+              helperText="No password. Your phone or computer saves a passkey and unlocks it with your face, fingerprint or screen lock. You can still post anonymously any time."
+              helperClassName="help-text join-help"
               maxLength={MAX_NAME_LENGTH}
               autoComplete="nickname"
               placeholder="First name or a nickname"
-              required
-              aria-required="true"
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'join-name-error join-name-help' : 'join-name-help'}
-              onChange={(event) => {
-                setName(event.target.value);
+              inputRef={nameInputRef}
+              onChange={(nextName) => {
+                setName(nextName);
                 if (error) {
                   setError(null);
                 }
               }}
             />
-            <p id="join-name-help" className="help-text join-help">
-              No password. Your phone or computer saves a passkey and unlocks it with your face,
-              fingerprint or screen lock. You can still post anonymously any time.
-            </p>
-            <div className="form-row form-row-end">
+            <div className="form-row form-row-end join-actions">
               <button type="submit" className="button-primary" disabled={joining}>
                 <KeyRound className="button-icon" aria-hidden="true" />
                 {joining ? 'Waiting for your device…' : 'Create passkey and join'}
               </button>
             </div>
-            {error ? (
-              <p id="join-name-error" className="form-error" role="alert">
-                {error}
-              </p>
-            ) : null}
           </form>
         </section>
       ) : null}
