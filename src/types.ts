@@ -57,12 +57,15 @@ export interface WallAnswer {
   inputMethod: InputMethod;
 }
 
+export type WallSort = 'activity' | 'newest';
+
 export interface WallPrompt {
   id: number;
   author: string;
   anonymous: boolean;
   text: string;
   createdAt: string;
+  lastActivityAt: string;
   composeMs: number;
   keystrokes: number;
   spokenMs: number;
@@ -75,6 +78,7 @@ export interface WallPrompt {
 export interface WallPage {
   prompts: WallPrompt[];
   nextBefore: number | null;
+  nextCursor: string | null;
 }
 
 export interface MeAnswer extends WallAnswer {

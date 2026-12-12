@@ -2,6 +2,7 @@
 
 import type { WallAnswer, WallPrompt } from '../types';
 import { formatCraft, formatFullTime, formatRelativeTime } from '../utils/time';
+import { hasNewerActivity } from '../utils/wallState';
 import { AnswerComposer } from './AnswerComposer';
 import { AnswerList } from './AnswerList';
 import { ListenButton } from './ListenButton';
@@ -32,6 +33,7 @@ export function answerCountLabel(count: number): string {
 export function PromptCard({ prompt, signedIn, onAnswerPosted, onHidden, onRequestJoin }: PromptCardProps) {
   const answers = Array.isArray(prompt.answers) ? prompt.answers : [];
   const answerCount = typeof prompt.answerCount === 'number' ? prompt.answerCount : answers.length;
+  const showLatestActivity = hasNewerActivity(prompt);
 
   return (
     <article className="prompt-card">
@@ -45,6 +47,18 @@ export function PromptCard({ prompt, signedIn, onAnswerPosted, onHidden, onReque
             </time>
             {' · '}
             {formatCraft(prompt)}
+            {showLatestActivity ? (
+              <>
+                {' · '}
+                <time
+                  className="prompt-activity"
+                  dateTime={prompt.lastActivityAt}
+                  title={formatFullTime(prompt.lastActivityAt)}
+                >
+                  Latest answer {formatRelativeTime(prompt.lastActivityAt)}
+                </time>
+              </>
+            ) : null}
           </span>
         </div>
 

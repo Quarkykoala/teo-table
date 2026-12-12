@@ -1,11 +1,32 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+
+const DEFAULT_PUBLIC_APP_ORIGIN = 'https://curiousdates.com';
+
+function resolveBuildOrigin(): string {
+  const raw = (process.env.PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN || DEFAULT_PUBLIC_APP_ORIGIN).trim();
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return DEFAULT_PUBLIC_APP_ORIGIN;
+  }
+}
+
+function publicOriginHtmlPlugin(): Plugin {
+  const origin = resolveBuildOrigin();
+  return {
+    name: 'twotable-public-origin-html',
+    transformIndexHtml(html) {
+      return html.replaceAll('%PUBLIC_APP_ORIGIN%', origin);
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), publicOriginHtmlPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

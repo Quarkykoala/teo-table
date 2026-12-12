@@ -39,7 +39,10 @@ async function startServer(): Promise<void> {
     console.warn('APP_ORIGIN is not set: passkeys will bind to whatever domain each request uses. Set it to the public https address.');
   }
 
-  const origin = (process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(/\/+$/, '');
+  const origin = (process.env.PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(
+    /\/+$/,
+    '',
+  );
 
   // Hosts without a shell can't run `npm run moderate -- invite`, so print first invites here.
   const startupInvites = ensureStartupInvites(db, parseInviteCount(process.env.INITIAL_INVITES), Date.now());
@@ -48,6 +51,17 @@ async function startServer(): Promise<void> {
     for (const code of startupInvites) {
       console.log(`  ${origin}/join/${code}`);
     }
+  }
+
+  const distPath = path.resolve(__dirname, 'dist');
+  const distIndexPath = path.join(distPath, 'index.html');
+  const devIndexPath = path.resolve(__dirname, 'index.html');
+  let cachedProdHtml: string | null = null;
+  if (!IS_DEV) {
+    if (!fs.existsSync(distIndexPath)) {
+      throw new Error('dist/index.html is missing. Run `npm run build` before `npm start`.');
+    }
+    cachedProdHtml = fs.readFileSync(distIndexPath, 'utf-8');
   }
 
   if (!IS_DEV && !process.env.WAITLIST_ENCRYPTION_KEY) {
@@ -96,22 +110,32 @@ async function startServer(): Promise<void> {
     );
   }
 
-  const app = createApp({ db, production: !IS_DEV });
-
+  let viteServer: Awaited<ReturnType<(typeof import('vite'))['createServer']>> | null = null;
   if (IS_DEV) {
     const { createServer } = await import('vite');
-    const vite = await createServer({
+    viteServer = await createServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    const indexPath = path.join(distPath, 'index.html');
-    if (!fs.existsSync(indexPath)) {
-      throw new Error('dist/index.html is missing. Run `npm run build` before `npm start`.');
-    }
+  }
 
+  const app = createApp({
+    db,
+    production: !IS_DEV,
+    publicOrigin: process.env.PUBLIC_APP_ORIGIN,
+    ogImagePath: IS_DEV ? path.resolve(__dirname, 'public', 'og-invite.png') : path.join(distPath, 'og-invite.png'),
+    indexHtml: async (req: Request) => {
+      if (IS_DEV && viteServer) {
+        const raw = fs.readFileSync(devIndexPath, 'utf-8');
+        return viteServer.transformIndexHtml(req.originalUrl, raw);
+      }
+      return cachedProdHtml ?? fs.readFileSync(distIndexPath, 'utf-8');
+    },
+  });
+
+  if (IS_DEV && viteServer) {
+    app.use(viteServer.middlewares);
+  } else {
     // Hashed build files never change, so browsers can keep them for a year.
     app.use(
       '/assets',
@@ -124,7 +148,7 @@ async function startServer(): Promise<void> {
     app.use(express.static(distPath, { index: false, maxAge: '1h' }));
     app.get('*', (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(indexPath);
+      res.sendFile(distIndexPath);
     });
     app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
       if (res.headersSent) {
