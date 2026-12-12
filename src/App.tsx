@@ -1,33 +1,33 @@
 /** The Wall: one shared, reverse-chronological feed of human prompts and answers. */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage, getMe, getWall, onUnauthorized, signOut } from './api';
 import { executeSignOut } from './utils/signOut';
-import { CodeEntry } from './components/CodeEntry';
-import { Composer } from './components/Composer';
 import { Header, type WallRoute } from './components/Header';
-import { JoinPage } from './components/JoinPage';
-import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
-import { PromptCard } from './components/PromptCard';
-import { PromptPage } from './components/PromptPage';
-import { RecoveryFlow } from './components/RecoveryFlow';
-import { SketchHero } from './components/SketchHero';
-import { WelcomeStrip } from './components/WelcomeStrip';
 import {
   clearWelcomePending,
   isWelcomePending,
   markWelcomePending,
 } from './components/welcomeState';
-import { WaitlistForm } from './components/WaitlistForm';
-import { KeyRound } from 'lucide-react';
-import { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallSort, WallUser } from './types';
-import { scrollAndFocusJoinTarget } from './utils/focusJoin';
 import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 import { parseLocation, type WallLocation } from './utils/location';
 import { mergeNextBefore, mergeNextCursor, mergeWallPrompts } from './utils/wallMerge';
 import { applyPostedAnswer, parseWallSortParam } from './utils/wallState';
+
+const JoinPage = lazy(() =>
+  import('./components/JoinPage').then((module) => ({ default: module.JoinPage })),
+);
+const MePage = lazy(() =>
+  import('./components/MePage').then((module) => ({ default: module.MePage })),
+);
+const PromptPage = lazy(() =>
+  import('./components/PromptPage').then((module) => ({ default: module.PromptPage })),
+);
+const WallPage = lazy(() =>
+  import('./components/WallPage').then((module) => ({ default: module.WallPage })),
+);
 
 const WALL_PAGE_SIZE = 20;
 const SIGN_OUT_STORAGE_KEY = 'twotable:signout';
@@ -68,7 +68,6 @@ export default function App() {
   const [signInError, setSignInError] = useState<string | null>(null);
   const [likelySignedIn] = useState<boolean>(() => readSessionHint());
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
-  const [showRecovery, setShowRecovery] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [me, setMe] = useState<WallUser | null>(null);
@@ -93,7 +92,6 @@ export default function App() {
   const [olderError, setOlderError] = useState<string | null>(null);
   const wasSignedInRef = useRef(false);
   const promptsRef = useRef<WallPrompt[]>([]);
-  const joinActionsRef = useRef<HTMLDivElement>(null);
   const hasLoadedRef = useRef(false);
   const loadedSortRef = useRef<WallSort | null>(null);
   const wallRequestIdRef = useRef(0);
@@ -446,6 +444,7 @@ export default function App() {
   };
 
   const handleReauth = async (): Promise<boolean> => {
+    const { PasskeyCancelled, signInWithPasskey } = await import('./passkey');
     try {
       const user = await signInWithPasskey();
       handleSignedIn(user);
@@ -466,13 +465,18 @@ export default function App() {
     setSignInError(null);
     setSignInNotice(null);
     try {
-      handleSignedIn(await signInWithPasskey());
-    } catch (err) {
-      if (err instanceof PasskeyCancelled) {
-        setSignInNotice(PASSKEY_SIGNIN_CANCELLED_NOTE);
-      } else {
-        setSignInError(errorMessage(err));
+      const { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } = await import('./passkey');
+      try {
+        handleSignedIn(await signInWithPasskey());
+      } catch (err) {
+        if (err instanceof PasskeyCancelled) {
+          setSignInNotice(PASSKEY_SIGNIN_CANCELLED_NOTE);
+        } else {
+          throw err;
+        }
       }
+    } catch (err) {
+      setSignInError(errorMessage(err));
     } finally {
       setSigningIn(false);
     }
@@ -537,10 +541,14 @@ export default function App() {
     }
   };
 
-  const handleRequestJoin = (): void => {
-    scrollAndFocusJoinTarget(joinActionsRef.current);
-  };
   const invitesLeft = me?.invitesLeft ?? 0;
+  const routeFallback = (
+    <div className="wall-column">
+      <div className="state-note" role="status" aria-live="polite">
+        Loading…
+      </div>
+    </div>
+  );
 
   return (
     <div className="wall-app">
@@ -558,51 +566,24 @@ export default function App() {
       />
 
       <main className="wall-main">
-        {route === 'join' ? (
-          <JoinPage
-            code={location.inviteCode}
-            me={me}
-            signInError={signInError}
-            signInNotice={signInNotice}
-            onClearSignInError={() => {
-              setSignInError(null);
-              setSignInNotice(null);
-            }}
-            onJoined={handleJoined}
-            onReplaceCode={handleReplaceJoinCode}
-            onGoToWall={handleNavigateToWall}
-          />
-        ) : route === 'prompt' ? (
-          <>
-            {signedIn && me && !me.displayName && !nameSkipped ? (
-              <div className="wall-column">
-                <NamePrompt
-                  onSaved={handleNameSaved}
-                  onSkip={() => setNameSkipped(true)}
-                  sessionExpired={sessionExpired}
-                  onReauth={handleReauth}
-                />
-              </div>
-            ) : null}
-            <PromptPage
-              promptId={location.promptId ?? null}
-              answerId={location.answerId ?? null}
+        <Suspense fallback={routeFallback}>
+          {route === 'join' ? (
+            <JoinPage
+              code={location.inviteCode}
               me={me}
-              signedIn={showMemberUI}
-              sessionExpired={sessionExpired}
-              onReauth={handleReauth}
-              signingIn={signingIn}
               signInError={signInError}
-              onSignIn={() => void handleSignIn()}
-              onNavigateToJoin={handleNavigateToJoin}
-              onBackToWall={navigateToWall}
-              onAnswerPosted={handleAnswerPosted}
+              signInNotice={signInNotice}
+              onClearSignInError={() => {
+                setSignInError(null);
+                setSignInNotice(null);
+              }}
+              onJoined={handleJoined}
+              onReplaceCode={handleReplaceJoinCode}
+              onGoToWall={handleNavigateToWall}
             />
-          </>
-        ) : route === 'me' ? (
-          sessionStatus === 'ready' && showMemberUI ? (
+          ) : route === 'prompt' ? (
             <>
-              {me && !me.displayName && !nameSkipped ? (
+              {signedIn && me && !me.displayName && !nameSkipped ? (
                 <div className="wall-column">
                   <NamePrompt
                     onSaved={handleNameSaved}
@@ -612,281 +593,118 @@ export default function App() {
                   />
                 </div>
               ) : null}
-              <MePage
-                displayName={me?.displayName ?? null}
-                signingOut={signingOut}
-                signOutError={signOutError}
-                onSignOut={() => void handleSignOut()}
+              <PromptPage
+                promptId={location.promptId ?? null}
+                answerId={location.answerId ?? null}
+                me={me}
+                signedIn={showMemberUI}
+                sessionExpired={sessionExpired}
+                onReauth={handleReauth}
+                signingIn={signingIn}
+                signInError={signInError}
+                onSignIn={() => void handleSignIn()}
+                onNavigateToJoin={handleNavigateToJoin}
+                onBackToWall={navigateToWall}
+                onAnswerPosted={handleAnswerPosted}
               />
             </>
-          ) : sessionStatus === 'error' || (sessionStatus === 'loading' && meError !== null) ? (
-            <div className="wall-column">
-              <h1 className="page-title">My posts</h1>
-              <div className="state-note state-error mt-6" role="alert">
-                <p>Could not check your session. {meError}</p>
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    onClick={() => void loadSession()}
-                    disabled={sessionStatus === 'loading'}
-                  >
-                    Try again
-                  </button>
-                  <a href="/#/" className="button-secondary">
-                    Go to the wall
-                  </a>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="wall-column">
-              <h1 className="page-title">My posts</h1>
-              <div className="state-note mt-6" role="status" aria-live="polite">
-                Checking your session…
-              </div>
-            </div>
-          )
-        ) : (
-          <>
-          {showHero ? (
-            <SketchHero labelledBy="reader-heading">
-              <p className="wall-kicker animate-editorial-up stagger-1">Written by people. Read by people.</p>
-              <h1 className="wall-headline animate-editorial-up stagger-2" id="reader-heading">
-                Ask the table something—<em>and hear real people answer.</em>
-              </h1>
-              <p className="wall-lede animate-editorial-up stagger-3">
-                Anyone can read the wall. To ask or answer you need an invite from a member, so every
-                voice here belongs to a real person someone vouched for.
-              </p>
-              <div className="sketch-hero-actions animate-editorial-up stagger-4" ref={joinActionsRef}>
-                <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={signingIn}>
-                  <KeyRound className="button-icon" aria-hidden="true" />
-                  {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
-                </button>
-                <CodeEntry id="invite-code-input" onNavigate={handleNavigateToJoin} />
-                <div className="recovery-link-row">
-                  <button
-                    type="button"
-                    className="link-button recovery-link-button"
-                    onClick={() => {
-                      setShowRecovery((open) => !open);
-                      setSignInError(null);
-                      setSignInNotice(null);
-                    }}
-                  >
-                    {showRecovery ? 'Hide account recovery' : 'Lost your passkey?'}
-                  </button>
-                </div>
-                {signInNotice ? (
-                  <p className="form-note" role="status">
-                    {signInNotice}
-                  </p>
+          ) : route === 'me' ? (
+            sessionStatus === 'ready' && showMemberUI ? (
+              <>
+                {me && !me.displayName && !nameSkipped ? (
+                  <div className="wall-column">
+                    <NamePrompt
+                      onSaved={handleNameSaved}
+                      onSkip={() => setNameSkipped(true)}
+                      sessionExpired={sessionExpired}
+                      onReauth={handleReauth}
+                    />
+                  </div>
                 ) : null}
-                {signInError ? (
-                  <p className="form-error" role="alert">
-                    {signInError}
-                  </p>
-                ) : null}
-              </div>
-              {showRecovery ? (
-                <RecoveryFlow
-                  onRecovered={(user) => {
-                    setShowRecovery(false);
-                    handleSignedIn(user);
-                  }}
-                  onCancel={() => setShowRecovery(false)}
+                <MePage
+                  displayName={me?.displayName ?? null}
+                  signingOut={signingOut}
+                  signOutError={signOutError}
+                  onSignOut={() => void handleSignOut()}
                 />
-              ) : null}
-              <div className="animate-editorial-up stagger-4">
-                <WaitlistForm showDivider />
-              </div>
-            </SketchHero>
-          ) : null}
-          <div className={signedIn ? 'wall-column is-signed-in' : 'wall-column'}>
-            {meError ? (
-              <div className="state-note state-error" role="alert">
-                <p>Could not load your session. {meError}</p>
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => void loadSession()}
-                  disabled={sessionStatus === 'loading'}
-                >
-                  Try again
-                </button>
-              </div>
-            ) : null}
-
-            {showMemberUI && me && !me.displayName && !nameSkipped ? (
-              <NamePrompt
-                onSaved={handleNameSaved}
-                onSkip={() => setNameSkipped(true)}
-                sessionExpired={sessionExpired}
-                onReauth={handleReauth}
-              />
-            ) : null}
-
-            {signedIn && showWelcome ? (
-              <WelcomeStrip
-                displayName={displayName}
-                invitesLeft={invitesLeft}
-                hasPrompts={prompts.length > 0}
-                onAnswerQuestion={handleJumpToFirstAnswer}
-                onShareInvite={() => setInvitesOpen(true)}
-                onDismiss={handleDismissWelcome}
-              />
-            ) : null}
-
-            {showMemberUI ? (
-              <Composer
-                onPosted={handlePromptPosted}
-                sessionExpired={sessionExpired}
-                onReauth={handleReauth}
-                expandSignal={composerExpandSignal}
-              />
-            ) : null}
-
-            <div className="wall-sort-bar">
-              <div className="wall-sort-tabs" role="tablist" aria-label="Sort prompts">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sort === 'activity'}
-                  className={sort === 'activity' ? 'wall-sort-tab is-active' : 'wall-sort-tab'}
-                  onClick={() => handleSortChange('activity')}
-                >
-                  Recent activity
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sort === 'newest'}
-                  className={sort === 'newest' ? 'wall-sort-tab is-active' : 'wall-sort-tab'}
-                  onClick={() => handleSortChange('newest')}
-                >
-                  Newest prompts
-                </button>
-              </div>
-              <p className="wall-sort-caption">
-                {sort === 'activity' ? 'Ordered by latest human answer' : 'Ordered by newest prompt'}
-              </p>
-            </div>
-
-            {feedStatus === 'loading' ? (
-              <div className="state-note" role="status">
-                Loading the wall…
-              </div>
-            ) : null}
-
-            {feedStatus === 'error' ? (
-              <div className="state-note state-error" role="alert">
-                <p>Could not load the wall. {feedError}</p>
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => void loadWall(true)}
-                  disabled={retryingWall}
-                >
-                  Try again
-                </button>
-              </div>
-            ) : null}
-
-            {feedStatus === 'ready' && feedError ? (
-              <div
-                className="form-error flex flex-wrap items-center justify-between gap-3"
-                style={{ marginBottom: '1.25rem' }}
-                role="alert"
-              >
-                <span>{feedError}</span>
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => void loadWall(false)}
-                  disabled={retryingWall}
-                >
-                  Try again
-                </button>
-              </div>
-            ) : null}
-
-            {feedStatus === 'ready' && prompts.length === 0 && !feedError ? (
-              <div className="state-note">The wall is empty. Ask the first question.</div>
-            ) : null}
-
-            {feedStatus === 'ready'
-              ? prompts.map((prompt) => (
-                  <PromptCard
-                    key={prompt.id}
-                    prompt={prompt}
-                    signedIn={showMemberUI}
-                    sessionExpired={sessionExpired}
-                    onReauth={handleReauth}
-                    onOpenPrompt={navigateToPrompt}
-                    onAnswerPosted={handleAnswerPosted}
-                    onHidden={handleItemHidden}
-                    onRequestJoin={showHero ? handleRequestJoin : undefined}
-                  />
-                ))
-              : null}
-
-            {feedStatus === 'ready' && hasOlderPage ? (
-              <div className="older-row">
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => void handleLoadOlder()}
-                  disabled={loadingOlder}
-                >
-                  {loadingOlder ? 'Loading older posts…' : 'Show older posts'}
-                </button>
-                {olderError ? (
-                  <p className="form-error" role="alert">
-                    {olderError}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-
-            {showHero && feedStatus === 'ready' ? (
-              <section className="box join-card" aria-labelledby="wall-join-heading">
-                <h2 className="box-head" id="wall-join-heading">
-                  Join the table
-                </h2>
-                <div className="box-body">
-                  <p className="help-text">
-                    Have an invite from a member, or already have a passkey? Sign in to ask a
-                    question or answer any prompt.
-                  </p>
-                  <div className="join-card-actions">
+              </>
+            ) : sessionStatus === 'error' || (sessionStatus === 'loading' && meError !== null) ? (
+              <div className="wall-column">
+                <h1 className="page-title">My posts</h1>
+                <div className="state-note state-error mt-6" role="alert">
+                  <p>Could not check your session. {meError}</p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
-                      className="button-primary"
-                      onClick={() => void handleSignIn()}
-                      disabled={signingIn}
+                      className="button-secondary"
+                      onClick={() => void loadSession()}
+                      disabled={sessionStatus === 'loading'}
                     >
-                      <KeyRound className="button-icon" aria-hidden="true" />
-                      {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
+                      Try again
                     </button>
-                    <CodeEntry onNavigate={handleNavigateToJoin} />
-                    {signInNotice ? (
-                      <p className="form-note" role="status">
-                        {signInNotice}
-                      </p>
-                    ) : null}
-                    {signInError ? (
-                      <p className="form-error" role="alert">
-                        {signInError}
-                      </p>
-                    ) : null}
+                    <a href="/#/" className="button-secondary">
+                      Go to the wall
+                    </a>
                   </div>
                 </div>
-              </section>
-            ) : null}
-          </div>
-          </>
-        )}
+              </div>
+            ) : (
+              <div className="wall-column">
+                <h1 className="page-title">My posts</h1>
+                <div className="state-note mt-6" role="status" aria-live="polite">
+                  Checking your session…
+                </div>
+              </div>
+            )
+          ) : (
+            <WallPage
+              me={me}
+              meError={meError}
+              sessionLoading={sessionStatus === 'loading'}
+              signedIn={signedIn}
+              showMemberUI={showMemberUI}
+              showHero={showHero}
+              displayName={displayName}
+              invitesLeft={invitesLeft}
+              nameSkipped={nameSkipped}
+              showWelcome={showWelcome}
+              composerExpandSignal={composerExpandSignal}
+              sessionExpired={sessionExpired}
+              signingIn={signingIn}
+              signInNotice={signInNotice}
+              signInError={signInError}
+              prompts={prompts}
+              sort={sort}
+              feedStatus={feedStatus}
+              feedError={feedError}
+              retryingWall={retryingWall}
+              hasOlderPage={hasOlderPage}
+              loadingOlder={loadingOlder}
+              olderError={olderError}
+              onSignIn={() => void handleSignIn()}
+              onSignedIn={handleSignedIn}
+              onClearSignInError={() => {
+                setSignInError(null);
+                setSignInNotice(null);
+              }}
+              onNavigateToJoin={handleNavigateToJoin}
+              onRetrySession={() => void loadSession()}
+              onNameSaved={handleNameSaved}
+              onSkipName={() => setNameSkipped(true)}
+              onReauth={handleReauth}
+              onJumpToFirstAnswer={handleJumpToFirstAnswer}
+              onShareInvite={() => setInvitesOpen(true)}
+              onDismissWelcome={handleDismissWelcome}
+              onPromptPosted={handlePromptPosted}
+              onSortChange={handleSortChange}
+              onRetryWall={(showLoading) => void loadWall(showLoading)}
+              onOpenPrompt={navigateToPrompt}
+              onAnswerPosted={handleAnswerPosted}
+              onItemHidden={handleItemHidden}
+              onLoadOlder={() => void handleLoadOlder()}
+            />
+          )}
+        </Suspense>
       </main>
 
       <footer className="wall-footer">
