@@ -326,3 +326,58 @@ export function listOwnPosts(db: DatabaseSync, userId: string): MePosts {
 
   return { prompts, answers };
 }
+
+/**
+ * Deletes the member's own answer, and any reports against it. Returns false when the answer
+ * does not exist or belongs to someone else, so callers can answer 404 either way.
+ */
+export function deleteOwnAnswer(db: DatabaseSync, userId: string, answerId: number): boolean {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = db.prepare('DELETE FROM answers WHERE id = ? AND user_id = ?').run(answerId, userId);
+    if (Number(result.changes) === 0) {
+      db.exec('ROLLBACK');
+      return false;
+    }
+    db.prepare("DELETE FROM reports WHERE item_type = 'answer' AND item_id = ?").run(answerId);
+    db.exec('COMMIT');
+    return true;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+/**
+ * Deletes the member's own prompt together with every answer under it (including other
+ * members' answers, which have nothing to answer once the prompt is gone) and all reports
+ * against them. Returns the number of answers removed, or null when the prompt does not
+ * exist or belongs to someone else.
+ */
+export function deleteOwnPrompt(
+  db: DatabaseSync,
+  userId: string,
+  promptId: number,
+): { answersRemoved: number } | null {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const owned = db.prepare('SELECT 1 AS found FROM prompts WHERE id = ? AND user_id = ?').get(promptId, userId);
+    if (!owned) {
+      db.exec('ROLLBACK');
+      return null;
+    }
+    db.prepare(
+      `DELETE FROM reports
+        WHERE item_type = 'answer'
+          AND item_id IN (SELECT id FROM answers WHERE prompt_id = ?)`,
+    ).run(promptId);
+    const answers = db.prepare('DELETE FROM answers WHERE prompt_id = ?').run(promptId);
+    db.prepare("DELETE FROM reports WHERE item_type = 'prompt' AND item_id = ?").run(promptId);
+    db.prepare('DELETE FROM prompts WHERE id = ?').run(promptId);
+    db.exec('COMMIT');
+    return { answersRemoved: Number(answers.changes) };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
