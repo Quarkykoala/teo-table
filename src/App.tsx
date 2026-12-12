@@ -22,6 +22,7 @@ import { WaitlistForm } from './components/WaitlistForm';
 import { KeyRound } from 'lucide-react';
 import { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } from './passkey';
 import type { WallAnswer, WallPrompt, WallSort, WallUser } from './types';
+import { scrollAndFocusJoinTarget } from './utils/focusJoin';
 import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 import { parseLocation, type WallLocation } from './utils/location';
 import { applyPostedAnswer, parseWallSortParam } from './utils/wallState';
@@ -85,6 +86,7 @@ export default function App() {
   const [retryingWall, setRetryingWall] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
+  const joinActionsRef = useRef<HTMLDivElement>(null);
   const hasLoadedRef = useRef(false);
   const wallRequestIdRef = useRef(0);
 
@@ -396,6 +398,9 @@ export default function App() {
     }
   };
 
+  const handleRequestJoin = (): void => {
+    scrollAndFocusJoinTarget(joinActionsRef.current);
+  };
   const invitesLeft = me?.invitesLeft ?? 0;
 
   return (
@@ -485,12 +490,12 @@ export default function App() {
                 Anyone can read the wall. To ask or answer you need an invite from a member, so every
                 voice here belongs to a real person someone vouched for.
               </p>
-              <div className="sketch-hero-actions animate-editorial-up stagger-4">
+              <div className="sketch-hero-actions animate-editorial-up stagger-4" ref={joinActionsRef}>
                 <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={signingIn}>
                   <KeyRound className="button-icon" aria-hidden="true" />
                   {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
                 </button>
-                <CodeEntry onNavigate={handleNavigateToJoin} />
+                <CodeEntry id="invite-code-input" onNavigate={handleNavigateToJoin} />
                 <div className="recovery-link-row">
                   <button
                     type="button"
@@ -642,6 +647,7 @@ export default function App() {
                     signedIn={signedIn}
                     onAnswerPosted={handleAnswerPosted}
                     onHidden={handleItemHidden}
+                    onRequestJoin={showHero ? handleRequestJoin : undefined}
                   />
                 ))
               : null}
@@ -662,6 +668,42 @@ export default function App() {
                   </p>
                 ) : null}
               </div>
+            ) : null}
+
+            {showHero && feedStatus === 'ready' ? (
+              <section className="box join-card" aria-labelledby="wall-join-heading">
+                <h2 className="box-head" id="wall-join-heading">
+                  Join the table
+                </h2>
+                <div className="box-body">
+                  <p className="help-text">
+                    Have an invite from a member, or already have a passkey? Sign in to ask a
+                    question or answer any prompt.
+                  </p>
+                  <div className="join-card-actions">
+                    <button
+                      type="button"
+                      className="button-primary"
+                      onClick={() => void handleSignIn()}
+                      disabled={signingIn}
+                    >
+                      <KeyRound className="button-icon" aria-hidden="true" />
+                      {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
+                    </button>
+                    <CodeEntry onNavigate={handleNavigateToJoin} />
+                    {signInNotice ? (
+                      <p className="form-note" role="status">
+                        {signInNotice}
+                      </p>
+                    ) : null}
+                    {signInError ? (
+                      <p className="form-error" role="alert">
+                        {signInError}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              </section>
             ) : null}
           </div>
           </>
