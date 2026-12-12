@@ -243,6 +243,14 @@ export async function getMyPosts(): Promise<MePosts> {
 
 // ---------- membership ----------
 
+export function deleteMyPrompt(id: number): Promise<{ deleted: boolean; answersRemoved: number }> {
+  return request<{ deleted: boolean; answersRemoved: number }>(`/api/prompts/${id}`, { method: 'DELETE' });
+}
+
+export function deleteMyAnswer(id: number): Promise<{ deleted: boolean }> {
+  return request<{ deleted: boolean }>(`/api/answers/${id}`, { method: 'DELETE' });
+}
+
 export function signOut(): Promise<WallUser> {
   return request<WallUser>('/api/auth/signout', { method: 'POST', body: '{}' });
 }
