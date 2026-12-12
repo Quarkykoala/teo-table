@@ -1,6 +1,6 @@
 /** "Ask the wall something…" box at the top of the wall. */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage, postPrompt } from '../api';
 import type { WallPrompt } from '../types';
@@ -12,14 +12,38 @@ const MAX_PROMPT_LENGTH = 280;
 
 interface ComposerProps {
   onPosted: (prompt: WallPrompt | null) => void;
+  expandSignal?: number;
 }
 
-export function Composer({ onPosted }: ComposerProps) {
+export function Composer({ onPosted, expandSignal = 0 }: ComposerProps) {
+  const [expanded, setExpanded] = useState(false);
   const [text, setText] = useState('');
   const [anonymous, setAnonymous] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const tracker = useComposeStats();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (expandSignal > 0) {
+      setExpanded(true);
+    }
+  }, [expandSignal]);
+
+  useEffect(() => {
+    if (expanded) {
+      textareaRef.current?.focus();
+    }
+  }, [expanded]);
+
+  const handleExpand = (): void => {
+    setExpanded(true);
+  };
+
+  const handleCollapse = (): void => {
+    setExpanded(false);
+    setError(null);
+  };
 
   const handleChange = (value: string): void => {
     setText(value);
@@ -58,6 +82,7 @@ export function Composer({ onPosted }: ComposerProps) {
       setText('');
       setAnonymous(false);
       tracker.reset();
+      setExpanded(false);
       onPosted(created);
     } catch (err) {
       setError(errorMessage(err));
@@ -66,11 +91,37 @@ export function Composer({ onPosted }: ComposerProps) {
     }
   };
 
+  if (!expanded) {
+    return (
+      <section className="box composer-collapsed" aria-label="Ask the wall something">
+        <button
+          type="button"
+          className="composer-collapsed-trigger"
+          onClick={handleExpand}
+          onFocus={handleExpand}
+        >
+          <span className="composer-collapsed-label">Ask the wall something…</span>
+          <span className="composer-collapsed-btn">Write a prompt</span>
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section className="box" aria-labelledby="composer-heading">
-      <h2 className="box-head" id="composer-heading">
-        Ask the wall something…
-      </h2>
+      <div className="composer-expanded-head">
+        <h2 className="box-head" id="composer-heading">
+          Ask the wall something…
+        </h2>
+        <button
+          type="button"
+          className="link-button composer-cancel-btn"
+          onClick={handleCollapse}
+          disabled={submitting}
+        >
+          Cancel
+        </button>
+      </div>
       <form className="box-body" onSubmit={handleSubmit} noValidate>
         <HumanTextarea
           id="composer-text"
@@ -84,6 +135,7 @@ export function Composer({ onPosted }: ComposerProps) {
           hint="2–280 characters, typed or spoken by you"
           disabled={submitting}
           tracker={tracker}
+          textareaRef={textareaRef}
         />
         <div className="form-row">
           <label className="checkbox-label" htmlFor="composer-anonymous">

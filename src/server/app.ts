@@ -1,6 +1,7 @@
 import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import type { MePosts, ReportResult, WaitlistResponse, WallAnswer, WallPage, WallPrompt, WallUser } from '../types.ts';
 import {
@@ -30,9 +31,17 @@ import {
   registerAccount,
   renameCredential,
   touchSessionReauth,
+  type InviteLookup,
   type SessionInfo,
 } from './accounts.ts';
 import { parseCookies, serializeCookie, type CookieOptions } from './cookies.ts';
+import {
+  OG_IMAGE_PATH,
+  buildInviteMetadata,
+  injectHeadMetadata,
+  lookupInviteWithTimeout,
+  resolvePublicOrigin,
+} from './inviteMetadata.ts';
 import { credentialIdOf, simpleWebAuthnPasskeys, type PasskeyService, type RelyingParty } from './passkeys.ts';
 import {
   SlidingWindowRateLimiter,
@@ -45,7 +54,9 @@ import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.
 import {
   isPlainObject,
   parseBefore,
+  parseCursor,
   parseLimit,
+  parseSort,
   validateDisplayName,
   validateItemId,
   validateItemType,
@@ -113,6 +124,16 @@ export interface CreateAppOptions {
    * APP_ORIGIN, then to the origin of each request (fine for localhost and single-domain hosts).
    */
   origin?: string;
+  /** Public base URL used for Open Graph, Twitter Card, and canonical metadata URLs. */
+  publicOrigin?: string;
+  /** Optional custom invite lookup for /join/:code metadata (defaults to lookupInvite on db). */
+  inviteLookup?: (code: string) => InviteLookup | Promise<InviteLookup>;
+  /** Timeout budget in ms for /join/:code metadata lookup (defaults to 100 ms). */
+  inviteLookupTimeoutMs?: number;
+  /** Loader returning the HTML shell for server-rendered /join/:code metadata responses. */
+  indexHtml?: (req: Request) => string | Promise<string>;
+  /** Absolute path to the 1200x630 PNG social card served at /og-invite.png. */
+  ogImagePath?: string;
 }
 
 /** Writes from one network per minute. Generous, because families and offices share an IP. */
@@ -1141,12 +1162,27 @@ export function createApp(options: CreateAppOptions): express.Express {
   // ---------- the wall ----------
 
   app.get('/api/wall', (req: Request, res: Response) => {
+    const sort = parseSort(req.query.sort);
+    if (!sort.ok) {
+      res.status(400).json({ error: sort.error });
+      return;
+    }
+    const cursor = parseCursor(req.query.cursor);
+    if (!cursor.ok) {
+      res.status(400).json({ error: cursor.error });
+      return;
+    }
     const before = parseBefore(req.query.before);
     if (!before.ok) {
       res.status(400).json({ error: before.error });
       return;
     }
-    const page: WallPage = listWall(db, { before: before.value, limit: parseLimit(req.query.limit) });
+    const page: WallPage = listWall(db, {
+      sort: sort.value,
+      cursor: cursor.value,
+      before: before.value,
+      limit: parseLimit(req.query.limit),
+    });
     res.json(page);
   });
 
@@ -1256,6 +1292,46 @@ export function createApp(options: CreateAppOptions): express.Express {
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Not found.' });
   });
+
+  if (options.ogImagePath) {
+    const ogImagePath = options.ogImagePath;
+    app.get(OG_IMAGE_PATH, (_req: Request, res: Response, next: NextFunction) => {
+      if (!fs.existsSync(ogImagePath)) {
+        next();
+        return;
+      }
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.sendFile(ogImagePath);
+    });
+  }
+
+  if (options.indexHtml) {
+    const loadIndexHtml = options.indexHtml;
+    const lookupFn = options.inviteLookup ?? ((code: string): InviteLookup => lookupInvite(db, code, now()));
+    app.get('/join/:code', async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const rawCode = typeof req.params.code === 'string' ? req.params.code : '';
+        const normalized = normalizeInviteCode(rawCode);
+        const lookup = normalized
+          ? await lookupInviteWithTimeout(lookupFn, normalized, options.inviteLookupTimeoutMs)
+          : { valid: false, inviterName: null };
+        const origin = resolvePublicOrigin(
+          req,
+          options.publicOrigin ?? process.env.PUBLIC_APP_ORIGIN,
+          options.origin ?? process.env.APP_ORIGIN,
+        );
+        const template = await loadIndexHtml(req);
+        const html = injectHeadMetadata(template, buildInviteMetadata({ lookup, origin, rawCode }));
+        res.status(200);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(html);
+      } catch (error) {
+        next(error);
+      }
+    });
+  }
 
   app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) {

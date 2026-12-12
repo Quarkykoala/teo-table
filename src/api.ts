@@ -14,6 +14,7 @@ import type {
   WallAnswer,
   WallPage,
   WallPrompt,
+  WallSort,
   WallUser,
 } from './types';
 
@@ -163,9 +164,20 @@ export function updateDisplayName(displayName: string): Promise<WallUser> {
   });
 }
 
-export async function getWall(before: number | null = null, limit = 20): Promise<WallPage> {
+export interface GetWallOptions {
+  sort?: WallSort;
+  cursor?: string | null;
+  before?: number | null;
+  limit?: number;
+}
+
+export async function getWall(options: GetWallOptions = {}): Promise<WallPage> {
+  const { sort = 'activity', cursor = null, before = null, limit = 20 } = options;
   const params = new URLSearchParams();
-  if (typeof before === 'number') {
+  params.set('sort', sort);
+  if (typeof cursor === 'string' && cursor.length > 0) {
+    params.set('cursor', cursor);
+  } else if (typeof before === 'number') {
     params.set('before', String(before));
   }
   params.set('limit', String(limit));
@@ -174,6 +186,7 @@ export async function getWall(before: number | null = null, limit = 20): Promise
   return {
     prompts: page && Array.isArray(page.prompts) ? page.prompts : [],
     nextBefore: page && typeof page.nextBefore === 'number' ? page.nextBefore : null,
+    nextCursor: page && typeof page.nextCursor === 'string' ? page.nextCursor : null,
   };
 }
 

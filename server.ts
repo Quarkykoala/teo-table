@@ -7,7 +7,7 @@ import { ensureStartupInvites, parseInviteCount, startSessionPurgeSchedule } fro
 import { createApp } from './src/server/app.ts';
 import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
-import { buildDefaultMeta, injectHtmlMeta, renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
+import { renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
 import { createShutdownHandler } from './src/server/shutdown.ts';
 import { isUriError, sendInvalidUrlResponse } from './src/server/uriErrors.ts';
 import {
@@ -40,7 +40,10 @@ async function startServer(): Promise<void> {
     console.warn('APP_ORIGIN is not set: passkeys will bind to whatever domain each request uses. Set it to the public https address.');
   }
 
-  const origin = (process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(/\/+$/, '');
+  const origin = (process.env.PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(
+    /\/+$/,
+    '',
+  );
 
   // Hosts without a shell can't run `npm run moderate -- invite`, so print first invites here.
   const startupInvites = ensureStartupInvites(db, parseInviteCount(process.env.INITIAL_INVITES), Date.now());
@@ -49,6 +52,17 @@ async function startServer(): Promise<void> {
     for (const code of startupInvites) {
       console.log(`  ${origin}/join/${code}`);
     }
+  }
+
+  const distPath = path.resolve(__dirname, 'dist');
+  const distIndexPath = path.join(distPath, 'index.html');
+  const devIndexPath = path.resolve(__dirname, 'index.html');
+  let cachedProdHtml: string | null = null;
+  if (!IS_DEV) {
+    if (!fs.existsSync(distIndexPath)) {
+      throw new Error('dist/index.html is missing. Run `npm run build` before `npm start`.');
+    }
+    cachedProdHtml = fs.readFileSync(distIndexPath, 'utf-8');
   }
 
   if (!IS_DEV && !process.env.WAITLIST_ENCRYPTION_KEY) {
@@ -97,21 +111,37 @@ async function startServer(): Promise<void> {
     );
   }
 
-  const app = createApp({ db, production: !IS_DEV });
-
+  let viteServer: Awaited<ReturnType<(typeof import('vite'))['createServer']>> | null = null;
   if (IS_DEV) {
     const { createServer } = await import('vite');
-    const vite = await createServer({
+    viteServer = await createServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
-    const devIndexPath = path.resolve(__dirname, 'index.html');
+  }
+
+  const app = createApp({
+    db,
+    production: !IS_DEV,
+    publicOrigin: process.env.PUBLIC_APP_ORIGIN,
+    ogImagePath: IS_DEV ? path.resolve(__dirname, 'public', 'og-invite.png') : path.join(distPath, 'og-invite.png'),
+    indexHtml: async (req: Request) => {
+      if (IS_DEV && viteServer) {
+        const raw = fs.readFileSync(devIndexPath, 'utf-8');
+        return viteServer.transformIndexHtml(req.originalUrl, raw);
+      }
+      return cachedProdHtml ?? fs.readFileSync(distIndexPath, 'utf-8');
+    },
+  });
+
+  if (IS_DEV && viteServer) {
+    const devVite = viteServer;
     app.get('/prompts/:id', async (req: Request, res: Response, next: NextFunction) => {
       try {
-        const rawTemplate = fs.readFileSync(devIndexPath, 'utf8');
-        const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
-        const origin = resolveOrigin(req);
-        const rendered = renderPromptPageHtml(db, String(req.params.id ?? ''), transformed, origin);
+        const rawTemplate = fs.readFileSync(devIndexPath, 'utf-8');
+        const transformed = await devVite.transformIndexHtml(req.originalUrl, rawTemplate);
+        const reqOrigin = resolveOrigin(req, process.env.PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN);
+        const rendered = renderPromptPageHtml(db, String(req.params.id ?? ''), transformed, reqOrigin);
         res.status(rendered.status).setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache');
         res.send(rendered.html);
@@ -119,15 +149,9 @@ async function startServer(): Promise<void> {
         next(err);
       }
     });
-    app.use(vite.middlewares);
+    app.use(devVite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    const indexPath = path.join(distPath, 'index.html');
-    if (!fs.existsSync(indexPath)) {
-      throw new Error('dist/index.html is missing. Run `npm run build` before `npm start`.');
-    }
-    const indexHtml = fs.readFileSync(indexPath, 'utf8');
-
+    const prodHtml = cachedProdHtml ?? fs.readFileSync(distIndexPath, 'utf-8');
     // Hashed build files never change, so browsers can keep them for a year.
     app.use(
       '/assets',
@@ -139,19 +163,15 @@ async function startServer(): Promise<void> {
     );
     app.use(express.static(distPath, { index: false, maxAge: '1h' }));
     app.get('/prompts/:id', (req: Request, res: Response) => {
-      const origin = resolveOrigin(req);
-      const rendered = renderPromptPageHtml(db, String(req.params.id ?? ''), indexHtml, origin);
+      const reqOrigin = resolveOrigin(req, process.env.PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN);
+      const rendered = renderPromptPageHtml(db, String(req.params.id ?? ''), prodHtml, reqOrigin);
       res.status(rendered.status).setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
       res.send(rendered.html);
     });
-    app.get('*', (req: Request, res: Response) => {
-      const origin = resolveOrigin(req);
-      const canonicalPath = req.path.startsWith('/join/') ? req.path : '/';
-      const html = injectHtmlMeta(indexHtml, buildDefaultMeta(origin, canonicalPath));
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    app.get('*', (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-cache');
-      res.send(html);
+      res.sendFile(distIndexPath);
     });
     app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
       if (res.headersSent) {

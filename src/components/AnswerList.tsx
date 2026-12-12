@@ -47,7 +47,7 @@ function AnswerCopyLink({ promptId, answerId }: { promptId: number; answerId: nu
   return (
     <button
       type="button"
-      className="report-link"
+      className="answer-copy-link"
       onClick={() => void handleCopy()}
       aria-label={copied ? 'Answer link copied' : 'Copy link to this answer'}
     >

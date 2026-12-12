@@ -1,6 +1,7 @@
 /** TwoTable top bar: serif wordmark, tagline, then your name and nav, or Sign in for readers. */
 
 import type { MouseEvent } from 'react';
+import { InvitePopover } from './InvitePopover';
 
 export type WallRoute = 'wall' | 'me' | 'join' | 'prompt';
 
@@ -8,12 +9,27 @@ interface HeaderProps {
   route: WallRoute;
   signedIn: boolean;
   displayName: string;
+  invitesLeft: number;
+  invitesOpen: boolean;
+  onInvitesOpenChange: (open: boolean) => void;
+  onInvitesLeftChange: (invitesLeft: number) => void;
   signingIn: boolean;
   onSignIn: () => void;
   onNavigateWall: () => void;
 }
 
-export function Header({ route, signedIn, displayName, signingIn, onSignIn, onNavigateWall }: HeaderProps) {
+export function Header({
+  route,
+  signedIn,
+  displayName,
+  invitesLeft,
+  invitesOpen,
+  onInvitesOpenChange,
+  onInvitesLeftChange,
+  signingIn,
+  onSignIn,
+  onNavigateWall,
+}: HeaderProps) {
   const onWall = route === 'wall';
   const onMe = route === 'me';
 
@@ -46,13 +62,21 @@ export function Header({ route, signedIn, displayName, signingIn, onSignIn, onNa
             The Wall
           </a>
           {signedIn ? (
-            <a
-              className={onMe ? 'wall-nav-link is-active' : 'wall-nav-link'}
-              href="/#/me"
-              aria-current={onMe ? 'page' : undefined}
-            >
-              My posts
-            </a>
+            <>
+              <InvitePopover
+                invitesLeft={invitesLeft}
+                open={invitesOpen}
+                onOpenChange={onInvitesOpenChange}
+                onInvitesLeftChange={onInvitesLeftChange}
+              />
+              <a
+                className={onMe ? 'wall-nav-link is-active' : 'wall-nav-link'}
+                href="/#/me"
+                aria-current={onMe ? 'page' : undefined}
+              >
+                My posts
+              </a>
+            </>
           ) : (
             <button type="button" className="wall-signin" onClick={onSignIn} disabled={signingIn}>
               {signingIn ? 'Signing in…' : 'Sign in'}

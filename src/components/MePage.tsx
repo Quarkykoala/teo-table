@@ -77,12 +77,13 @@ function DeleteControl({
 }
 
 interface MePageProps {
+  displayName?: string | null;
   signingOut: boolean;
   signOutError: string | null;
   onSignOut: () => void;
 }
 
-export function MePage({ signingOut, signOutError, onSignOut }: MePageProps) {
+export function MePage({ displayName = null, signingOut, signOutError, onSignOut }: MePageProps) {
   const [posts, setPosts] = useState<MePosts>({ prompts: [], answers: [] });
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -175,7 +176,7 @@ export function MePage({ signingOut, signOutError, onSignOut }: MePageProps) {
         Everything you have written on the wall, including anonymous posts. Only you can see this page.
       </p>
 
-      <InvitesPanel />
+      <InvitesPanel displayName={displayName} />
 
       <PasskeysPanel onSignedOut={onSignOut} />
 
