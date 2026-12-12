@@ -211,9 +211,46 @@ test('deleting the only remaining passkey is blocked with HTTP 400', async () =>
   });
 });
 
-test('sessions older than 15 minutes must re-authenticate before adding a passkey or regenerating recovery codes', async () => {
+test('sessions older than 15 minutes must re-authenticate before adding a passkey, deleting a passkey, or regenerating recovery codes', async () => {
   await withServer(async (ctx) => {
     const member = await joinWithInvite(ctx.baseUrl, rootInvite(ctx), 'Nora');
+
+    // Enroll a second passkey and sign in with it so we can verify deletion is blocked when stale.
+    const backupStart = await call<{ ceremonyId: string; options: unknown }>(
+      ctx,
+      'POST',
+      '/api/auth/passkeys/options',
+      { cookie: member.cookie, body: { label: 'Backup Key' } },
+    );
+    assert.equal(backupStart.status, 200);
+    const backupId = 'nora-backup-cred';
+    const backupVerify = await call<{ passkey: PasskeyView }>(
+      ctx,
+      'POST',
+      '/api/auth/passkeys/verify',
+      {
+        cookie: member.cookie,
+        body: {
+          ceremonyId: backupStart.body.ceremonyId,
+          response: fakeResponse(backupId, backupStart.body.options),
+        },
+      },
+    );
+    assert.equal(backupVerify.status, 201);
+
+    const backupSigninStart = await call<{ ceremonyId: string; options: unknown }>(
+      ctx,
+      'POST',
+      '/api/auth/signin/options',
+    );
+    const backupSigninDone = await call<WallUser>(ctx, 'POST', '/api/auth/signin/verify', {
+      body: {
+        ceremonyId: backupSigninStart.body.ceremonyId,
+        response: fakeResponse(backupId, backupSigninStart.body.options),
+      },
+    });
+    assert.equal(backupSigninDone.status, 200);
+    const backupCookie = (backupSigninDone.setCookie ?? '').split(';')[0];
 
     // Advance past the 15-minute re-authentication window.
     ctx.advanceMs(REAUTH_WINDOW_MS + 1_000);
@@ -226,6 +263,23 @@ test('sessions older than 15 minutes must re-authenticate before adding a passke
     );
     assert.equal(addBlocked.status, 403);
     assert.equal(addBlocked.body.code, 'REAUTH_REQUIRED');
+
+    const deleteBlocked = await call<{ error: string; code: string }>(
+      ctx,
+      'DELETE',
+      `/api/auth/passkeys/${encodeURIComponent(backupId)}`,
+      { cookie: member.cookie },
+    );
+    assert.equal(deleteBlocked.status, 403);
+    assert.equal(deleteBlocked.body.code, 'REAUTH_REQUIRED');
+
+    // Backup passkey and its session remain intact after the blocked deletion.
+    const backupStillSignedIn = await call<WallUser>(ctx, 'GET', '/api/me', { cookie: backupCookie });
+    assert.equal(backupStillSignedIn.body.signedIn, true);
+    const listWhileStale = await call<{ passkeys: PasskeyView[] }>(ctx, 'GET', '/api/auth/passkeys', {
+      cookie: member.cookie,
+    });
+    assert.equal(listWhileStale.body.passkeys.length, 2);
 
     const regenBlocked = await call<{ error: string; code: string }>(
       ctx,
@@ -243,8 +297,8 @@ test('sessions older than 15 minutes must re-authenticate before adding a passke
     }>(ctx, 'POST', '/api/auth/reauth/options', { cookie: member.cookie, body: {} });
     assert.equal(reauthStart.status, 200);
     assert.deepEqual(
-      reauthStart.body.options.allowCredentials.map((c) => c.id),
-      [member.credentialId],
+      reauthStart.body.options.allowCredentials.map((c) => c.id).sort(),
+      [backupId, member.credentialId].sort(),
     );
 
     const reauthDone = await call<{ ok: boolean }>(ctx, 'POST', '/api/auth/reauth/verify', {
@@ -257,12 +311,26 @@ test('sessions older than 15 minutes must re-authenticate before adding a passke
     assert.equal(reauthDone.status, 200);
     assert.equal(reauthDone.body.ok, true);
 
-    // Now both sensitive actions succeed.
+    // Now all sensitive actions succeed.
     const addAllowed = await call(ctx, 'POST', '/api/auth/passkeys/options', {
       cookie: member.cookie,
       body: {},
     });
     assert.equal(addAllowed.status, 200);
+
+    const deleteAllowed = await call<{ deleted: boolean; signedOutCurrent: boolean }>(
+      ctx,
+      'DELETE',
+      `/api/auth/passkeys/${encodeURIComponent(backupId)}`,
+      { cookie: member.cookie },
+    );
+    assert.equal(deleteAllowed.status, 200);
+    assert.equal(deleteAllowed.body.deleted, true);
+    assert.equal(deleteAllowed.body.signedOutCurrent, false);
+
+    // Backup session is terminated once the backup passkey is deleted.
+    const backupAfterDelete = await call<WallUser>(ctx, 'GET', '/api/me', { cookie: backupCookie });
+    assert.equal(backupAfterDelete.body.signedIn, false);
 
     const regenAllowed = await call<GeneratedRecoveryCodes>(
       ctx,
@@ -272,6 +340,17 @@ test('sessions older than 15 minutes must re-authenticate before adding a passke
     );
     assert.equal(regenAllowed.status, 201);
     assert.equal(regenAllowed.body.codes.length, 8);
+
+    // Attempting to delete the sole remaining passkey with a stale session returns 403 before 400.
+    ctx.advanceMs(REAUTH_WINDOW_MS + 1_000);
+    const soleDeleteStale = await call<{ error: string; code: string }>(
+      ctx,
+      'DELETE',
+      `/api/auth/passkeys/${encodeURIComponent(member.credentialId)}`,
+      { cookie: member.cookie },
+    );
+    assert.equal(soleDeleteStale.status, 403);
+    assert.equal(soleDeleteStale.body.code, 'REAUTH_REQUIRED');
   });
 });
 
