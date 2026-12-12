@@ -49,6 +49,8 @@ export default function App() {
   const [location, setLocation] = useState<WallLocation>(readLocation);
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [showRecovery, setShowRecovery] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [me, setMe] = useState<WallUser | null>(null);
@@ -231,6 +233,7 @@ export default function App() {
     setMeError(null);
     setSessionStatus('ready');
     setSignInError(null);
+    setSignInNotice(null);
     setSignOutError(null);
     // Your own posts may now show as yours; load initially if not yet fetched, otherwise refresh.
     void loadWall(!wallRequestedRef.current);
@@ -242,16 +245,21 @@ export default function App() {
     }
     setSigningIn(true);
     setSignInError(null);
+    setSignInNotice(null);
     if (location.route !== 'wall') {
       goToWall();
       setLocation({ route: 'wall', inviteCode: null });
     }
     try {
-      const { PasskeyCancelled, signInWithPasskey } = await import('./passkey');
+      const { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } = await import('./passkey');
       try {
         handleSignedIn(await signInWithPasskey());
       } catch (err) {
-        setSignInError(err instanceof PasskeyCancelled ? null : errorMessage(err));
+        if (err instanceof PasskeyCancelled) {
+          setSignInNotice(PASSKEY_SIGNIN_CANCELLED_NOTE);
+        } else {
+          setSignInError(errorMessage(err));
+        }
       }
     } catch (err) {
       setSignInError(errorMessage(err));
@@ -351,6 +359,8 @@ export default function App() {
               signedIn={signedIn}
               signingIn={signingIn}
               signInError={signInError}
+              signInNotice={signInNotice}
+              showRecovery={showRecovery}
               nameSkipped={nameSkipped}
               prompts={prompts}
               nextBefore={nextBefore}
@@ -360,6 +370,16 @@ export default function App() {
               loadingOlder={loadingOlder}
               olderError={olderError}
               onSignIn={() => void handleSignIn()}
+              onToggleRecovery={() => {
+                setShowRecovery((open) => !open);
+                setSignInError(null);
+                setSignInNotice(null);
+              }}
+              onRecovered={(user) => {
+                setShowRecovery(false);
+                handleSignedIn(user);
+              }}
+              onCancelRecovery={() => setShowRecovery(false)}
               onRetrySession={() => void loadSession()}
               onNameSaved={handleNameSaved}
               onSkipName={() => setNameSkipped(true)}

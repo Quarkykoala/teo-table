@@ -6,6 +6,7 @@ import { CodeEntry } from './CodeEntry';
 import { Composer } from './Composer';
 import { NamePrompt } from './NamePrompt';
 import { PromptCard } from './PromptCard';
+import { RecoveryFlow } from './RecoveryFlow';
 import { SketchHero } from './SketchHero';
 import { WaitlistForm } from './WaitlistForm';
 
@@ -19,6 +20,8 @@ interface WallPageProps {
   signedIn: boolean;
   signingIn: boolean;
   signInError: string | null;
+  signInNotice: string | null;
+  showRecovery: boolean;
   nameSkipped: boolean;
   prompts: WallPrompt[];
   nextBefore: number | null;
@@ -28,6 +31,9 @@ interface WallPageProps {
   loadingOlder: boolean;
   olderError: string | null;
   onSignIn: () => void;
+  onToggleRecovery: () => void;
+  onRecovered: (user: WallUser) => void;
+  onCancelRecovery: () => void;
   onRetrySession: () => void;
   onNameSaved: (user: WallUser) => void;
   onSkipName: () => void;
@@ -47,6 +53,8 @@ export function WallPage({
   signedIn,
   signingIn,
   signInError,
+  signInNotice,
+  showRecovery,
   nameSkipped,
   prompts,
   nextBefore,
@@ -56,6 +64,9 @@ export function WallPage({
   loadingOlder,
   olderError,
   onSignIn,
+  onToggleRecovery,
+  onRecovered,
+  onCancelRecovery,
   onRetrySession,
   onNameSaved,
   onSkipName,
@@ -84,12 +95,29 @@ export function WallPage({
               {signingIn ? 'Waiting for your passkey…' : 'Sign in with passkey'}
             </button>
             <CodeEntry />
+            <div className="recovery-link-row">
+              <button
+                type="button"
+                className="link-button recovery-link-button"
+                onClick={onToggleRecovery}
+              >
+                {showRecovery ? 'Hide account recovery' : 'Lost your passkey?'}
+              </button>
+            </div>
+            {signInNotice ? (
+              <p className="form-note" role="status">
+                {signInNotice}
+              </p>
+            ) : null}
             {signInError ? (
               <p className="form-error" role="alert">
                 {signInError}
               </p>
             ) : null}
           </div>
+          {showRecovery ? (
+            <RecoveryFlow onRecovered={onRecovered} onCancel={onCancelRecovery} />
+          ) : null}
           <div className="animate-editorial-up stagger-4">
             <WaitlistForm showDivider />
           </div>
