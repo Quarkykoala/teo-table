@@ -12,6 +12,12 @@ import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
 import { RecoveryFlow } from './components/RecoveryFlow';
 import { SketchHero } from './components/SketchHero';
+import { WelcomeStrip } from './components/WelcomeStrip';
+import {
+  clearWelcomePending,
+  isWelcomePending,
+  markWelcomePending,
+} from './components/welcomeState';
 import { WaitlistForm } from './components/WaitlistForm';
 import { KeyRound } from 'lucide-react';
 import { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } from './passkey';
@@ -67,6 +73,9 @@ export default function App() {
   const [sessionStatus, setSessionStatus] = useState<SessionStatus>('loading');
   const [meError, setMeError] = useState<string | null>(null);
   const [nameSkipped, setNameSkipped] = useState(false);
+  const [showWelcome, setShowWelcome] = useState<boolean>(() => isWelcomePending());
+  const [invitesOpen, setInvitesOpen] = useState(false);
+  const [composerExpandSignal, setComposerExpandSignal] = useState(0);
   const sessionRequestRef = useRef(0);
 
   const [prompts, setPrompts] = useState<WallPrompt[]>([]);
@@ -176,7 +185,25 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    setInvitesOpen(false);
+  }, [location.route]);
+
+  const handleDismissWelcome = (): void => {
+    clearWelcomePending();
+    setShowWelcome(false);
+  };
+
+  const handleInvitesLeftChange = useCallback((invitesLeft: number): void => {
+    setMe((previous) =>
+      previous && previous.invitesLeft !== invitesLeft
+        ? { ...previous, invitesLeft }
+        : previous,
+    );
+  }, []);
+
   const handlePromptPosted = (posted: WallPrompt | null): void => {
+    handleDismissWelcome();
     if (!isUsablePrompt(posted)) {
       void loadWall(false);
       return;
@@ -190,6 +217,7 @@ export default function App() {
   };
 
   const handleAnswerPosted = (promptId: number, answer: WallAnswer | null): void => {
+    handleDismissWelcome();
     if (!isUsableAnswer(answer)) {
       void loadWall(false);
       return;
@@ -199,6 +227,21 @@ export default function App() {
     setPrompts((previous) =>
       previous.map((prompt) => (prompt.id === promptId ? withAnswer(prompt, posted) : prompt)),
     );
+  };
+
+  const handleJumpToFirstAnswer = (): void => {
+    const firstPrompt = prompts[0];
+    if (firstPrompt) {
+      const textarea = document.getElementById(
+        `answer-text-${firstPrompt.id}`,
+      ) as HTMLTextAreaElement | null;
+      if (textarea) {
+        textarea.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        textarea.focus({ preventScroll: true });
+        return;
+      }
+    }
+    setComposerExpandSignal((count) => count + 1);
   };
 
   const handleItemHidden = (): void => {
@@ -270,6 +313,8 @@ export default function App() {
   };
 
   const handleJoined = (user: WallUser): void => {
+    markWelcomePending();
+    setShowWelcome(true);
     goToWall();
     setLocation({ route: 'wall', inviteCode: null });
     handleSignedIn(user);
@@ -302,6 +347,8 @@ export default function App() {
     try {
       const outcome = await executeSignOut({ signOut, getMe });
       if (outcome.signedOut) {
+        handleDismissWelcome();
+        setInvitesOpen(false);
         writeSessionHint(outcome.user.signedIn === true);
         sessionRequestRef.current += 1;
         setMe(outcome.user);
@@ -317,12 +364,18 @@ export default function App() {
     }
   };
 
+  const invitesLeft = me?.invitesLeft ?? 0;
+
   return (
     <div className="wall-app">
       <Header
         route={route}
         signedIn={signedIn}
         displayName={displayName}
+        invitesLeft={invitesLeft}
+        invitesOpen={invitesOpen}
+        onInvitesOpenChange={setInvitesOpen}
+        onInvitesLeftChange={handleInvitesLeftChange}
         signingIn={signingIn}
         onSignIn={() => void handleSignIn()}
       />
@@ -438,22 +491,7 @@ export default function App() {
               </div>
             </SketchHero>
           ) : null}
-          <div className="wall-column">
-            {!showHero ? (
-            <section className="wall-intro">
-              <p className="wall-kicker animate-editorial-up stagger-1">
-                Written by people. Read by people.
-              </p>
-              <h1 className="wall-headline animate-editorial-up stagger-2">
-                Ask the table something—<em>and hear real people answer.</em>
-              </h1>
-              <p className="wall-lede animate-editorial-up stagger-3">
-                Every prompt and answer here is typed or spoken by a person. Read each other’s words, post
-                under your name or anonymously, and take your time.
-              </p>
-            </section>
-            ) : null}
-
+          <div className={signedIn ? 'wall-column is-signed-in' : 'wall-column'}>
             {meError ? (
               <div className="state-note state-error" role="alert">
                 <p>Could not load your session. {meError}</p>
@@ -472,7 +510,23 @@ export default function App() {
               <NamePrompt onSaved={handleNameSaved} onSkip={() => setNameSkipped(true)} />
             ) : null}
 
-            {signedIn ? <Composer onPosted={handlePromptPosted} /> : null}
+            {signedIn && showWelcome ? (
+              <WelcomeStrip
+                displayName={displayName}
+                invitesLeft={invitesLeft}
+                hasPrompts={prompts.length > 0}
+                onAnswerQuestion={handleJumpToFirstAnswer}
+                onShareInvite={() => setInvitesOpen(true)}
+                onDismiss={handleDismissWelcome}
+              />
+            ) : null}
+
+            {signedIn ? (
+              <Composer
+                onPosted={handlePromptPosted}
+                expandSignal={composerExpandSignal}
+              />
+            ) : null}
 
             {feedStatus === 'loading' ? (
               <div className="state-note" role="status">
