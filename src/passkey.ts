@@ -50,6 +50,12 @@ export class PasskeyCancelled extends Error {
   }
 }
 
+export const PASSKEY_CREATE_CANCELLED_NOTE =
+  'The passkey prompt was closed before finishing. Your face, fingerprint, or screen lock stays on your device—TwoTable never sees it. Tap the button again whenever you’re ready.';
+
+export const PASSKEY_SIGNIN_CANCELLED_NOTE =
+  'The passkey prompt was closed. Your face, fingerprint, or screen lock stays on your device—TwoTable never sees it. Tap “Sign in with passkey” to try again.';
+
 export async function joinWithPasskey(inviteCode: string, displayName: string): Promise<WallUser> {
   const { ceremonyId, options } = await beginJoin(inviteCode, displayName);
   let response: unknown;
