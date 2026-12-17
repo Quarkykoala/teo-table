@@ -94,6 +94,19 @@ CREATE TABLE IF NOT EXISTS invites (
   FOREIGN KEY (used_by) REFERENCES users(id)
 );
 
+-- Multi-use group invites. One code lets a whole group join; users.invited_by and
+-- users.invite_group trace each joiner back to the code and whoever made it.
+CREATE TABLE IF NOT EXISTS group_invites (
+  code TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  inviter_id TEXT NULL REFERENCES users(id),
+  max_uses INTEGER NOT NULL,
+  uses INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NULL,
+  revoked_at INTEGER NULL
+);
+
 -- Email waitlist queue, isolated from public wall tables so no PII appears in /api/wall.
 CREATE TABLE IF NOT EXISTS waitlist_entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,6 +141,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id);
 CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id);
+CREATE INDEX IF NOT EXISTS idx_group_invites_inviter ON group_invites(inviter_id);
 CREATE INDEX IF NOT EXISTS idx_answers_prompt ON answers(prompt_id, id);
 CREATE INDEX IF NOT EXISTS idx_answers_user ON answers(user_id);
 CREATE INDEX IF NOT EXISTS idx_reports_item ON reports(item_type, item_id);
@@ -194,6 +208,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['sessions', 'reauthenticated_at', 'INTEGER'],
   // Waitlist drip invites can expire if unused.
   ['invites', 'expires_at', 'INTEGER'],
+  // Group invite code a joiner came through.
+  ['users', 'invite_group', 'TEXT'],
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -219,6 +235,7 @@ export function migrate(db: DatabaseSync): void {
     WHERE last_activity_at < created_at OR last_activity_at = 0
   `);
   db.exec('CREATE INDEX IF NOT EXISTS idx_prompts_last_activity ON prompts(last_activity_at DESC, id DESC)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_users_invite_group ON users(invite_group)');
 }
 
 export function seedIfEmpty(db: DatabaseSync, now = Date.now()): boolean {
