@@ -12,6 +12,7 @@
  *   npm run moderate -- ban <userId> [--branch]   ban someone (and everyone they invited)
  *   npm run moderate -- unban <userId>
  *   npm run moderate -- waitlist            show waitlist queue counts by state
+ *   npm run moderate -- stats [days]        growth metrics (members, invites, activation, viral coefficient)
  *   npm run moderate -- drip [count]        dispatch a batch of waitlist drip invites now
  *   npm run moderate -- suppress <email> [reason]  suppress an email from future drip runs
  *
@@ -25,6 +26,7 @@ import fs from 'node:fs';
 import { banUser, createRootInvites, inviteBranch, unbanUser } from '../src/server/accounts.ts';
 import { createDatabase } from '../src/server/db.ts';
 import { createEmailSenderFromEnv } from '../src/server/email.ts';
+import { growthStats } from '../src/server/growthStats.ts';
 import {
   dispatchWaitlistDrip,
   getWaitlistSummary,
@@ -246,6 +248,52 @@ function unban(): void {
   console.log(`Unbanned ${row.name ?? row.id}. They can sign in with their passkey again.`);
 }
 
+function stats(): void {
+  const rawDays = args[0];
+  const days = rawDays === undefined ? undefined : Number(rawDays);
+  if (days !== undefined && (!Number.isFinite(days) || days <= 0)) {
+    console.error('Expected: stats [days] where days is a positive number.');
+    process.exit(1);
+  }
+  const result = growthStats(db, { now: Date.now(), sinceDays: days });
+  const rows: Array<[string, string]> = [
+    ['members', String(result.members)],
+    ['membersActive', String(result.membersActive)],
+    ['invitesIssued', String(result.invitesIssued)],
+    ['invitesUsed', String(result.invitesUsed)],
+    ['inviteUseRate', result.inviteUseRate.toFixed(3)],
+    ['invitedMembers', String(result.invitedMembers)],
+    ['invitedActivated', String(result.invitedActivated)],
+    ['activationRate', result.activationRate.toFixed(3)],
+    ['viralCoefficient', result.viralCoefficient.toFixed(2)],
+    ['prompts', String(result.prompts)],
+    ['answers', String(result.answers)],
+    ['answersPerPrompt', result.answersPerPrompt.toFixed(2)],
+    ['unansweredPromptShare', result.unansweredPromptShare.toFixed(3)],
+    [
+      'medianMinutesToFirstAnswer',
+      result.medianMinutesToFirstAnswer === null ? 'n/a' : result.medianMinutesToFirstAnswer.toFixed(1),
+    ],
+    [
+      'topInviters (activated/invited)',
+      result.topInviters.length === 0
+        ? 'none'
+        : result.topInviters
+            .map((row) => `${row.displayName ?? row.userId} ${row.activated}/${row.invited}`)
+            .join(', '),
+    ],
+  ];
+  const width = Math.max(...rows.map(([label]) => label.length));
+  for (const [label, value] of rows) {
+    console.log(`${label.padEnd(width)}  ${value}`);
+  }
+  console.log(
+    result.viralCoefficient >= 1
+      ? 'viral coefficient >= 1: self-sustaining'
+      : 'below 1: still needs hand-recruiting',
+  );
+}
+
 function waitlistStatus(): void {
   const summary = getWaitlistSummary(db);
   console.log(
@@ -315,6 +363,9 @@ async function main(): Promise<void> {
     case 'waitlist':
       waitlistStatus();
       break;
+    case 'stats':
+      stats();
+      break;
     case 'drip':
       await runDrip();
       break;
@@ -326,7 +377,7 @@ async function main(): Promise<void> {
         [
           'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
           '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
-          '                          waitlist | drip [count] | suppress <email> [reason]',
+          '                          waitlist | stats [days] | drip [count] | suppress <email> [reason]',
         ].join('\n'),
       );
       process.exitCode = command ? 1 : 0;
