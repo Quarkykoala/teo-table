@@ -78,6 +78,13 @@ Set these as environment variables (see `.env.example`):
 | `APP_ORIGIN` | request origin | **Set in production**, e.g. `https://curiousdates.com`. Passkeys are bound to this domain |
 | `INITIAL_INVITES` | `0` | For hosts without a shell. Until anyone has joined, the server keeps this many root invites (0–100) and prints their links on startup |
 
+### Waitlist drip
+Automated invites stay off until `WAITLIST_DRIP_ENABLED=true` and an email provider are set.
+When enabled, the server checks hourly and invites pending, unsuppressed signups who have waited at
+least `WAITLIST_MIN_WAIT_HOURS` (default 12, 0–168), oldest first, capped at `WAITLIST_DAILY_CAP`
+(default 25, 0–500) per 24 hours. `WAITLIST_DRIP_INTERVAL_MINUTES` (default 60),
+`WAITLIST_DRIP_BATCH_SIZE` (default 5), and `WAITLIST_INVITE_EXPIRY_DAYS` (default 14) tune runs.
+
 ## Deploy
 
 ### Where it runs now

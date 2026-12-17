@@ -14,9 +14,12 @@ export type WaitlistStatus = 'pending' | 'invited' | 'joined' | 'expired';
 export type SuppressionReason = 'unsubscribe' | 'bounce' | 'manual';
 
 export const DEFAULT_DRIP_BATCH_SIZE = 5;
-export const DEFAULT_DRIP_INTERVAL_MINUTES = 24 * 60;
+export const DEFAULT_DRIP_INTERVAL_MINUTES = 60;
+export const DEFAULT_DRIP_MIN_WAIT_HOURS = 12;
+export const DEFAULT_DRIP_DAILY_CAP = 25;
 export const DEFAULT_INVITE_EXPIRY_DAYS = 14;
-const MS_PER_DAY = 24 * 60 * 60_000;
+const MS_PER_HOUR = 60 * 60_000;
+const MS_PER_DAY = 24 * MS_PER_HOUR;
 
 export interface WaitlistCryptoOptions {
   encryptionKey?: string;
@@ -39,6 +42,13 @@ export interface WaitlistDripOptions extends WaitlistCryptoOptions {
   emailSender: EmailSender;
   now?: number;
   inviteExpiryMs?: number;
+  minWaitMs?: number;
+  dailyCap?: number;
+}
+
+export interface WaitlistEstimateOptions {
+  minWaitMs?: number;
+  dailyCap?: number;
 }
 
 export interface WaitlistDripResult {
@@ -245,6 +255,41 @@ export async function dispatchWaitlistDrip(
     };
   }
 
+  let eligibleLimit = batchSize;
+  if (options.dailyCap !== undefined) {
+    const dailyCap = Math.max(0, Math.floor(options.dailyCap));
+    const sentRow = db
+      .prepare(
+        `SELECT COUNT(*) AS n
+           FROM waitlist_entries
+          WHERE invited_at IS NOT NULL
+            AND invited_at > ?`,
+      )
+      .get(now - MS_PER_DAY) as { n: number } | undefined;
+    const sentInLastDay = Number(sentRow?.n ?? 0);
+    eligibleLimit = Math.min(eligibleLimit, Math.max(0, dailyCap - sentInLastDay));
+  }
+
+  if (eligibleLimit === 0) {
+    return {
+      expiredCount,
+      attemptedCount: 0,
+      invitedCount: 0,
+      bouncedCount: 0,
+      failedCount: 0,
+      invitedCodes: [],
+    };
+  }
+
+  const minWaitMs = options.minWaitMs === undefined ? undefined : Math.max(0, options.minWaitMs);
+  const candidateParams: number[] = [];
+  let minWaitCondition = '';
+  if (minWaitMs !== undefined) {
+    minWaitCondition = 'AND w.created_at <= ?';
+    candidateParams.push(now - minWaitMs);
+  }
+  candidateParams.push(eligibleLimit);
+
   const candidates = db
     .prepare(
       `SELECT w.id, w.email_hash AS emailHash, w.email_encrypted AS emailEncrypted,
@@ -255,10 +300,11 @@ export async function dispatchWaitlistDrip(
           AND NOT EXISTS (
             SELECT 1 FROM waitlist_suppressions s WHERE s.email_hash = w.email_hash
           )
+          ${minWaitCondition}
         ORDER BY w.created_at ASC, w.id ASC
         LIMIT ?`,
     )
-    .all(batchSize) as Array<{
+    .all(...candidateParams) as Array<{
     id: number;
     emailHash: string;
     emailEncrypted: string;
@@ -366,4 +412,49 @@ export function parseInviteExpiryDays(raw: string | undefined): number {
   }
   const value = Math.floor(Number(raw.trim()));
   return Number.isFinite(value) && value >= 1 ? Math.min(365, value) : DEFAULT_INVITE_EXPIRY_DAYS;
+}
+
+export function parseDripMinWaitHours(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') {
+    return DEFAULT_DRIP_MIN_WAIT_HOURS;
+  }
+  const value = Math.floor(Number(raw.trim()));
+  return Number.isFinite(value) ? Math.min(168, Math.max(0, value)) : DEFAULT_DRIP_MIN_WAIT_HOURS;
+}
+
+export function parseDripDailyCap(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') {
+    return DEFAULT_DRIP_DAILY_CAP;
+  }
+  const value = Math.floor(Number(raw.trim()));
+  return Number.isFinite(value) ? Math.min(500, Math.max(0, value)) : DEFAULT_DRIP_DAILY_CAP;
+}
+
+/**
+ * Rough number of hours a new signup can expect to wait, based on the number of pending
+ * entries ahead of them, the daily invite cap, and the minimum wait before eligibility.
+ */
+export function estimatedWaitHours(
+  db: DatabaseSync,
+  options: WaitlistEstimateOptions = {},
+): number {
+  const minWaitMs = Math.max(0, options.minWaitMs ?? DEFAULT_DRIP_MIN_WAIT_HOURS * MS_PER_HOUR);
+  const dailyCap = Math.max(0, Math.floor(options.dailyCap ?? DEFAULT_DRIP_DAILY_CAP));
+  if (dailyCap === 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const queueRow = db
+    .prepare(
+      `SELECT COUNT(*) AS n
+         FROM waitlist_entries w
+        WHERE w.status = 'pending'
+          AND w.suppressed_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM waitlist_suppressions s WHERE s.email_hash = w.email_hash
+          )`,
+    )
+    .get() as { n: number } | undefined;
+  const queueLength = Number(queueRow?.n ?? 0);
+  const batches = Math.ceil((queueLength + 1) / dailyCap);
+  return minWaitMs / MS_PER_HOUR + (batches - 1) * 24;
 }
