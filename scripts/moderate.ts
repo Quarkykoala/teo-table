@@ -7,6 +7,10 @@
  *   npm run moderate -- remove answer 34    delete one answer and its reports
  *   npm run moderate -- restore prompt 12   clear an item's reports, so it shows again
  *   npm run moderate -- invite [count]      make invite links for new members (default 1)
+ *   npm run moderate -- group <label> [maxUses=30] [hours=48]  make a multi-use group invite link
+ *   npm run moderate -- groups              list group invites (code, label, uses/max, expiry, revoked)
+ *   npm run moderate -- revoke-group <code>  stop a group invite code working
+ *   npm run moderate -- ban-group <code>     ban everyone who joined through a group code
  *   npm run moderate -- who prompt 12       who wrote it (even if anonymous), and who invited them
  *   npm run moderate -- user <userId>       a member: name, inviter, invitees, posts
  *   npm run moderate -- ban <userId> [--branch]   ban someone (and everyone they invited)
@@ -23,7 +27,17 @@
 
 import 'dotenv/config';
 import fs from 'node:fs';
-import { banUser, createRootInvites, inviteBranch, unbanUser } from '../src/server/accounts.ts';
+import {
+  banGroupMembers,
+  banUser,
+  createGroupInvite,
+  createRootInvites,
+  inviteBranch,
+  listGroupInvites,
+  normalizeInviteCode,
+  revokeGroupInvite,
+  unbanUser,
+} from '../src/server/accounts.ts';
 import { createDatabase } from '../src/server/db.ts';
 import { createEmailSenderFromEnv } from '../src/server/email.ts';
 import { growthStats } from '../src/server/growthStats.ts';
@@ -192,6 +206,64 @@ function invite(): void {
   }
 }
 
+function group(): void {
+  const label = args[0]?.trim();
+  if (!label) {
+    console.error('Expected: group <label> [maxUses] [hours]');
+    process.exit(1);
+  }
+  const maxUses = args[1] === undefined ? 30 : Number(args[1]);
+  if (!Number.isInteger(maxUses) || maxUses < 1) {
+    console.error('maxUses must be a whole number of at least 1.');
+    process.exit(1);
+  }
+  const hours = args[2] === undefined ? 48 : Number(args[2]);
+  if (!Number.isFinite(hours) || hours < 0) {
+    console.error('hours must be a non-negative number (0 means no expiry).');
+    process.exit(1);
+  }
+  const now = Date.now();
+  const expiresAt = hours > 0 ? now + hours * 60 * 60_000 : null;
+  const code = createGroupInvite(db, { label, maxUses, expiresAt }, now);
+  console.log(`${appOrigin}/join/${code}`);
+}
+
+function listGroups(): void {
+  const invites = listGroupInvites(db);
+  if (invites.length === 0) {
+    console.log('No group invites.');
+    return;
+  }
+  for (const invite of invites) {
+    const expiry = invite.expiresAt === null ? 'no expiry' : `expires ${when(invite.expiresAt)}`;
+    const revoked = invite.revokedAt === null ? 'active' : `revoked ${when(invite.revokedAt)}`;
+    console.log(`${invite.code}  ${invite.label}  ${invite.uses}/${invite.maxUses}  ${expiry}  ${revoked}`);
+  }
+}
+
+function revokeGroup(): void {
+  const code = normalizeInviteCode(args[0]);
+  if (!code) {
+    console.error('Expected: revoke-group <code>');
+    process.exit(1);
+  }
+  if (!revokeGroupInvite(db, code, Date.now())) {
+    console.error(`No active group invite ${code}.`);
+    process.exit(1);
+  }
+  console.log(`Revoked group invite ${code}.`);
+}
+
+function banGroup(): void {
+  const code = normalizeInviteCode(args[0]);
+  if (!code) {
+    console.error('Expected: ban-group <code>');
+    process.exit(1);
+  }
+  const banned = banGroupMembers(db, code, Date.now());
+  console.log(`Banned ${banned} account(s) from group ${code}.`);
+}
+
 function who(): void {
   const { itemType, itemId } = parseItem();
   const table = itemType === 'prompt' ? 'prompts' : 'answers';
@@ -348,6 +420,18 @@ async function main(): Promise<void> {
     case 'invite':
       invite();
       break;
+    case 'group':
+      group();
+      break;
+    case 'groups':
+      listGroups();
+      break;
+    case 'revoke-group':
+      revokeGroup();
+      break;
+    case 'ban-group':
+      banGroup();
+      break;
     case 'who':
       who();
       break;
@@ -376,7 +460,8 @@ async function main(): Promise<void> {
       console.log(
         [
           'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
-          '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
+          '                          invite [count] | group <label> [maxUses] [hours] | groups | revoke-group <code> | ban-group <code>',
+          '                          who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
           '                          waitlist | stats [days] | drip [count] | suppress <email> [reason]',
         ].join('\n'),
       );
