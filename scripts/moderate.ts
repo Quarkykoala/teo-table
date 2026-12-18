@@ -19,6 +19,7 @@
  *   npm run moderate -- stats [days]        growth metrics (members, invites, activation, viral coefficient)
  *   npm run moderate -- drip [count]        dispatch a batch of waitlist drip invites now
  *   npm run moderate -- suppress <email> [reason]  suppress an email from future drip runs
+ *   npm run moderate -- table-reports        reported table seats, with blocked members marked
  *
  * Invite links use APP_ORIGIN (e.g. https://twotable.app), else http://localhost:3000.
  *
@@ -41,6 +42,7 @@ import {
 import { createDatabase } from '../src/server/db.ts';
 import { createEmailSenderFromEnv } from '../src/server/email.ts';
 import { growthStats } from '../src/server/growthStats.ts';
+import { TABLE_REPORT_BLOCK_THRESHOLD, TABLE_SEAT_REPORT_ITEM_TYPE } from '../src/server/tables.ts';
 import {
   dispatchWaitlistDrip,
   getWaitlistSummary,
@@ -108,6 +110,56 @@ function listReported(): void {
   for (const row of rows) {
     const hidden = row.reports >= 3 ? ' HIDDEN' : '';
     console.log(`${row.type} ${row.id}  ${row.reports} report(s)${hidden}  ${when(row.last)}  ${preview(row.text ?? '(deleted)')}`);
+  }
+}
+
+function listTableReports(): void {
+  const rows = db
+    .prepare(
+      `SELECT s.id AS seatId, s.table_id AS tableId, s.user_id AS ownerId, s.country AS country,
+              s.answer_body AS answer, u.display_name AS ownerName,
+              COUNT(*) AS reports, MAX(r.created_at) AS last
+         FROM reports r
+         JOIN table_seats s ON s.id = r.item_id
+         JOIN tables t ON t.id = s.table_id
+         LEFT JOIN users u ON u.id = s.user_id
+        WHERE r.item_type = ?
+        GROUP BY s.id
+        ORDER BY reports DESC, last DESC`,
+    )
+    .all(TABLE_SEAT_REPORT_ITEM_TYPE) as Array<{
+    seatId: number;
+    tableId: string;
+    ownerId: string;
+    country: string;
+    answer: string | null;
+    ownerName: string | null;
+    reports: number;
+    last: number;
+  }>;
+  if (rows.length === 0) {
+    console.log('No table reports.');
+    return;
+  }
+  const blockedRows = db
+    .prepare(
+      `SELECT s.user_id AS ownerId, COUNT(DISTINCT r.user_id) AS reporters
+         FROM reports r
+         JOIN table_seats s ON s.id = r.item_id
+        WHERE r.item_type = ?
+        GROUP BY s.user_id
+       HAVING COUNT(DISTINCT r.user_id) >= ?`,
+    )
+    .all(TABLE_SEAT_REPORT_ITEM_TYPE, TABLE_REPORT_BLOCK_THRESHOLD) as Array<{
+    ownerId: string;
+  }>;
+  const blockedOwners = new Set(blockedRows.map((row) => row.ownerId));
+  for (const row of rows) {
+    const owner = row.ownerName ? `${row.ownerName} (${row.ownerId})` : row.ownerId;
+    const blocked = blockedOwners.has(row.ownerId) ? '  BLOCKED' : '';
+    console.log(
+      `table_seat ${row.seatId}  table ${row.tableId}  ${owner}  ${row.country}  ${row.reports} report(s)${blocked}  ${when(row.last)}  ${preview(row.answer ?? '(no answer)')}`,
+    );
   }
 }
 
@@ -456,13 +508,16 @@ async function main(): Promise<void> {
     case 'suppress':
       suppressEmail();
       break;
+    case 'table-reports':
+      listTableReports();
+      break;
     default:
       console.log(
         [
           'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
           '                          invite [count] | group <label> [maxUses] [hours] | groups | revoke-group <code> | ban-group <code>',
           '                          who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
-          '                          waitlist | stats [days] | drip [count] | suppress <email> [reason]',
+          '                          waitlist | stats [days] | drip [count] | suppress <email> [reason] | table-reports',
         ].join('\n'),
       );
       process.exitCode = command ? 1 : 0;

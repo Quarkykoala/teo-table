@@ -135,6 +135,35 @@ CREATE TABLE IF NOT EXISTS waitlist_suppressions (
   created_at INTEGER NOT NULL
 );
 
+-- Table for two: a private two-person table with a prompt and two seats.
+CREATE TABLE IF NOT EXISTS tables (
+  id TEXT PRIMARY KEY,
+  prompt TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revealed_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS table_seats (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  table_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  country TEXT NOT NULL,
+  answer_body TEXT,
+  compose_ms INTEGER NOT NULL DEFAULT 0,
+  submitted_at INTEGER,
+  UNIQUE(table_id, user_id),
+  FOREIGN KEY (table_id) REFERENCES tables(id),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS table_queue (
+  user_id TEXT PRIMARY KEY,
+  country TEXT NOT NULL,
+  joined_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_prompts_user ON prompts(user_id);
 CREATE INDEX IF NOT EXISTS idx_credentials_user ON credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -147,6 +176,9 @@ CREATE INDEX IF NOT EXISTS idx_answers_user ON answers(user_id);
 CREATE INDEX IF NOT EXISTS idx_reports_item ON reports(item_type, item_id);
 CREATE INDEX IF NOT EXISTS idx_waitlist_dispatch ON waitlist_entries(status, suppressed_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_waitlist_invite ON waitlist_entries(invite_code);
+CREATE INDEX IF NOT EXISTS idx_table_seats_table ON table_seats(table_id);
+CREATE INDEX IF NOT EXISTS idx_table_seats_user ON table_seats(user_id);
+CREATE INDEX IF NOT EXISTS idx_tables_expires ON tables(expires_at);
 `;
 
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
@@ -210,6 +242,9 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['invites', 'expires_at', 'INTEGER'],
   // Group invite code a joiner came through.
   ['users', 'invite_group', 'TEXT'],
+  // Country chosen by the member for Table for two (ISO 3166-1 alpha-2, nullable).
+  ['users', 'country', 'TEXT'],
+  ['tables', 'revealed_at', 'INTEGER'],
 ];
 
 export function migrate(db: DatabaseSync): void {
