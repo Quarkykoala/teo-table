@@ -43,6 +43,17 @@ export function getDisplayName(db: DatabaseSync, userId: string): string | null 
   return getUser(db, userId)?.display_name ?? null;
 }
 
+export function getCountry(db: DatabaseSync, userId: string): string | null {
+  const row = db
+    .prepare('SELECT country FROM users WHERE id = ?')
+    .get(userId) as unknown as { country: string | null } | undefined;
+  return row?.country ?? null;
+}
+
+export function setCountry(db: DatabaseSync, userId: string, country: string | null): void {
+  db.prepare('UPDATE users SET country = ? WHERE id = ?').run(country, userId);
+}
+
 export function authorName(anonymous: boolean, displayName: string | null): string {
   if (anonymous) {
     return 'Anonymous';

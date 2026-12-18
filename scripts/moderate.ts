@@ -7,13 +7,19 @@
  *   npm run moderate -- remove answer 34    delete one answer and its reports
  *   npm run moderate -- restore prompt 12   clear an item's reports, so it shows again
  *   npm run moderate -- invite [count]      make invite links for new members (default 1)
+ *   npm run moderate -- group <label> [maxUses=30] [hours=48]  make a multi-use group invite link
+ *   npm run moderate -- groups              list group invites (code, label, uses/max, expiry, revoked)
+ *   npm run moderate -- revoke-group <code>  stop a group invite code working
+ *   npm run moderate -- ban-group <code>     ban everyone who joined through a group code
  *   npm run moderate -- who prompt 12       who wrote it (even if anonymous), and who invited them
  *   npm run moderate -- user <userId>       a member: name, inviter, invitees, posts
  *   npm run moderate -- ban <userId> [--branch]   ban someone (and everyone they invited)
  *   npm run moderate -- unban <userId>
  *   npm run moderate -- waitlist            show waitlist queue counts by state
+ *   npm run moderate -- stats [days]        growth metrics (members, invites, activation, viral coefficient)
  *   npm run moderate -- drip [count]        dispatch a batch of waitlist drip invites now
  *   npm run moderate -- suppress <email> [reason]  suppress an email from future drip runs
+ *   npm run moderate -- table-reports        reported table seats, with blocked members marked
  *
  * Invite links use APP_ORIGIN (e.g. https://twotable.app), else http://localhost:3000.
  *
@@ -22,9 +28,21 @@
 
 import 'dotenv/config';
 import fs from 'node:fs';
-import { banUser, createRootInvites, inviteBranch, unbanUser } from '../src/server/accounts.ts';
+import {
+  banGroupMembers,
+  banUser,
+  createGroupInvite,
+  createRootInvites,
+  inviteBranch,
+  listGroupInvites,
+  normalizeInviteCode,
+  revokeGroupInvite,
+  unbanUser,
+} from '../src/server/accounts.ts';
 import { createDatabase } from '../src/server/db.ts';
 import { createEmailSenderFromEnv } from '../src/server/email.ts';
+import { growthStats } from '../src/server/growthStats.ts';
+import { TABLE_REPORT_BLOCK_THRESHOLD, TABLE_SEAT_REPORT_ITEM_TYPE } from '../src/server/tables.ts';
 import {
   dispatchWaitlistDrip,
   getWaitlistSummary,
@@ -92,6 +110,56 @@ function listReported(): void {
   for (const row of rows) {
     const hidden = row.reports >= 3 ? ' HIDDEN' : '';
     console.log(`${row.type} ${row.id}  ${row.reports} report(s)${hidden}  ${when(row.last)}  ${preview(row.text ?? '(deleted)')}`);
+  }
+}
+
+function listTableReports(): void {
+  const rows = db
+    .prepare(
+      `SELECT s.id AS seatId, s.table_id AS tableId, s.user_id AS ownerId, s.country AS country,
+              s.answer_body AS answer, u.display_name AS ownerName,
+              COUNT(*) AS reports, MAX(r.created_at) AS last
+         FROM reports r
+         JOIN table_seats s ON s.id = r.item_id
+         JOIN tables t ON t.id = s.table_id
+         LEFT JOIN users u ON u.id = s.user_id
+        WHERE r.item_type = ?
+        GROUP BY s.id
+        ORDER BY reports DESC, last DESC`,
+    )
+    .all(TABLE_SEAT_REPORT_ITEM_TYPE) as Array<{
+    seatId: number;
+    tableId: string;
+    ownerId: string;
+    country: string;
+    answer: string | null;
+    ownerName: string | null;
+    reports: number;
+    last: number;
+  }>;
+  if (rows.length === 0) {
+    console.log('No table reports.');
+    return;
+  }
+  const blockedRows = db
+    .prepare(
+      `SELECT s.user_id AS ownerId, COUNT(DISTINCT r.user_id) AS reporters
+         FROM reports r
+         JOIN table_seats s ON s.id = r.item_id
+        WHERE r.item_type = ?
+        GROUP BY s.user_id
+       HAVING COUNT(DISTINCT r.user_id) >= ?`,
+    )
+    .all(TABLE_SEAT_REPORT_ITEM_TYPE, TABLE_REPORT_BLOCK_THRESHOLD) as Array<{
+    ownerId: string;
+  }>;
+  const blockedOwners = new Set(blockedRows.map((row) => row.ownerId));
+  for (const row of rows) {
+    const owner = row.ownerName ? `${row.ownerName} (${row.ownerId})` : row.ownerId;
+    const blocked = blockedOwners.has(row.ownerId) ? '  BLOCKED' : '';
+    console.log(
+      `table_seat ${row.seatId}  table ${row.tableId}  ${owner}  ${row.country}  ${row.reports} report(s)${blocked}  ${when(row.last)}  ${preview(row.answer ?? '(no answer)')}`,
+    );
   }
 }
 
@@ -190,6 +258,64 @@ function invite(): void {
   }
 }
 
+function group(): void {
+  const label = args[0]?.trim();
+  if (!label) {
+    console.error('Expected: group <label> [maxUses] [hours]');
+    process.exit(1);
+  }
+  const maxUses = args[1] === undefined ? 30 : Number(args[1]);
+  if (!Number.isInteger(maxUses) || maxUses < 1) {
+    console.error('maxUses must be a whole number of at least 1.');
+    process.exit(1);
+  }
+  const hours = args[2] === undefined ? 48 : Number(args[2]);
+  if (!Number.isFinite(hours) || hours < 0) {
+    console.error('hours must be a non-negative number (0 means no expiry).');
+    process.exit(1);
+  }
+  const now = Date.now();
+  const expiresAt = hours > 0 ? now + hours * 60 * 60_000 : null;
+  const code = createGroupInvite(db, { label, maxUses, expiresAt }, now);
+  console.log(`${appOrigin}/join/${code}`);
+}
+
+function listGroups(): void {
+  const invites = listGroupInvites(db);
+  if (invites.length === 0) {
+    console.log('No group invites.');
+    return;
+  }
+  for (const invite of invites) {
+    const expiry = invite.expiresAt === null ? 'no expiry' : `expires ${when(invite.expiresAt)}`;
+    const revoked = invite.revokedAt === null ? 'active' : `revoked ${when(invite.revokedAt)}`;
+    console.log(`${invite.code}  ${invite.label}  ${invite.uses}/${invite.maxUses}  ${expiry}  ${revoked}`);
+  }
+}
+
+function revokeGroup(): void {
+  const code = normalizeInviteCode(args[0]);
+  if (!code) {
+    console.error('Expected: revoke-group <code>');
+    process.exit(1);
+  }
+  if (!revokeGroupInvite(db, code, Date.now())) {
+    console.error(`No active group invite ${code}.`);
+    process.exit(1);
+  }
+  console.log(`Revoked group invite ${code}.`);
+}
+
+function banGroup(): void {
+  const code = normalizeInviteCode(args[0]);
+  if (!code) {
+    console.error('Expected: ban-group <code>');
+    process.exit(1);
+  }
+  const banned = banGroupMembers(db, code, Date.now());
+  console.log(`Banned ${banned} account(s) from group ${code}.`);
+}
+
 function who(): void {
   const { itemType, itemId } = parseItem();
   const table = itemType === 'prompt' ? 'prompts' : 'answers';
@@ -246,6 +372,52 @@ function unban(): void {
   console.log(`Unbanned ${row.name ?? row.id}. They can sign in with their passkey again.`);
 }
 
+function stats(): void {
+  const rawDays = args[0];
+  const days = rawDays === undefined ? undefined : Number(rawDays);
+  if (days !== undefined && (!Number.isFinite(days) || days <= 0)) {
+    console.error('Expected: stats [days] where days is a positive number.');
+    process.exit(1);
+  }
+  const result = growthStats(db, { now: Date.now(), sinceDays: days });
+  const rows: Array<[string, string]> = [
+    ['members', String(result.members)],
+    ['membersActive', String(result.membersActive)],
+    ['invitesIssued', String(result.invitesIssued)],
+    ['invitesUsed', String(result.invitesUsed)],
+    ['inviteUseRate', result.inviteUseRate.toFixed(3)],
+    ['invitedMembers', String(result.invitedMembers)],
+    ['invitedActivated', String(result.invitedActivated)],
+    ['activationRate', result.activationRate.toFixed(3)],
+    ['viralCoefficient', result.viralCoefficient.toFixed(2)],
+    ['prompts', String(result.prompts)],
+    ['answers', String(result.answers)],
+    ['answersPerPrompt', result.answersPerPrompt.toFixed(2)],
+    ['unansweredPromptShare', result.unansweredPromptShare.toFixed(3)],
+    [
+      'medianMinutesToFirstAnswer',
+      result.medianMinutesToFirstAnswer === null ? 'n/a' : result.medianMinutesToFirstAnswer.toFixed(1),
+    ],
+    [
+      'topInviters (activated/invited)',
+      result.topInviters.length === 0
+        ? 'none'
+        : result.topInviters
+            .map((row) => `${row.displayName ?? row.userId} ${row.activated}/${row.invited}`)
+            .join(', '),
+    ],
+  ];
+  const width = Math.max(...rows.map(([label]) => label.length));
+  for (const [label, value] of rows) {
+    console.log(`${label.padEnd(width)}  ${value}`);
+  }
+  console.log(
+    result.viralCoefficient >= 1
+      ? 'viral coefficient >= 1: self-sustaining'
+      : 'below 1: still needs hand-recruiting',
+  );
+}
+
 function waitlistStatus(): void {
   const summary = getWaitlistSummary(db);
   console.log(
@@ -300,6 +472,18 @@ async function main(): Promise<void> {
     case 'invite':
       invite();
       break;
+    case 'group':
+      group();
+      break;
+    case 'groups':
+      listGroups();
+      break;
+    case 'revoke-group':
+      revokeGroup();
+      break;
+    case 'ban-group':
+      banGroup();
+      break;
     case 'who':
       who();
       break;
@@ -315,18 +499,25 @@ async function main(): Promise<void> {
     case 'waitlist':
       waitlistStatus();
       break;
+    case 'stats':
+      stats();
+      break;
     case 'drip':
       await runDrip();
       break;
     case 'suppress':
       suppressEmail();
       break;
+    case 'table-reports':
+      listTableReports();
+      break;
     default:
       console.log(
         [
           'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
-          '                          invite [count] | who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
-          '                          waitlist | drip [count] | suppress <email> [reason]',
+          '                          invite [count] | group <label> [maxUses] [hours] | groups | revoke-group <code> | ban-group <code>',
+          '                          who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
+          '                          waitlist | stats [days] | drip [count] | suppress <email> [reason] | table-reports',
         ].join('\n'),
       );
       process.exitCode = command ? 1 : 0;

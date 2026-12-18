@@ -50,7 +50,16 @@ import {
   WRITE_RATE_LIMIT_WINDOW_MS,
 } from './rateLimit.ts';
 import { SEED_AUTHOR_ID } from './seed.ts';
-import { setDisplayName } from './users.ts';
+import { getCountry, setCountry, setDisplayName } from './users.ts';
+import {
+  createTableDraftStore,
+  getCurrentTable,
+  joinTable,
+  leaveQueue,
+  reportTablePartner,
+  submitAnswer,
+  submitDraft,
+} from './tables.ts';
 import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.ts';
 import {
   isPlainObject,
@@ -59,6 +68,7 @@ import {
   parseLimit,
   parseSort,
   validateDisplayName,
+  validateCountry,
   validateItemId,
   validateItemType,
   validatePasskeyLabel,
@@ -179,6 +189,10 @@ const CONTENT_SECURITY_POLICY = [
 interface HttpErrorLike {
   status?: unknown;
   statusCode?: unknown;
+}
+
+interface MeView extends WallUser {
+  country: string | null;
 }
 
 interface PendingCeremony {
@@ -306,6 +320,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   );
 
   const ceremonies = new Map<string, PendingCeremony>();
+  const tableDrafts = createTableDraftStore();
 
   const startCeremony = (ceremony: PendingCeremony): string => {
     const time = now();
@@ -534,6 +549,17 @@ export function createApp(options: CreateAppOptions): express.Express {
     return { signedIn: true, displayName: account.displayName, invitesLeft: account.invitesLeft };
   };
 
+  const meView = (userId: unknown): MeView => {
+    const base = accountView(userId);
+    if (!base.signedIn) {
+      return { ...base, country: null };
+    }
+    return {
+      ...base,
+      country: typeof userId === 'string' ? getCountry(db, userId) : null,
+    };
+  };
+
   const signIn = (res: Response, userId: string, credentialId: string | null = null): void => {
     const token = createSession(db, userId, now(), credentialId);
     res.setHeader('Set-Cookie', sessionCookie(token, Math.floor(SESSION_TTL_MS / 1000)));
@@ -560,18 +586,49 @@ export function createApp(options: CreateAppOptions): express.Express {
   // ---------- identity ----------
 
   app.get('/api/me', (_req: Request, res: Response) => {
-    res.json(accountView(res.locals.userId));
+    res.json(meView(res.locals.userId));
   });
 
   app.post('/api/me', requireMember, (req: Request, res: Response) => {
     const userId = String(res.locals.userId);
-    const displayName = validateDisplayName(bodyOf(req).displayName);
-    if (!displayName.ok) {
-      res.status(400).json({ error: displayName.error });
+    const body = bodyOf(req);
+    const hasDisplayName = Object.prototype.hasOwnProperty.call(body, 'displayName');
+    const hasCountry = Object.prototype.hasOwnProperty.call(body, 'country');
+    if (!hasDisplayName && !hasCountry) {
+      res.status(400).json({ error: 'Provide a display name or country.' });
       return;
     }
-    setDisplayName(db, userId, displayName.value, now());
-    res.json(accountView(userId));
+
+    let displayName: string | null = null;
+    if (hasDisplayName) {
+      const parsedName = validateDisplayName(body.displayName);
+      if (!parsedName.ok) {
+        res.status(400).json({ error: parsedName.error });
+        return;
+      }
+      displayName = parsedName.value;
+    }
+
+    let country: string | null = null;
+    if (hasCountry) {
+      const parsedCountry = validateCountry(body.country);
+      if (!parsedCountry.ok) {
+        res.status(400).json({ error: parsedCountry.error });
+        return;
+      }
+      country = parsedCountry.value;
+    }
+
+    if (hasDisplayName && displayName !== null) {
+      setDisplayName(db, userId, displayName, now());
+    }
+    if (hasCountry) {
+      setCountry(db, userId, country);
+      if (country === null) {
+        leaveQueue(db, userId, now());
+      }
+    }
+    res.json(meView(userId));
   });
 
   // ---------- invites ----------
@@ -1336,6 +1393,86 @@ export function createApp(options: CreateAppOptions): express.Express {
     const posts: MePosts = listOwnPosts(db, userId);
     res.json(posts);
   });
+
+  // ---------- table for two ----------
+
+  app.post('/api/tables/join', requireMember, guardWrites, (_req: Request, res: Response) => {
+    const result = joinTable(db, String(res.locals.userId), now(), tableDrafts);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    if (result.status === 'seated') {
+      res.json({ status: 'seated', table: result.table });
+      return;
+    }
+    res.json({ status: 'waiting' });
+  });
+
+  app.delete('/api/tables/queue', requireMember, guardWrites, (_req: Request, res: Response) => {
+    res.json(leaveQueue(db, String(res.locals.userId), now()));
+  });
+
+  app.get('/api/tables/current', requireMember, (_req: Request, res: Response) => {
+    res.json(getCurrentTable(db, String(res.locals.userId), now(), tableDrafts));
+  });
+
+  app.post('/api/tables/:id/draft', requireMember, guardWrites, (req: Request, res: Response) => {
+    const body = bodyOf(req);
+    const result = submitDraft(
+      db,
+      tableDrafts,
+      { userId: String(res.locals.userId), tableId: String(req.params.id ?? ''), text: body.text },
+      now(),
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ meter: result.meter });
+  });
+
+  app.post('/api/tables/:id/answer', requireMember, guardWrites, (req: Request, res: Response) => {
+    const raw = bodyOf(req);
+    const parsed = validatePost(
+      { ...raw, text: raw.body !== undefined ? raw.body : raw.text },
+      'answer',
+    );
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    const result = submitAnswer(
+      db,
+      { userId: String(res.locals.userId), tableId: String(req.params.id ?? ''), ...parsed.value },
+      now(),
+      tableDrafts,
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ table: result.table });
+  });
+
+  app.post(
+    '/api/tables/:id/report',
+    requireMember,
+    guardWrites,
+    guardReports,
+    (req: Request, res: Response) => {
+      const result = reportTablePartner(
+        db,
+        { userId: String(res.locals.userId), tableId: String(req.params.id ?? '') },
+        now(),
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ reported: true });
+    },
+  );
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Not found.' });

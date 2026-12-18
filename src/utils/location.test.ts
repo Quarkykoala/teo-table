@@ -64,4 +64,10 @@ describe('parseLocation', () => {
       answerId: null,
     });
   });
+
+  test('parses the /table route from the path and the hash', () => {
+    assert.deepEqual(parseLocation('/table', ''), { route: 'table', inviteCode: null });
+    assert.deepEqual(parseLocation('/table/', ''), { route: 'table', inviteCode: null });
+    assert.deepEqual(parseLocation('/', '#/table'), { route: 'table', inviteCode: null });
+  });
 });

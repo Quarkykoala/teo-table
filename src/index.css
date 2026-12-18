@@ -2776,3 +2776,244 @@
     animation: none;
   }
 }
+
+/* --- table for two ------------------------------------------------------- */
+
+.table-flag {
+  display: inline-block;
+  width: 1.25em;
+  aspect-ratio: 3 / 2;
+  height: auto;
+  margin-right: 0.35em;
+  border-radius: 0.125rem;
+  vertical-align: -0.15em;
+}
+
+.table-country-select {
+  margin-bottom: 0.75rem;
+  cursor: pointer;
+}
+
+.table-country-line {
+  margin: 0 0 0.75rem;
+  font-size: 14px;
+  color: var(--color-ink-muted);
+}
+
+.table-country-label {
+  color: var(--color-ink);
+  font-weight: 500;
+}
+
+.table-prompt-wrap {
+  padding: 1.25rem 1.25rem 0;
+}
+
+.table-prompt {
+  margin-top: 0.55rem;
+  font-size: clamp(1.6rem, 2.8vw, 2.3rem);
+  line-height: 1.15;
+  text-wrap: pretty;
+}
+
+.table-reveal-prompt {
+  margin: 0 0 1.25rem;
+  font-size: clamp(1.5rem, 2.6vw, 2.05rem);
+  line-height: 1.2;
+  text-wrap: pretty;
+}
+
+.table-seated-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.table-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.table-partner {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.table-waiting-line {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.5rem;
+  line-height: 1.2;
+  color: var(--color-ink);
+}
+
+.table-countdown {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-terracotta);
+  white-space: nowrap;
+}
+
+.table-meter {
+  margin: 0.25rem 0 0.75rem;
+}
+
+.table-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.375rem;
+}
+
+.table-meter-caption {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--color-ink-subtle);
+}
+
+.table-meter-value {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-sage-dark);
+}
+
+.table-meter-track {
+  height: 10px;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: 999px;
+  background: var(--color-paper);
+}
+
+.table-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-sage) 70%, transparent),
+    var(--color-terracotta)
+  );
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.table-meter.is-final .table-meter-fill {
+  background: linear-gradient(90deg, var(--color-sage), var(--color-terracotta));
+}
+
+.table-meter.is-final .table-meter-value {
+  color: var(--color-terracotta);
+}
+
+.table-composer {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.table-answer-form .form-row {
+  align-items: center;
+}
+
+.table-composer-note {
+  font-size: 12px;
+  color: var(--color-ink-subtle);
+}
+
+.table-own-answer {
+  margin-top: 0.75rem;
+  padding: 0.875rem 1rem;
+  border-left: 2px solid color-mix(in srgb, var(--color-ink-blue) 28%, transparent);
+  border-radius: 0 0.5rem 0.5rem 0;
+  background: rgba(26, 43, 68, 0.45);
+}
+
+.table-reveal-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+  margin: 0.25rem 0 1.25rem;
+}
+
+@media (min-width: 640px) {
+  .table-reveal-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.table-answer {
+  min-width: 0;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--color-hairline);
+  border-radius: 0.625rem;
+  background: var(--color-paper);
+}
+
+.table-answer-partner {
+  border-left: 2px solid var(--color-sage);
+}
+
+.table-answer-hidden {
+  border-style: dashed;
+  background: transparent;
+}
+
+.table-answer-label {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-ink-muted);
+}
+
+.table-answer-text {
+  margin: 0.5rem 0 0;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  line-height: 1.35;
+  color: var(--color-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.table-answer .meta {
+  margin: 0.5rem 0 0;
+}
+
+.table-answer-hidden-note {
+  margin: 0.5rem 0 0;
+  font-size: 13px;
+  font-style: italic;
+  color: var(--color-ink-subtle);
+}
+
+.table-revealed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.table-report-button {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.table-report-note {
+  margin: 0 0 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-meter-fill {
+    transition: none;
+  }
+}

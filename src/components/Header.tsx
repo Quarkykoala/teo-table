@@ -3,7 +3,7 @@
 import type { MouseEvent } from 'react';
 import { InvitePopover } from './InvitePopover';
 
-export type WallRoute = 'wall' | 'me' | 'join' | 'prompt';
+export type WallRoute = 'wall' | 'me' | 'join' | 'prompt' | 'table';
 
 interface HeaderProps {
   route: WallRoute;
@@ -16,6 +16,7 @@ interface HeaderProps {
   signingIn: boolean;
   onSignIn: () => void;
   onNavigateWall: () => void;
+  onNavigateTable: () => void;
 }
 
 export function Header({
@@ -29,9 +30,11 @@ export function Header({
   signingIn,
   onSignIn,
   onNavigateWall,
+  onNavigateTable,
 }: HeaderProps) {
   const onWall = route === 'wall';
   const onMe = route === 'me';
+  const onTable = route === 'table';
 
   const handleWallClick = (event: MouseEvent<HTMLAnchorElement>): void => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -39,6 +42,14 @@ export function Header({
     }
     event.preventDefault();
     onNavigateWall();
+  };
+
+  const handleTableClick = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    onNavigateTable();
   };
 
   return (
@@ -69,6 +80,14 @@ export function Header({
                 onOpenChange={onInvitesOpenChange}
                 onInvitesLeftChange={onInvitesLeftChange}
               />
+              <a
+                className={onTable ? 'wall-nav-link is-active' : 'wall-nav-link'}
+                href="/table"
+                aria-current={onTable ? 'page' : undefined}
+                onClick={handleTableClick}
+              >
+                Table for two
+              </a>
               <a
                 className={onMe ? 'wall-nav-link is-active' : 'wall-nav-link'}
                 href="/#/me"

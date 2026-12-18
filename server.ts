@@ -12,8 +12,11 @@ import { createShutdownHandler } from './src/server/shutdown.ts';
 import { isUriError, sendInvalidUrlResponse } from './src/server/uriErrors.ts';
 import {
   dispatchWaitlistDrip,
+  estimatedWaitHours,
   parseDripBatchSize,
+  parseDripDailyCap,
   parseDripIntervalMinutes,
+  parseDripMinWaitHours,
   parseInviteExpiryDays,
 } from './src/server/waitlist.ts';
 
@@ -72,6 +75,8 @@ async function startServer(): Promise<void> {
   const dripEnabled = /^(1|true|yes)$/i.test((process.env.WAITLIST_DRIP_ENABLED || '').trim());
   const dripBatchSize = parseDripBatchSize(process.env.WAITLIST_DRIP_BATCH_SIZE);
   const dripIntervalMinutes = parseDripIntervalMinutes(process.env.WAITLIST_DRIP_INTERVAL_MINUTES);
+  const dripMinWaitMs = parseDripMinWaitHours(process.env.WAITLIST_MIN_WAIT_HOURS) * 60 * 60_000;
+  const dripDailyCap = parseDripDailyCap(process.env.WAITLIST_DAILY_CAP);
   const inviteExpiryMs = parseInviteExpiryDays(process.env.WAITLIST_INVITE_EXPIRY_DAYS) * 24 * 60 * 60_000;
   let dripTimer: NodeJS.Timeout | null = null;
   let dripRunning = false;
@@ -89,6 +94,8 @@ async function startServer(): Promise<void> {
           appOrigin: origin,
           emailSender,
           inviteExpiryMs,
+          minWaitMs: dripMinWaitMs,
+          dailyCap: dripDailyCap,
           encryptionKey: process.env.WAITLIST_ENCRYPTION_KEY,
         });
         if (result.invitedCount > 0 || result.bouncedCount > 0 || result.failedCount > 0 || result.expiredCount > 0) {
@@ -106,8 +113,10 @@ async function startServer(): Promise<void> {
       void runDrip();
     }, dripIntervalMinutes * 60_000);
     dripTimer.unref();
+    const estimatedWait = estimatedWaitHours(db, { minWaitMs: dripMinWaitMs, dailyCap: dripDailyCap });
     console.log(
-      `Waitlist drip enabled: up to ${dripBatchSize} invite(s) every ${dripIntervalMinutes} minute(s).`,
+      `Waitlist drip enabled: up to ${dripBatchSize} invite(s) per run and ${dripDailyCap} per day, after ${dripMinWaitMs / 60_000} minute(s) of waiting, every ${dripIntervalMinutes} minute(s).` +
+        (Number.isFinite(estimatedWait) ? ` A new signup waits about ${estimatedWait} hour(s).` : ''),
     );
   }
 

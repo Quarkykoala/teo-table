@@ -47,6 +47,8 @@ export interface InviteView {
 export interface InviteLookup {
   valid: boolean;
   inviterName: string | null;
+  /** Label of the group invite this code belongs to, when it is a group code. */
+  group?: string;
 }
 
 // ---------- invites ----------
@@ -160,6 +162,42 @@ export function ensureStartupInvites(db: DatabaseSync, count: number, now: numbe
 }
 
 export function lookupInvite(db: DatabaseSync, code: string, now = Date.now()): InviteLookup {
+  const group = db
+    .prepare(
+      `SELECT g.label AS label, g.uses AS uses, g.max_uses AS maxUses, g.expires_at AS expiresAt,
+              g.revoked_at AS revokedAt, g.inviter_id AS inviterId,
+              u.display_name AS inviterName, u.banned_at AS inviterBanned
+         FROM group_invites g LEFT JOIN users u ON u.id = g.inviter_id
+        WHERE g.code = ?`,
+    )
+    .get(code) as
+    | {
+        label: string;
+        uses: number;
+        maxUses: number;
+        expiresAt: number | null;
+        revokedAt: number | null;
+        inviterId: string | null;
+        inviterName: string | null;
+        inviterBanned: number | null;
+      }
+    | undefined;
+  if (group) {
+    const valid =
+      group.revokedAt === null &&
+      group.inviterBanned === null &&
+      Number(group.uses) < Number(group.maxUses) &&
+      (group.expiresAt === null || Number(group.expiresAt) > now);
+    if (!valid) {
+      return { valid: false, inviterName: null };
+    }
+    return {
+      valid: true,
+      inviterName: group.inviterId === null ? null : (group.inviterName ?? 'Someone'),
+      group: group.label,
+    };
+  }
+
   const row = db
     .prepare(
       `SELECT i.used_by AS usedBy, u.display_name AS inviterName, u.banned_at AS inviterBanned,
@@ -181,6 +219,87 @@ export function lookupInvite(db: DatabaseSync, code: string, now = Date.now()): 
     return { valid: false, inviterName: null };
   }
   return { valid: true, inviterName: row.inviterId === null ? null : (row.inviterName ?? 'Someone') };
+}
+
+export interface CreateGroupInviteInput {
+  label: string;
+  maxUses: number;
+  expiresAt?: number | null;
+  inviterId?: string | null;
+}
+
+export interface GroupInviteView {
+  code: string;
+  label: string;
+  inviterId: string | null;
+  maxUses: number;
+  uses: number;
+  createdAt: number;
+  expiresAt: number | null;
+  revokedAt: number | null;
+}
+
+function newUniqueInviteCode(db: DatabaseSync): string {
+  const exists = db.prepare(
+    `SELECT 1 FROM invites WHERE code = ? UNION ALL SELECT 1 FROM group_invites WHERE code = ? LIMIT 1`,
+  );
+  for (;;) {
+    const code = newInviteCode();
+    if (!exists.get(code, code)) {
+      return code;
+    }
+  }
+}
+
+/** A multi-use group invite: one code joins up to maxUses people until expiresAt. */
+export function createGroupInvite(db: DatabaseSync, input: CreateGroupInviteInput, now: number): string {
+  const code = newUniqueInviteCode(db);
+  db.prepare(
+    `INSERT INTO group_invites (code, label, inviter_id, max_uses, uses, created_at, expires_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?)`,
+  ).run(code, input.label, input.inviterId ?? null, input.maxUses, now, input.expiresAt ?? null);
+  return code;
+}
+
+export function listGroupInvites(db: DatabaseSync): GroupInviteView[] {
+  const rows = db
+    .prepare(
+      `SELECT code, label, inviter_id AS inviterId, max_uses AS maxUses, uses,
+              created_at AS createdAt, expires_at AS expiresAt, revoked_at AS revokedAt
+         FROM group_invites
+        ORDER BY created_at, code`,
+    )
+    .all() as Array<{
+    code: string;
+    label: string;
+    inviterId: string | null;
+    maxUses: number;
+    uses: number;
+    createdAt: number;
+    expiresAt: number | null;
+    revokedAt: number | null;
+  }>;
+  return rows.map((row) => ({
+    code: row.code,
+    label: row.label,
+    inviterId: row.inviterId,
+    maxUses: Number(row.maxUses),
+    uses: Number(row.uses),
+    createdAt: Number(row.createdAt),
+    expiresAt: row.expiresAt === null ? null : Number(row.expiresAt),
+    revokedAt: row.revokedAt === null ? null : Number(row.revokedAt),
+  }));
+}
+
+export function revokeGroupInvite(db: DatabaseSync, code: string, now: number): boolean {
+  const normalized = normalizeInviteCode(code);
+  if (!normalized) {
+    return false;
+  }
+  const result = db
+    .prepare('UPDATE group_invites SET revoked_at = ? WHERE code = ? AND revoked_at IS NULL')
+    .run(now, normalized);
+  return Number(result.changes) > 0;
 }
 
 export function listInvites(db: DatabaseSync, userId: string): InviteView[] {
@@ -256,35 +375,72 @@ export interface RegisterInput {
 export function registerAccount(db: DatabaseSync, input: RegisterInput, now: number): boolean {
   db.exec('BEGIN IMMEDIATE');
   try {
-    const invite = db
-      .prepare(
-        `SELECT i.inviter_id AS inviterId FROM invites i LEFT JOIN users u ON u.id = i.inviter_id
-          WHERE i.code = ? AND i.used_by IS NULL AND u.banned_at IS NULL
-            AND (i.expires_at IS NULL OR i.expires_at > ?)`,
-      )
-      .get(input.inviteCode, now) as { inviterId: string | null } | undefined;
-    if (!invite) {
-      db.exec('ROLLBACK');
-      return false;
+    const groupInvite = db
+      .prepare('SELECT inviter_id AS inviterId FROM group_invites WHERE code = ?')
+      .get(input.inviteCode) as { inviterId: string | null } | undefined;
+
+    if (groupInvite) {
+      // Claim a seat atomically: a revoked, expired, capped or banned-inviter code takes none.
+      const claimed = db
+        .prepare(
+          `UPDATE group_invites
+              SET uses = uses + 1
+            WHERE code = ? AND uses < max_uses AND revoked_at IS NULL
+              AND (expires_at IS NULL OR expires_at > ?)
+              AND (inviter_id IS NULL OR inviter_id NOT IN (
+                SELECT id FROM users WHERE banned_at IS NOT NULL
+              ))`,
+        )
+        .run(input.inviteCode, now);
+      if (Number(claimed.changes) !== 1) {
+        db.exec('ROLLBACK');
+        return false;
+      }
+
+      db.prepare(
+        `INSERT INTO users (id, display_name, created_at, invited_by, invite_quota, invite_group)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, invited_by = excluded.invited_by,
+                                       invite_group = excluded.invite_group`,
+      ).run(
+        input.userId,
+        input.displayName,
+        now,
+        groupInvite.inviterId,
+        DEFAULT_INVITE_QUOTA,
+        input.inviteCode,
+      );
+    } else {
+      const invite = db
+        .prepare(
+          `SELECT i.inviter_id AS inviterId FROM invites i LEFT JOIN users u ON u.id = i.inviter_id
+            WHERE i.code = ? AND i.used_by IS NULL AND u.banned_at IS NULL
+              AND (i.expires_at IS NULL OR i.expires_at > ?)`,
+        )
+        .get(input.inviteCode, now) as { inviterId: string | null } | undefined;
+      if (!invite) {
+        db.exec('ROLLBACK');
+        return false;
+      }
+
+      db.prepare(
+        `INSERT INTO users (id, display_name, created_at, invited_by, invite_quota) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, invited_by = excluded.invited_by`,
+      ).run(input.userId, input.displayName, now, invite.inviterId, DEFAULT_INVITE_QUOTA);
+
+      db.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE code = ?').run(
+        input.userId,
+        now,
+        input.inviteCode,
+      );
+
+      // If this invite came from the waitlist drip, mark the waitlist record as joined.
+      db.prepare(
+        `UPDATE waitlist_entries
+            SET status = 'joined', joined_at = ?, joined_user_id = ?, updated_at = ?
+          WHERE invite_code = ?`,
+      ).run(now, input.userId, now, input.inviteCode);
     }
-
-    db.prepare(
-      `INSERT INTO users (id, display_name, created_at, invited_by, invite_quota) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, invited_by = excluded.invited_by`,
-    ).run(input.userId, input.displayName, now, invite.inviterId, DEFAULT_INVITE_QUOTA);
-
-    db.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE code = ?').run(
-      input.userId,
-      now,
-      input.inviteCode,
-    );
-
-    // If this invite came from the waitlist drip, mark the waitlist record as joined.
-    db.prepare(
-      `UPDATE waitlist_entries
-          SET status = 'joined', joined_at = ?, joined_user_id = ?, updated_at = ?
-        WHERE invite_code = ?`,
-    ).run(now, input.userId, now, input.inviteCode);
 
     db.prepare(
       `INSERT INTO credentials (id, user_id, public_key, counter, transports, label, created_at)
@@ -870,4 +1026,22 @@ export function banUser(db: DatabaseSync, userId: string, now: number): boolean 
 export function unbanUser(db: DatabaseSync, userId: string): boolean {
   const result = db.prepare('UPDATE users SET banned_at = NULL WHERE id = ?').run(userId);
   return Number(result.changes) > 0;
+}
+
+/** Bans everyone who joined through a group invite code and signs them out. Returns how many. */
+export function banGroupMembers(db: DatabaseSync, code: string, now: number): number {
+  const normalized = normalizeInviteCode(code);
+  if (!normalized) {
+    return 0;
+  }
+  const rows = db
+    .prepare('SELECT id FROM users WHERE invite_group = ?')
+    .all(normalized) as Array<{ id: string }>;
+  let banned = 0;
+  for (const row of rows) {
+    if (banUser(db, row.id, now)) {
+      banned += 1;
+    }
+  }
+  return banned;
 }

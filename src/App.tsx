@@ -25,6 +25,9 @@ const MePage = lazy(() =>
 const PromptPage = lazy(() =>
   import('./components/PromptPage').then((module) => ({ default: module.PromptPage })),
 );
+const TablePage = lazy(() =>
+  import('./components/TablePage').then((module) => ({ default: module.TablePage })),
+);
 const WallPage = lazy(() =>
   import('./components/WallPage').then((module) => ({ default: module.WallPage })),
 );
@@ -389,6 +392,13 @@ export default function App() {
     void loadWall(false);
   };
 
+  const handleMeUpdated = (user: WallUser): void => {
+    sessionRequestRef.current += 1;
+    setMe(user);
+    setMeError(null);
+    setSessionStatus('ready');
+  };
+
   const signedIn = sessionStatus === 'ready' && me?.signedIn === true;
   const isAuthenticated = signedIn && !sessionExpired;
   const showMemberUI = signedIn || sessionExpired;
@@ -423,6 +433,14 @@ export default function App() {
       window.history.pushState(null, '', target);
     }
     setLocation({ route: 'prompt', inviteCode: null, promptId, answerId: null });
+    window.scrollTo(0, 0);
+  };
+
+  const navigateToTable = (): void => {
+    if (window.location.pathname !== '/table' || window.location.hash !== '') {
+      window.history.pushState(null, '', '/table');
+    }
+    setLocation({ route: 'table', inviteCode: null });
     window.scrollTo(0, 0);
   };
 
@@ -563,6 +581,7 @@ export default function App() {
         signingIn={signingIn}
         onSignIn={() => void handleSignIn()}
         onNavigateWall={navigateToWall}
+        onNavigateTable={navigateToTable}
       />
 
       <main className="wall-main">
@@ -651,6 +670,46 @@ export default function App() {
             ) : (
               <div className="wall-column">
                 <h1 className="page-title">My posts</h1>
+                <div className="state-note mt-6" role="status" aria-live="polite">
+                  Checking your session…
+                </div>
+              </div>
+            )
+          ) : route === 'table' ? (
+            sessionStatus === 'ready' ? (
+              <TablePage
+                me={me}
+                signedIn={isAuthenticated}
+                sessionExpired={sessionExpired}
+                onReauth={handleReauth}
+                signingIn={signingIn}
+                signInError={signInError}
+                onSignIn={() => void handleSignIn()}
+                onMeUpdated={handleMeUpdated}
+              />
+            ) : sessionStatus === 'error' || (sessionStatus === 'loading' && meError !== null) ? (
+              <div className="wall-column">
+                <h1 className="page-title">Table for two</h1>
+                <div className="state-note state-error mt-6" role="alert">
+                  <p>Could not check your session. {meError}</p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      onClick={() => void loadSession()}
+                      disabled={sessionStatus === 'loading'}
+                    >
+                      Try again
+                    </button>
+                    <a href="/#/" className="button-secondary">
+                      Go to the wall
+                    </a>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="wall-column">
+                <h1 className="page-title">Table for two</h1>
                 <div className="state-note mt-6" role="status" aria-live="polite">
                   Checking your session…
                 </div>
