@@ -144,14 +144,14 @@ test('GET /api/me says signed out until you join, then carries your name', async
     const reader = new WallClient(server.baseUrl);
     const first = await reader.getJson<WallUser>('/api/me');
     assert.equal(first.status, 200);
-    assert.deepEqual(first.body, { signedIn: false, displayName: null, invitesLeft: 0 });
+    assert.deepEqual(first.body, { signedIn: false, displayName: null, invitesLeft: 0, country: null });
 
     const refused = await reader.postJson<{ error: string }>('/api/me', { displayName: 'Ada' });
     assert.equal(refused.status, 401);
 
     const client = await createNamedUser(server, 'Ada');
     const me = await client.getJson<WallUser>('/api/me');
-    assert.deepEqual(me.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5 });
+    assert.deepEqual(me.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5, country: null });
     assert.ok(!JSON.stringify(me.body).includes(String(client.userId)), 'the API never hands out user ids');
 
     const renamed = await client.postJson<WallUser>('/api/me', { displayName: '  Ada L.  ' });
