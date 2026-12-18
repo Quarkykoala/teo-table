@@ -47,6 +47,15 @@ export function parseLocation(pathname: string, hash: string): WallLocation {
       answerId: answerMatch ? parsePositiveInt(answerMatch[1]) : null,
     };
   }
+  if (/^\/table\/?$/.test(pathname)) {
+    return { route: 'table', inviteCode: null };
+  }
   const path = hash.replace(/^#/, '').replace(/\/+$/, '');
-  return { route: path === '/me' ? 'me' : 'wall', inviteCode: null };
+  if (path === '/me') {
+    return { route: 'me', inviteCode: null };
+  }
+  if (path === '/table') {
+    return { route: 'table', inviteCode: null };
+  }
+  return { route: 'wall', inviteCode: null };
 }
