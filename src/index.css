@@ -2779,6 +2779,16 @@
 
 /* --- table for two ------------------------------------------------------- */
 
+.table-flag {
+  display: inline-block;
+  width: 1.25em;
+  aspect-ratio: 3 / 2;
+  height: auto;
+  margin-right: 0.35em;
+  border-radius: 0.125rem;
+  vertical-align: -0.15em;
+}
+
 .table-country-select {
   margin-bottom: 0.75rem;
   cursor: pointer;

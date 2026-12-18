@@ -10,6 +10,7 @@ import { createDatabase } from './db.ts';
 import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
 import { TABLE_PROMPTS } from './tablePrompts.ts';
 import {
+  QUEUE_EXPIRED_NOTICE_MS,
   QUEUE_TTL_MS,
   TABLE_DRAFT_INTERVAL_MS,
   TABLE_RECENT_WINDOW_MS,
@@ -34,6 +35,7 @@ interface JoinBody {
 
 interface CurrentBody {
   status: 'none' | 'waiting' | 'seated';
+  queueExpired?: boolean;
   table?: TableView;
   error?: string;
 }
@@ -340,6 +342,38 @@ test('queue entries older than ten minutes are dropped', async () => {
     const adaAgain = await ada.post<JoinBody>('/api/tables/join');
     assert.equal(adaAgain.body.status, 'seated');
     assert.equal(countTables(ctx.db), 1);
+  });
+});
+
+test('queue expiration is reported once as queueExpired and the notice clears after an hour', async () => {
+  await withServer(async (ctx) => {
+    const ada = await createMember(ctx, 'Ada', 'US');
+    const ken = await createMember(ctx, 'Ken', 'JP');
+
+    assert.equal((await ada.post<JoinBody>('/api/tables/join')).body.status, 'waiting');
+    ctx.advance(QUEUE_TTL_MS / 2);
+    assert.equal((await current(ada)).status, 'waiting');
+
+    // Polling while queued does not refresh the ten-minute limit.
+    ctx.advance(QUEUE_TTL_MS / 2 + 1_000);
+    assert.deepEqual(await current(ada), { status: 'none', queueExpired: true });
+    assert.deepEqual(await current(ada), { status: 'none' });
+    assert.deepEqual(await current(ken), { status: 'none' });
+
+    // A purge triggered by someone else is still reported once to the purged member.
+    ctx.advance(1_000);
+    assert.equal((await ken.post<JoinBody>('/api/tables/join')).body.status, 'waiting');
+    ctx.advance(QUEUE_TTL_MS + 1_000);
+    assert.deepEqual(await current(ada), { status: 'none' });
+    assert.deepEqual(await current(ken), { status: 'none', queueExpired: true });
+    assert.deepEqual(await current(ken), { status: 'none' });
+
+    // After an hour, an unreported purge notice is dropped.
+    assert.equal((await ken.post<JoinBody>('/api/tables/join')).body.status, 'waiting');
+    ctx.advance(QUEUE_TTL_MS + 1_000);
+    assert.deepEqual(await current(ada), { status: 'none' });
+    ctx.advance(QUEUE_EXPIRED_NOTICE_MS + 1_000);
+    assert.deepEqual(await current(ken), { status: 'none' });
   });
 });
 
