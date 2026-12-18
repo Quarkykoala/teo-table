@@ -15,8 +15,9 @@ import {
   updateCountry,
 } from '../api';
 import type { TableAnswerInput, TableView, WallUser } from '../types';
-import { countryLabel, countryName, countryOptions, flagEmoji } from '../utils/country';
+import { countryName, countryOptions } from '../utils/country';
 import { formatComposeTime } from '../utils/time';
+import { CountryFlag } from './CountryFlag';
 import { HumanTextarea } from './HumanTextarea';
 import { SessionRecoveryBar } from './SessionRecoveryBar';
 import { useComposeStats, type ComposeStats } from './useComposeStats';
@@ -81,6 +82,15 @@ function TableCountdown({ expiresAt }: { expiresAt: number }): ReactNode {
     <span className="table-countdown" role="timer" aria-label={`${label} left`}>
       {label}
     </span>
+  );
+}
+
+function CountryText({ code }: { code: string }): ReactNode {
+  return (
+    <>
+      <CountryFlag code={code} />
+      {countryName(code)}
+    </>
   );
 }
 
@@ -348,6 +358,7 @@ export function TablePage({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [table, setTable] = useState<TableView | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const [queueExpired, setQueueExpired] = useState(false);
   const [busy, setBusy] = useState<'joining' | 'leaving' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [reporting, setReporting] = useState(false);
@@ -366,6 +377,7 @@ export function TablePage({
 
   const mountedRef = useRef(true);
   const hasLoadedRef = useRef(false);
+  const waitingRef = useRef(waiting);
   const countries = useMemo(() => countryOptions(), []);
 
   useEffect(() => {
@@ -374,6 +386,10 @@ export function TablePage({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    waitingRef.current = waiting;
+  }, [waiting]);
 
   const myCountry = me?.country ?? null;
 
@@ -390,12 +406,15 @@ export function TablePage({
       if (current.status === 'seated' && current.table) {
         setTable(current.table);
         setWaiting(false);
+        setQueueExpired(false);
       } else if (current.status === 'waiting') {
         setTable(null);
         setWaiting(true);
+        setQueueExpired(false);
       } else {
         setTable(null);
         setWaiting(false);
+        setQueueExpired(false);
       }
       setStatus('ready');
     } catch (err) {
@@ -433,6 +452,7 @@ export function TablePage({
       return;
     }
     let cancelled = false;
+    let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const pollOnce = async (): Promise<void> => {
@@ -444,19 +464,26 @@ export function TablePage({
         if (current.status === 'seated' && current.table) {
           setTable(current.table);
           setWaiting(false);
+          setQueueExpired(false);
         } else if (current.status === 'waiting') {
           setTable(null);
           setWaiting(true);
+          setQueueExpired(false);
         } else {
+          const wasWaiting = waitingRef.current;
           setTable(null);
           setWaiting(false);
+          if (wasWaiting) {
+            setQueueExpired(true);
+            stopped = true;
+          }
         }
         setStatus('ready');
         setLoadError(null);
       } catch {
         // Transient failures keep the current view; the next tick tries again.
       } finally {
-        if (!cancelled) {
+        if (!cancelled && !stopped) {
           timer = setTimeout(() => {
             void pollOnce();
           }, POLL_INTERVAL_MS);
@@ -486,6 +513,7 @@ export function TablePage({
     setActionError(null);
     setTable(next);
     setWaiting(false);
+    setQueueExpired(false);
     setStatus('ready');
   }, []);
 
@@ -509,6 +537,7 @@ export function TablePage({
         setTable(null);
         setWaiting(true);
       }
+      setQueueExpired(false);
       setStatus('ready');
       setLoadError(null);
     } catch (err) {
@@ -535,6 +564,7 @@ export function TablePage({
         return;
       }
       setWaiting(false);
+      setQueueExpired(false);
       setTable(null);
     } catch (err) {
       if (!mountedRef.current) {
@@ -702,7 +732,7 @@ export function TablePage({
             <option value="">Choose a country…</option>
             {countries.map((option) => (
               <option key={option.code} value={option.code}>
-                {`${option.flag} ${option.name}`.trim()}
+                {option.name}
               </option>
             ))}
           </select>
@@ -746,7 +776,9 @@ export function TablePage({
           </p>
           <p className="table-country-line">
             Your country:{' '}
-            <span className="table-country-label">{myCountry ? countryLabel(myCountry) : ''}</span>
+            <span className="table-country-label">
+              {myCountry ? <CountryText code={myCountry} /> : ''}
+            </span>
           </p>
           {actionError ? (
             <p className="form-error" role="alert">
@@ -811,8 +843,41 @@ export function TablePage({
     );
   }
 
+  function renderQueueExpired(): ReactNode {
+    return (
+      <section className="box table-queue-expired" aria-labelledby="table-queue-expired-heading">
+        <h2 className="box-head" id="table-queue-expired-heading">
+          No one came by
+        </h2>
+        <div className="box-body">
+          <p className="help-text" role="status">
+            No one from another country came by in 10 minutes. The wall is still young; try again in
+            a bit.
+          </p>
+          {actionError ? (
+            <p className="form-error" role="alert">
+              {actionError}
+            </p>
+          ) : null}
+          <div className="form-row">
+            <a className="back-link" href="/">
+              Back to the wall
+            </a>
+            <button
+              type="button"
+              className="button-primary"
+              onClick={() => void handleJoin()}
+              disabled={busy !== null || !signedIn}
+            >
+              {busy === 'joining' ? 'Finding someone…' : 'Try again'}
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   function renderSeated(active: TableView): ReactNode {
-    const label = countryLabel(active.partnerCountry);
     return (
       <section className="box table-seated" aria-label="Your table">
         <div className="table-prompt-wrap">
@@ -823,7 +888,9 @@ export function TablePage({
         </div>
         <div className="box-body table-seated-body">
           <div className="table-status-row">
-            <p className="table-partner">Your partner is in {label}</p>
+            <p className="table-partner">
+              Your partner is in <CountryText code={active.partnerCountry} />
+            </p>
             <TableCountdown expiresAt={active.expiresAt} />
           </div>
           <TableMeter meter={active.meter} />
@@ -844,8 +911,6 @@ export function TablePage({
   }
 
   function renderSubmitted(active: TableView): ReactNode {
-    const flag = flagEmoji(active.partnerCountry);
-    const label = countryLabel(active.partnerCountry);
     return (
       <section className="box table-submitted" aria-labelledby="table-submitted-heading">
         <div className="table-prompt-wrap">
@@ -854,11 +919,13 @@ export function TablePage({
         <div className="box-body table-seated-body">
           <div className="table-status-row">
             <p className="table-waiting-line" id="table-submitted-heading" role="status">
-              Waiting for {flag} to finish
+              Waiting for <CountryText code={active.partnerCountry} /> to finish
             </p>
             <TableCountdown expiresAt={active.expiresAt} />
           </div>
-          <p className="table-partner">Your partner is in {label}</p>
+          <p className="table-partner">
+            Your partner is in <CountryText code={active.partnerCountry} />
+          </p>
           <TableMeter meter={active.meter} />
           {active.myAnswer ? (
             <div className="table-own-answer">
@@ -873,7 +940,6 @@ export function TablePage({
   }
 
   function renderRevealed(active: TableView): ReactNode {
-    const label = countryLabel(active.partnerCountry);
     const reported = reportedTableId === active.id;
     const partnerVisible = active.partnerAnswer !== null && !reported;
     const mine = active.myAnswer;
@@ -896,13 +962,17 @@ export function TablePage({
             </article>
             {partnerVisible && theirs ? (
               <article className="table-answer table-answer-partner">
-                <h3 className="table-answer-label">Your partner in {label}</h3>
+                <h3 className="table-answer-label">
+                  Your partner in <CountryText code={active.partnerCountry} />
+                </h3>
                 <p className="table-answer-text">{theirs.body}</p>
                 <p className="meta">{formatComposeTime(theirs.composeMs)}</p>
               </article>
             ) : (
               <article className="table-answer table-answer-hidden">
-                <h3 className="table-answer-label">Your partner in {label}</h3>
+                <h3 className="table-answer-label">
+                  Your partner in <CountryText code={active.partnerCountry} />
+                </h3>
                 <p className="table-answer-hidden-note">
                   {reported
                     ? 'You reported this table. Their answer is hidden.'
@@ -1010,6 +1080,9 @@ export function TablePage({
     }
     if (waiting) {
       return renderWaiting();
+    }
+    if (queueExpired) {
+      return renderQueueExpired();
     }
     if (table) {
       if (table.revealed) {

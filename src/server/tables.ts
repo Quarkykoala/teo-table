@@ -7,6 +7,7 @@ import { ISO_COUNTRY_CODES } from './validation.ts';
 
 export const TABLE_TTL_MS = 15 * 60_000;
 export const QUEUE_TTL_MS = 10 * 60_000;
+export const QUEUE_EXPIRED_NOTICE_MS = 60 * 60_000;
 export const TABLE_RECENT_WINDOW_MS = 30 * 60_000;
 export const TABLE_DRAFT_MAX_LENGTH = 2000;
 export const TABLE_DRAFT_INTERVAL_MS = 2_000;
@@ -77,7 +78,7 @@ export type JoinTableResult =
   | TableError;
 
 export type CurrentTableResult =
-  | { status: 'none' }
+  | { status: 'none'; queueExpired?: boolean }
   | { status: 'waiting' }
   | { status: 'seated'; table: TableView };
 
@@ -160,8 +161,43 @@ function findActiveTableRow(db: DatabaseSync, userId: string, now: number): Tabl
   return row ?? null;
 }
 
+const queueExpiredNotices = new WeakMap<DatabaseSync, Map<string, number>>();
+
+function expiredNoticesFor(db: DatabaseSync): Map<string, number> {
+  let notices = queueExpiredNotices.get(db);
+  if (!notices) {
+    notices = new Map();
+    queueExpiredNotices.set(db, notices);
+  }
+  return notices;
+}
+
+function pruneExpiredNotices(notices: Map<string, number>, now: number): void {
+  for (const [userId, purgedAt] of notices) {
+    if (now - purgedAt >= QUEUE_EXPIRED_NOTICE_MS) {
+      notices.delete(userId);
+    }
+  }
+}
+
+function clearExpiredNotice(db: DatabaseSync, userId: string): void {
+  expiredNoticesFor(db).delete(userId);
+}
+
 function purgeStaleQueue(db: DatabaseSync, now: number): void {
-  db.prepare('DELETE FROM table_queue WHERE joined_at <= ?').run(now - QUEUE_TTL_MS);
+  const cutoff = now - QUEUE_TTL_MS;
+  const purged = db
+    .prepare('SELECT user_id AS userId FROM table_queue WHERE joined_at <= ?')
+    .all(cutoff) as unknown as Array<{ userId: string }>;
+  const notices = expiredNoticesFor(db);
+  pruneExpiredNotices(notices, now);
+  if (purged.length === 0) {
+    return;
+  }
+  db.prepare('DELETE FROM table_queue WHERE joined_at <= ?').run(cutoff);
+  for (const row of purged) {
+    notices.set(row.userId, now);
+  }
 }
 
 function buildTableView(
@@ -280,6 +316,7 @@ export function joinTable(
     }
 
     purgeStaleQueue(db, now);
+    clearExpiredNotice(db, userId);
 
     const queued = db.prepare('SELECT 1 AS found FROM table_queue WHERE user_id = ?').get(userId);
     if (queued) {
@@ -350,6 +387,7 @@ export function joinTable(
 
 export function leaveQueue(db: DatabaseSync, userId: string, now: number): { left: true } {
   purgeStaleQueue(db, now);
+  clearExpiredNotice(db, userId);
   db.prepare('DELETE FROM table_queue WHERE user_id = ?').run(userId);
   return { left: true };
 }
@@ -372,6 +410,15 @@ export function getCurrentTable(
   const queued = db.prepare('SELECT 1 AS found FROM table_queue WHERE user_id = ?').get(userId);
   if (queued) {
     return { status: 'waiting' };
+  }
+
+  const notices = expiredNoticesFor(db);
+  const purgedAt = notices.get(userId);
+  if (purgedAt !== undefined) {
+    notices.delete(userId);
+    if (now - purgedAt < QUEUE_EXPIRED_NOTICE_MS) {
+      return { status: 'none', queueExpired: true };
+    }
   }
 
   const recent = db

@@ -37,6 +37,17 @@ export function isCountryCode(value: unknown): value is string {
   return typeof value === 'string' && CODE_PATTERN.test(normalizeCountryCode(value));
 }
 
+export const COUNTRY_FLAG_ASSET_DIR = '/node_modules/country-flag-icons/3x2';
+
+/** ISO code → bundled country-flag-icons 3x2 SVG path (JP → /node_modules/country-flag-icons/3x2/JP.svg). */
+export function countryFlagPath(code: string): string | null {
+  const normalized = normalizeCountryCode(code);
+  if (!CODE_PATTERN.test(normalized)) {
+    return null;
+  }
+  return `${COUNTRY_FLAG_ASSET_DIR}/${normalized}.svg`;
+}
+
 /** ISO code → regional-indicator emoji (JP → 🇯🇵). Malformed codes yield an empty string. */
 export function flagEmoji(code: string): string {
   const normalized = normalizeCountryCode(code);

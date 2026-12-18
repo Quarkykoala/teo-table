@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { countryLabel, countryName, countryOptions, flagEmoji, isCountryCode } from './country.ts';
+import {
+  countryFlagPath,
+  countryLabel,
+  countryName,
+  countryOptions,
+  flagEmoji,
+  isCountryCode,
+} from './country.ts';
 
 describe('country helpers', () => {
   test('turns ISO codes into regional-indicator flag emoji', () => {
@@ -9,6 +16,15 @@ describe('country helpers', () => {
     assert.equal(flagEmoji('US'), '🇺🇸');
     assert.equal(flagEmoji('J'), '');
     assert.equal(flagEmoji('not-a-code'), '');
+  });
+
+  test('maps ISO codes to bundled 3x2 flag SVG paths', () => {
+    assert.equal(countryFlagPath('JP'), '/node_modules/country-flag-icons/3x2/JP.svg');
+    assert.equal(countryFlagPath('fr'), '/node_modules/country-flag-icons/3x2/FR.svg');
+    assert.equal(countryFlagPath('US'), '/node_modules/country-flag-icons/3x2/US.svg');
+    assert.equal(countryFlagPath('J'), null);
+    assert.equal(countryFlagPath('not-a-code'), null);
+    assert.equal(countryFlagPath(''), null);
   });
 
   test('names countries and falls back to the code for malformed input', () => {
