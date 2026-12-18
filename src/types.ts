@@ -5,6 +5,8 @@ export interface WallUser {
   signedIn: boolean;
   displayName: string | null;
   invitesLeft: number;
+  /** ISO 3166-1 alpha-2 code the member picked for Table for two, or null while unset. */
+  country?: string | null;
 }
 
 export interface InviteView {
@@ -112,4 +114,58 @@ export interface ReportResult {
 export interface WaitlistResponse {
   ok: boolean;
   message: string;
+}
+
+// ---------- table for two ----------
+
+/** One side's answer at a table. The partner's stays hidden until the reveal. */
+export interface TableAnswer {
+  body: string;
+  composeMs: number;
+}
+
+export interface TableView {
+  id: string;
+  prompt: string;
+  /** ISO 3166-1 alpha-2 code the viewer picked. */
+  myCountry: string;
+  /** ISO 3166-1 alpha-2 code of the partner; shown only as a country, never a name. */
+  partnerCountry: string;
+  /** When the 15-minute table runs out, in ms since the epoch. */
+  expiresAt: number;
+  mySubmitted: boolean;
+  partnerSubmitted: boolean;
+  meter: number | null;
+  revealed: boolean;
+  expired: boolean;
+  myAnswer: TableAnswer | null;
+  /** Null until revealed, after expiry, or once the viewer reports the table. */
+  partnerAnswer: TableAnswer | null;
+}
+
+export type TableStatus = 'none' | 'waiting' | 'seated';
+
+export interface TableCurrent {
+  status: TableStatus;
+  table?: TableView;
+}
+
+export interface TableJoinResult {
+  status: 'waiting' | 'seated';
+  table?: TableView;
+}
+
+export interface TableDraftResult {
+  meter: number | null;
+}
+
+export interface TableAnswerInput {
+  body: string;
+  composeMs: number;
+  keystrokes: number;
+  spokenChars?: number;
+}
+
+export interface TableReportResult {
+  reported: boolean;
 }

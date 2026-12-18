@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
-import { ApiError, DEFAULT_TIMEOUT_MS, request } from './api.ts';
+import {
+  ApiError,
+  DEFAULT_TIMEOUT_MS,
+  getCurrentTable,
+  joinTable,
+  leaveTableQueue,
+  reportTable,
+  request,
+  sendTableDraft,
+  submitTableAnswer,
+  updateCountry,
+} from './api.ts';
 
 const originalFetch = globalThis.fetch;
 const originalSetTimeout = globalThis.setTimeout;
@@ -11,6 +22,20 @@ afterEach(() => {
   globalThis.setTimeout = originalSetTimeout;
   globalThis.clearTimeout = originalClearTimeout;
 });
+
+interface RecordedCall {
+  input: unknown;
+  init?: RequestInit;
+}
+
+function recordFetch(payload: unknown): RecordedCall[] {
+  const calls: RecordedCall[] = [];
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    calls.push({ input, init });
+    return new Response(JSON.stringify(payload), { status: 200 });
+  }) as typeof fetch;
+  return calls;
+}
 
 describe('request() timeouts and AbortSignal handling', () => {
   test('defaults to 15000 ms timeout and clears timer on success', async () => {
@@ -186,5 +211,124 @@ describe('request() timeouts and AbortSignal handling', () => {
         return true;
       },
     );
+  });
+});
+
+describe('table for two API helpers', () => {
+  test('joinTable POSTs to /api/tables/join and returns the join status', async () => {
+    const calls = recordFetch({ status: 'waiting' });
+
+    const result = await joinTable();
+
+    assert.deepEqual(result, { status: 'waiting' });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].input, '/api/tables/join');
+    assert.equal(calls[0].init?.method, 'POST');
+    assert.equal(calls[0].init?.body, '{}');
+  });
+
+  test('joinTable returns a seated table and sends no table id in the path', async () => {
+    const table = { id: 'table-1', prompt: 'What is for dinner?' };
+    const calls = recordFetch({ status: 'seated', table });
+
+    const result = await joinTable();
+
+    assert.deepEqual(result, { status: 'seated', table });
+    assert.equal(calls[0].input, '/api/tables/join');
+    assert.equal(calls[0].init?.method, 'POST');
+  });
+
+  test('leaveTableQueue DELETEs /api/tables/queue without a body', async () => {
+    const calls = recordFetch({ left: true });
+
+    const result = await leaveTableQueue();
+
+    assert.deepEqual(result, { left: true });
+    assert.equal(calls[0].input, '/api/tables/queue');
+    assert.equal(calls[0].init?.method, 'DELETE');
+    assert.equal(calls[0].init?.body, undefined);
+  });
+
+  test('getCurrentTable GETs /api/tables/current without a body', async () => {
+    const payload = { status: 'seated', table: { id: 'table-1' } };
+    const calls = recordFetch(payload);
+
+    const result = await getCurrentTable();
+
+    assert.deepEqual(result, payload);
+    assert.equal(calls[0].input, '/api/tables/current');
+    assert.equal(calls[0].init?.method ?? 'GET', 'GET');
+    assert.equal(calls[0].init?.body, undefined);
+  });
+
+  test('sendTableDraft POSTs { text } to the encoded table draft path and returns the meter', async () => {
+    const calls = recordFetch({ meter: 40 });
+
+    const result = await sendTableDraft('table/one', 'hello there');
+
+    assert.deepEqual(result, { meter: 40 });
+    assert.equal(calls[0].input, '/api/tables/table%2Fone/draft');
+    assert.equal(calls[0].init?.method, 'POST');
+    assert.equal(calls[0].init?.body, JSON.stringify({ text: 'hello there' }));
+  });
+
+  test('sendTableDraft accepts a null meter while the texts are still short', async () => {
+    const calls = recordFetch({ meter: null });
+
+    const result = await sendTableDraft('table-1', 'hi');
+
+    assert.deepEqual(result, { meter: null });
+    assert.equal(calls[0].input, '/api/tables/table-1/draft');
+    assert.equal(calls[0].init?.body, JSON.stringify({ text: 'hi' }));
+  });
+
+  test('submitTableAnswer POSTs the answer fields to the encoded answer path and returns the table', async () => {
+    const table = { id: 'table/one', revealed: false };
+    const calls = recordFetch({ table });
+    const input = { body: 'My answer', composeMs: 12000, keystrokes: 9, spokenChars: 4 };
+
+    const result = await submitTableAnswer('table/one', input);
+
+    assert.deepEqual(result, { table });
+    assert.equal(calls[0].input, '/api/tables/table%2Fone/answer');
+    assert.equal(calls[0].init?.method, 'POST');
+    assert.equal(calls[0].init?.body, JSON.stringify(input));
+  });
+
+  test('reportTable POSTs to the encoded report path and returns { reported: true }', async () => {
+    const calls = recordFetch({ reported: true });
+
+    const result = await reportTable('table-1');
+
+    assert.deepEqual(result, { reported: true });
+    assert.equal(calls[0].input, '/api/tables/table-1/report');
+    assert.equal(calls[0].init?.method, 'POST');
+    assert.equal(calls[0].init?.body, '{}');
+  });
+});
+
+describe('updateCountry()', () => {
+  test('sets the member country via POST /api/me', async () => {
+    const payload = { signedIn: true, displayName: 'Ada', invitesLeft: 2, country: 'JP' };
+    const calls = recordFetch(payload);
+
+    const result = await updateCountry('JP');
+
+    assert.deepEqual(result, payload);
+    assert.equal(calls[0].input, '/api/me');
+    assert.equal(calls[0].init?.method, 'POST');
+    assert.equal(calls[0].init?.body, JSON.stringify({ country: 'JP' }));
+  });
+
+  test('clears the member country by sending null', async () => {
+    const payload = { signedIn: true, displayName: 'Ada', invitesLeft: 2, country: null };
+    const calls = recordFetch(payload);
+
+    const result = await updateCountry(null);
+
+    assert.deepEqual(result, payload);
+    assert.equal(calls[0].input, '/api/me');
+    assert.equal(calls[0].init?.method, 'POST');
+    assert.equal(calls[0].init?.body, JSON.stringify({ country: null }));
   });
 });

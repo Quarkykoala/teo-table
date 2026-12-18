@@ -10,6 +10,12 @@ import type {
   RecoveryCodesStatus,
   ReportItemType,
   ReportResult,
+  TableAnswerInput,
+  TableCurrent,
+  TableDraftResult,
+  TableJoinResult,
+  TableReportResult,
+  TableView,
   WaitlistResponse,
   WallAnswer,
   WallPage,
@@ -190,11 +196,26 @@ export function getMe(): Promise<WallUser> {
   return request<WallUser>('/api/me');
 }
 
-export function updateDisplayName(displayName: string): Promise<WallUser> {
+export interface MeUpdate {
+  displayName?: string;
+  country?: string | null;
+}
+
+/** Updates any editable part of your account via `POST /api/me`. */
+export function updateMe(input: MeUpdate): Promise<WallUser> {
   return request<WallUser>('/api/me', {
     method: 'POST',
-    body: JSON.stringify({ displayName }),
+    body: JSON.stringify(input),
   });
+}
+
+export function updateDisplayName(displayName: string): Promise<WallUser> {
+  return updateMe({ displayName });
+}
+
+/** Picks the ISO 3166-1 alpha-2 country for Table for two; null clears it. */
+export function updateCountry(country: string | null): Promise<WallUser> {
+  return updateMe({ country });
 }
 
 export interface GetWallOptions {
@@ -403,5 +424,46 @@ export function finishRecovery(ceremonyId: string, response: unknown, label?: st
   return request<WallUser>('/api/auth/recovery/verify', {
     method: 'POST',
     body: JSON.stringify(label ? { ceremonyId, response, label } : { ceremonyId, response }),
+  });
+}
+
+// ---------- table for two ----------
+
+export function joinTable(): Promise<TableJoinResult> {
+  return request<TableJoinResult>('/api/tables/join', {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+export function leaveTableQueue(): Promise<{ left: boolean }> {
+  return request<{ left: boolean }>('/api/tables/queue', { method: 'DELETE' });
+}
+
+export function getCurrentTable(): Promise<TableCurrent> {
+  return request<TableCurrent>('/api/tables/current');
+}
+
+export function sendTableDraft(tableId: string, text: string): Promise<TableDraftResult> {
+  return request<TableDraftResult>(`/api/tables/${encodeURIComponent(tableId)}/draft`, {
+    method: 'POST',
+    body: JSON.stringify({ text }),
+  });
+}
+
+export function submitTableAnswer(
+  tableId: string,
+  input: TableAnswerInput,
+): Promise<{ table: TableView }> {
+  return request<{ table: TableView }>(`/api/tables/${encodeURIComponent(tableId)}/answer`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function reportTable(tableId: string): Promise<TableReportResult> {
+  return request<TableReportResult>(`/api/tables/${encodeURIComponent(tableId)}/report`, {
+    method: 'POST',
+    body: '{}',
   });
 }
