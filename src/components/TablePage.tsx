@@ -26,7 +26,10 @@ import { RoomClosed, RoomInviteDialog, RoomInviteNote, RoomScreen } from './Tabl
 import { useComposeStats, type ComposeStats } from './useComposeStats';
 
 const POLL_INTERVAL_MS = 3_000;
-const DRAFT_INTERVAL_MS = 2_000;
+/** While seated and writing, check the partner's side more often so the meter keeps up. */
+const SEATED_POLL_INTERVAL_MS = 1_500;
+/** Matches TABLE_DRAFT_INTERVAL_MS on the server. */
+const DRAFT_INTERVAL_MS = 1_000;
 const MIN_ANSWER_LENGTH = 2;
 const MAX_ANSWER_LENGTH = 2_000;
 const DISMISSED_ROOM_KEY = 'tt-room-dismissed';
@@ -536,6 +539,9 @@ export function TablePage({
       (table !== null && !table.revealed && !table.expired) ||
       (table !== null && table.revealed && table.roomInvite?.state === 'waiting'));
 
+  const pollEvery =
+    table !== null && !table.revealed && !table.expired ? SEATED_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+
   useEffect(() => {
     if (!shouldPoll) {
       return;
@@ -575,14 +581,14 @@ export function TablePage({
         if (!cancelled && !stopped) {
           timer = setTimeout(() => {
             void pollOnce();
-          }, POLL_INTERVAL_MS);
+          }, pollEvery);
         }
       }
     };
 
     timer = setTimeout(() => {
       void pollOnce();
-    }, POLL_INTERVAL_MS);
+    }, pollEvery);
 
     return () => {
       cancelled = true;
@@ -590,7 +596,7 @@ export function TablePage({
         clearTimeout(timer);
       }
     };
-  }, [shouldPoll]);
+  }, [shouldPoll, pollEvery]);
 
   const handleMeter = useCallback((meter: number | null): void => {
     setTable((previous) => (previous && previous.meter !== meter ? { ...previous, meter } : previous));

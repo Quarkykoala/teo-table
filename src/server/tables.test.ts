@@ -50,7 +50,10 @@ interface DraftBody {
   error?: string;
 }
 
-async function withServer(run: (ctx: Ctx) => Promise<void>): Promise<void> {
+async function withServer(
+  run: (ctx: Ctx) => Promise<void>,
+  overrides: Partial<CreateAppOptions> = {},
+): Promise<void> {
   let time = BASE_TIME;
   const db = createDatabase(':memory:');
   const options: CreateAppOptions = {
@@ -61,6 +64,7 @@ async function withServer(run: (ctx: Ctx) => Promise<void>): Promise<void> {
     ipRateLimit: { max: 100_000 },
     reportRateLimit: { max: 100_000 },
     authRateLimit: { max: 100_000 },
+    ...overrides,
   };
   const server: Server = createApp(options).listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -572,6 +576,37 @@ test('drafts stay in memory, never touch the DB, and throttle to one accepted dr
     assert.equal(adaAccepted.body.meter, 100);
     assert.equal(dbSnapshot(ctx.db), before);
   });
+});
+
+test('with the real posting limits, a minute of typing keeps the meter live and Submit still works', async () => {
+  await withServer(
+    async (ctx) => {
+      const ada = await createMember(ctx, 'Ada', 'US');
+      const ken = await createMember(ctx, 'Ken', 'JP');
+      const table = await pair(ctx, ada, ken);
+
+      const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima';
+      let last: DraftBody | null = null;
+      for (let second = 0; second < 60; second += 1) {
+        ctx.advance(TABLE_DRAFT_INTERVAL_MS);
+        const text = `${words} ${second}`;
+        const fromAda = await ada.post<DraftBody>(`/api/tables/${table.id}/draft`, { text });
+        const fromKen = await ken.post<DraftBody>(`/api/tables/${table.id}/draft`, { text });
+        assert.equal(fromAda.status, 200, `Ada's draft ${second} was refused`);
+        assert.equal(fromKen.status, 200, `Ken's draft ${second} was refused`);
+        last = fromKen.body;
+      }
+      assert.equal(typeof last?.meter, 'number');
+
+      ctx.advance(1_000);
+      const adaAnswer = await ada.post<AnswerBody>(`/api/tables/${table.id}/answer`, answerPayload(words));
+      assert.equal(adaAnswer.status, 200);
+      const kenAnswer = await ken.post<AnswerBody>(`/api/tables/${table.id}/answer`, answerPayload(words));
+      assert.equal(kenAnswer.status, 200);
+      assert.equal(kenAnswer.body.table.revealed, true);
+    },
+    { rateLimit: undefined, ipRateLimit: undefined },
+  );
 });
 
 test('draft meter is null under 20 characters and rounded to tens', async () => {

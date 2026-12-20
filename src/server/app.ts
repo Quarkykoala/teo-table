@@ -157,6 +157,12 @@ export interface CreateAppOptions {
 
 /** Writes from one network per minute. Generous, because families and offices share an IP. */
 export const IP_WRITE_LIMIT_MAX = 40;
+/**
+ * Table drafts per person per minute. Drafts feed the live compatibility meter and are
+ * already de-duplicated to one per TABLE_DRAFT_INTERVAL_MS, so they must not spend the
+ * 10-per-minute posting budget (which froze the meter and could block Submit answer).
+ */
+export const DRAFT_RATE_LIMIT_MAX = 120;
 /** Reports from one network per hour. */
 export const IP_REPORT_LIMIT_MAX = 15;
 export const IP_REPORT_LIMIT_WINDOW_MS = 60 * 60_000;
@@ -296,6 +302,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     rateLimit?.windowMs ?? WRITE_RATE_LIMIT_WINDOW_MS,
     rateLimit?.maxEntries,
   );
+  const draftLimiter = new SlidingWindowRateLimiter(DRAFT_RATE_LIMIT_MAX, WRITE_RATE_LIMIT_WINDOW_MS);
   const ipLimiter = new SlidingWindowRateLimiter(
     ipRateLimit?.max ?? IP_WRITE_LIMIT_MAX,
     ipRateLimit?.windowMs ?? WRITE_RATE_LIMIT_WINDOW_MS,
@@ -499,6 +506,15 @@ export function createApp(options: CreateAppOptions): express.Express {
     const ipVerdict = ipLimiter.check(clientIp(req), now());
     if (!ipVerdict.allowed) {
       tooMany(res, ipVerdict.retryAfterSeconds, 'posts from this network');
+      return;
+    }
+    next();
+  };
+
+  const guardDrafts = (_req: Request, res: Response, next: NextFunction): void => {
+    const verdict = draftLimiter.check(String(res.locals.userId), now());
+    if (!verdict.allowed) {
+      tooMany(res, verdict.retryAfterSeconds, 'drafts');
       return;
     }
     next();
@@ -1425,7 +1441,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json(getCurrentTable(db, String(res.locals.userId), now(), tableDrafts));
   });
 
-  app.post('/api/tables/:id/draft', requireMember, guardWrites, (req: Request, res: Response) => {
+  app.post('/api/tables/:id/draft', requireMember, guardDrafts, (req: Request, res: Response) => {
     const body = bodyOf(req);
     const result = submitDraft(
       db,

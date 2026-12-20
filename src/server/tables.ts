@@ -20,7 +20,7 @@ export const QUEUE_TTL_MS = 10 * 60_000;
 export const QUEUE_EXPIRED_NOTICE_MS = 60 * 60_000;
 export const TABLE_RECENT_WINDOW_MS = 30 * 60_000;
 export const TABLE_DRAFT_MAX_LENGTH = 2000;
-export const TABLE_DRAFT_INTERVAL_MS = 2_000;
+export const TABLE_DRAFT_INTERVAL_MS = 1_000;
 
 export interface TableAnswerView {
   body: string;
