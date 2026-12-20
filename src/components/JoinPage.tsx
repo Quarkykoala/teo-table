@@ -4,15 +4,10 @@ import { Check, Copy, KeyRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent } from 'react';
 import { errorMessage, lookupInvite, regenerateRecoveryCodes } from '../api';
-import {
-  PASSKEY_CREATE_CANCELLED_NOTE,
-  PasskeyCancelled,
-  joinWithPasskey,
-  passkeysSupported,
-} from '../passkey';
+import { passkeysSupported } from '../utils/passkeySupport';
 import type { InviteLookup, WallUser } from '../types';
 import { FormField, focusFirstInvalidField } from './FormField';
-import { displayInviteCode, inviteLink } from './InvitesPanel';
+import { displayInviteCode, inviteLink } from './inviteShare';
 import { parseTypedCode } from './inviteCodeInput';
 import { RecoveryCodesModal } from './RecoveryCodesModal';
 import { SketchHero } from './SketchHero';
@@ -150,7 +145,17 @@ export function JoinPage({
     setError(null);
     setNotice(null);
     try {
-      const user = await joinWithPasskey(code, trimmed);
+      const { PASSKEY_CREATE_CANCELLED_NOTE, PasskeyCancelled, joinWithPasskey } = await import('../passkey');
+      let user: WallUser;
+      try {
+        user = await joinWithPasskey(code, trimmed);
+      } catch (err) {
+        if (err instanceof PasskeyCancelled) {
+          setNotice(PASSKEY_CREATE_CANCELLED_NOTE);
+          return;
+        }
+        throw err;
+      }
       try {
         const generated = await regenerateRecoveryCodes();
         setJoinedUser(user);
@@ -160,11 +165,7 @@ export function JoinPage({
         onJoined(user);
       }
     } catch (err) {
-      if (err instanceof PasskeyCancelled) {
-        setNotice(PASSKEY_CREATE_CANCELLED_NOTE);
-      } else {
-        setError(errorMessage(err));
-      }
+      setError(errorMessage(err));
     } finally {
       setJoining(false);
     }
@@ -232,7 +233,7 @@ export function JoinPage({
   }
 
   return (
-    <SketchHero labelledBy="join-headline">
+    <SketchHero labelledBy="join-headline" prioritizeArt={false}>
       <p className="wall-kicker animate-editorial-up stagger-1">You are invited</p>
       <h1 className="wall-headline animate-editorial-up stagger-2" id="join-headline">
         {invite?.inviterName ? (

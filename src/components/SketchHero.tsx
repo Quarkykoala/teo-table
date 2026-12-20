@@ -9,6 +9,8 @@ import nightArt from '../assets/images/night-windows.webp';
 
 interface SketchHeroProps {
   labelledBy: string;
+  /** Set to false on routes like /join/:code so decorative art does not compete with critical API fetches. */
+  prioritizeArt?: boolean;
   children: ReactNode;
 }
 
@@ -24,7 +26,7 @@ const STARS: Array<[number, number, number]> = [
   [72, 44, 4],
 ];
 
-export function SketchHero({ labelledBy, children }: SketchHeroProps) {
+export function SketchHero({ labelledBy, prioritizeArt = true, children }: SketchHeroProps) {
   const [imgError, setImgError] = useState(false);
 
   return (
@@ -37,7 +39,8 @@ export function SketchHero({ labelledBy, children }: SketchHeroProps) {
             className="sketch-hero-art"
             width={2172}
             height={724}
-            fetchPriority="high"
+            fetchPriority={prioritizeArt ? 'high' : undefined}
+            decoding={prioritizeArt ? undefined : 'async'}
             onError={() => setImgError(true)}
           />
         ) : null}
