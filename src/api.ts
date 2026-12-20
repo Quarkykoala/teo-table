@@ -10,6 +10,9 @@ import type {
   RecoveryCodesStatus,
   ReportItemType,
   ReportResult,
+  RoomCurrent,
+  RoomInviteState,
+  RoomMessage,
   TableAnswerInput,
   TableCurrent,
   TableDraftResult,
@@ -463,6 +466,41 @@ export function submitTableAnswer(
 
 export function reportTable(tableId: string): Promise<TableReportResult> {
   return request<TableReportResult>(`/api/tables/${encodeURIComponent(tableId)}/report`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+// ---------- rooms after a table (spec 007) ----------
+
+export function decideRoom(tableId: string, decision: 'yes' | 'no'): Promise<{ invite: RoomInviteState }> {
+  return request<{ invite: RoomInviteState }>(`/api/tables/${encodeURIComponent(tableId)}/room`, {
+    method: 'POST',
+    body: JSON.stringify({ decision }),
+  });
+}
+
+export function getCurrentRoom(after?: number): Promise<RoomCurrent> {
+  const query = after !== undefined && after > 0 ? `?after=${after}` : '';
+  return request<RoomCurrent>(`/api/rooms/current${query}`);
+}
+
+export function sendRoomMessage(roomId: string, input: TableAnswerInput): Promise<{ message: RoomMessage }> {
+  return request<{ message: RoomMessage }>(`/api/rooms/${encodeURIComponent(roomId)}/messages`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function leaveRoom(roomId: string, block: boolean): Promise<{ left: boolean }> {
+  return request<{ left: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/leave`, {
+    method: 'POST',
+    body: JSON.stringify({ block }),
+  });
+}
+
+export function reportRoom(roomId: string): Promise<{ reported: boolean }> {
+  return request<{ reported: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/report`, {
     method: 'POST',
     body: '{}',
   });

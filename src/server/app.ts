@@ -60,6 +60,14 @@ import {
   submitAnswer,
   submitDraft,
 } from './tables.ts';
+import {
+  decideRoom,
+  getCurrentRoom,
+  leaveRoom,
+  parseAfter,
+  postRoomMessage,
+  reportRoomPartner,
+} from './rooms.ts';
 import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.ts';
 import {
   isPlainObject,
@@ -1464,6 +1472,87 @@ export function createApp(options: CreateAppOptions): express.Express {
       const result = reportTablePartner(
         db,
         { userId: String(res.locals.userId), tableId: String(req.params.id ?? '') },
+        now(),
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ reported: true });
+    },
+  );
+
+  // ---------- rooms after a table (spec 007) ----------
+
+  app.post('/api/tables/:id/room', requireMember, guardWrites, (req: Request, res: Response) => {
+    const result = decideRoom(
+      db,
+      {
+        userId: String(res.locals.userId),
+        tableId: String(req.params.id ?? ''),
+        decision: bodyOf(req).decision,
+      },
+      now(),
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ invite: result.invite });
+  });
+
+  app.get('/api/rooms/current', requireMember, (req: Request, res: Response) => {
+    res.json(getCurrentRoom(db, String(res.locals.userId), now(), parseAfter(req.query.after)));
+  });
+
+  app.post('/api/rooms/:id/messages', requireMember, guardWrites, (req: Request, res: Response) => {
+    const raw = bodyOf(req);
+    const parsed = validatePost(
+      { ...raw, text: raw.body !== undefined ? raw.body : raw.text },
+      'message',
+    );
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    const result = postRoomMessage(
+      db,
+      { userId: String(res.locals.userId), roomId: String(req.params.id ?? ''), ...parsed.value },
+      now(),
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ message: result.message });
+  });
+
+  app.post('/api/rooms/:id/leave', requireMember, guardWrites, (req: Request, res: Response) => {
+    const result = leaveRoom(
+      db,
+      {
+        userId: String(res.locals.userId),
+        roomId: String(req.params.id ?? ''),
+        block: bodyOf(req).block,
+      },
+      now(),
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ left: true });
+  });
+
+  app.post(
+    '/api/rooms/:id/report',
+    requireMember,
+    guardWrites,
+    guardReports,
+    (req: Request, res: Response) => {
+      const result = reportRoomPartner(
+        db,
+        { userId: String(res.locals.userId), roomId: String(req.params.id ?? '') },
         now(),
       );
       if (!result.ok) {

@@ -1,9 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PostInput } from '../types.ts';
+import { roomInviteFor, type RoomInviteState } from './rooms.ts';
 import { tableMeter } from './tableMeter.ts';
 import { TABLE_PROMPTS } from './tablePrompts.ts';
+import { hasReportedSeat, isTableBlocked, TABLE_SEAT_REPORT_ITEM_TYPE } from './tableSafety.ts';
 import { ISO_COUNTRY_CODES } from './validation.ts';
+
+export {
+  isTableBlocked,
+  ROOM_SEAT_REPORT_ITEM_TYPE,
+  TABLE_REPORT_BLOCK_THRESHOLD,
+  TABLE_SEAT_REPORT_ITEM_TYPE,
+  tableReportDistinctCount,
+} from './tableSafety.ts';
 
 export const TABLE_TTL_MS = 15 * 60_000;
 export const QUEUE_TTL_MS = 10 * 60_000;
@@ -11,8 +21,6 @@ export const QUEUE_EXPIRED_NOTICE_MS = 60 * 60_000;
 export const TABLE_RECENT_WINDOW_MS = 30 * 60_000;
 export const TABLE_DRAFT_MAX_LENGTH = 2000;
 export const TABLE_DRAFT_INTERVAL_MS = 2_000;
-export const TABLE_REPORT_BLOCK_THRESHOLD = 3;
-export const TABLE_SEAT_REPORT_ITEM_TYPE = 'table_seat';
 
 export interface TableAnswerView {
   body: string;
@@ -32,6 +40,8 @@ export interface TableView {
   expired: boolean;
   myAnswer: TableAnswerView | null;
   partnerAnswer: TableAnswerView | null;
+  /** The room offer after the reveal (spec 007); null when no room is offered to this viewer. */
+  roomInvite: RoomInviteState | null;
 }
 
 interface DraftEntry {
@@ -220,13 +230,7 @@ function buildTableView(
     clearTableDrafts(drafts, table.id);
   }
 
-  const reported =
-    db
-      .prepare(
-        `SELECT 1 AS found FROM reports
-          WHERE item_type = ? AND item_id = ? AND user_id = ?`,
-      )
-      .get(TABLE_SEAT_REPORT_ITEM_TYPE, Number(partnerSeat.id), userId) !== undefined;
+  const reported = hasReportedSeat(db, userId, Number(partnerSeat.id));
 
   const useDrafts = !revealed && !expired;
   const myDraft = useDrafts ? (drafts?.drafts.get(draftKey(table.id, userId))?.text ?? '') : '';
@@ -261,23 +265,8 @@ function buildTableView(
     expired,
     myAnswer,
     partnerAnswer,
+    roomInvite: roomInviteFor(db, table, Number(partnerSeat.id), userId, now),
   };
-}
-
-export function tableReportDistinctCount(db: DatabaseSync, userId: string): number {
-  const row = db
-    .prepare(
-      `SELECT COUNT(DISTINCT r.user_id) AS count
-         FROM reports r
-         JOIN table_seats s ON r.item_type = ? AND s.id = r.item_id
-        WHERE s.user_id = ?`,
-    )
-    .get(TABLE_SEAT_REPORT_ITEM_TYPE, userId) as unknown as { count: number } | undefined;
-  return Number(row?.count ?? 0);
-}
-
-export function isTableBlocked(db: DatabaseSync, userId: string): boolean {
-  return tableReportDistinctCount(db, userId) >= TABLE_REPORT_BLOCK_THRESHOLD;
 }
 
 export function joinTable(
@@ -334,6 +323,11 @@ export function joinTable(
             AND u.country <> ?
             AND u.banned_at IS NULL
             AND NOT EXISTS (
+              SELECT 1 FROM pair_blocks b
+               WHERE (b.blocker_id = ? AND b.blocked_id = q.user_id)
+                  OR (b.blocker_id = q.user_id AND b.blocked_id = ?)
+            )
+            AND NOT EXISTS (
               SELECT 1 FROM table_seats s
                 JOIN tables t ON t.id = s.table_id
                WHERE s.user_id = q.user_id
@@ -343,7 +337,7 @@ export function joinTable(
           ORDER BY q.joined_at ASC, q.user_id ASC
           LIMIT 20`,
       )
-      .all(userId, country, now) as unknown as Array<{ userId: string; country: string }>;
+      .all(userId, country, userId, userId, now) as unknown as Array<{ userId: string; country: string }>;
 
     const candidate = candidates.find((row) => !isTableBlocked(db, row.userId));
     if (candidate) {

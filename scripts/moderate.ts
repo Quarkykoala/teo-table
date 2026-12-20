@@ -20,6 +20,7 @@
  *   npm run moderate -- drip [count]        dispatch a batch of waitlist drip invites now
  *   npm run moderate -- suppress <email> [reason]  suppress an email from future drip runs
  *   npm run moderate -- table-reports        reported table seats, with blocked members marked
+ *   npm run moderate -- room-reports         reported rooms with their last 50 messages
  *
  * Invite links use APP_ORIGIN (e.g. https://twotable.app), else http://localhost:3000.
  *
@@ -42,7 +43,11 @@ import {
 import { createDatabase } from '../src/server/db.ts';
 import { createEmailSenderFromEnv } from '../src/server/email.ts';
 import { growthStats } from '../src/server/growthStats.ts';
-import { TABLE_REPORT_BLOCK_THRESHOLD, TABLE_SEAT_REPORT_ITEM_TYPE } from '../src/server/tables.ts';
+import {
+  ROOM_SEAT_REPORT_ITEM_TYPE,
+  TABLE_REPORT_BLOCK_THRESHOLD,
+  TABLE_SEAT_REPORT_ITEM_TYPE,
+} from '../src/server/tables.ts';
 import {
   dispatchWaitlistDrip,
   getWaitlistSummary,
@@ -146,11 +151,11 @@ function listTableReports(): void {
       `SELECT s.user_id AS ownerId, COUNT(DISTINCT r.user_id) AS reporters
          FROM reports r
          JOIN table_seats s ON s.id = r.item_id
-        WHERE r.item_type = ?
+        WHERE r.item_type IN (?, ?)
         GROUP BY s.user_id
        HAVING COUNT(DISTINCT r.user_id) >= ?`,
     )
-    .all(TABLE_SEAT_REPORT_ITEM_TYPE, TABLE_REPORT_BLOCK_THRESHOLD) as Array<{
+    .all(TABLE_SEAT_REPORT_ITEM_TYPE, ROOM_SEAT_REPORT_ITEM_TYPE, TABLE_REPORT_BLOCK_THRESHOLD) as Array<{
     ownerId: string;
   }>;
   const blockedOwners = new Set(blockedRows.map((row) => row.ownerId));
@@ -160,6 +165,48 @@ function listTableReports(): void {
     console.log(
       `table_seat ${row.seatId}  table ${row.tableId}  ${owner}  ${row.country}  ${row.reports} report(s)${blocked}  ${when(row.last)}  ${preview(row.answer ?? '(no answer)')}`,
     );
+  }
+}
+
+/** Reported rooms (spec 007). Messages of reported rooms are kept for this; others are purged 7 days after closing. */
+function listRoomReports(): void {
+  const rows = db
+    .prepare(
+      `SELECT r.id AS roomId, s.user_id AS reportedId, u.display_name AS reportedName, s.country AS country,
+              COUNT(*) AS reports, MAX(rep.created_at) AS last
+         FROM reports rep
+         JOIN table_seats s ON s.id = rep.item_id
+         JOIN rooms r ON r.table_id = s.table_id
+         LEFT JOIN users u ON u.id = s.user_id
+        WHERE rep.item_type = ?
+        GROUP BY r.id, s.user_id
+        ORDER BY last DESC`,
+    )
+    .all(ROOM_SEAT_REPORT_ITEM_TYPE) as Array<{
+    roomId: string;
+    reportedId: string;
+    reportedName: string | null;
+    country: string;
+    reports: number;
+    last: number;
+  }>;
+  if (rows.length === 0) {
+    console.log('No room reports.');
+    return;
+  }
+  const messagesFor = db.prepare(
+    `SELECT user_id AS userId, body, created_at AS at FROM (
+       SELECT user_id, body, created_at, id FROM room_messages WHERE room_id = ? ORDER BY id DESC LIMIT 50
+     ) ORDER BY id ASC`,
+  );
+  for (const row of rows) {
+    const who = row.reportedName ? `${row.reportedName} (${row.reportedId})` : row.reportedId;
+    console.log(`room ${row.roomId}  reported: ${who}  ${row.country}  ${row.reports} report(s)  ${when(row.last)}`);
+    const messages = messagesFor.all(row.roomId) as Array<{ userId: string; body: string; at: number }>;
+    for (const message of messages) {
+      const mark = message.userId === row.reportedId ? 'REPORTED' : 'reporter';
+      console.log(`    ${when(message.at)}  ${mark}: ${preview(message.body)}`);
+    }
   }
 }
 
@@ -511,13 +558,16 @@ async function main(): Promise<void> {
     case 'table-reports':
       listTableReports();
       break;
+    case 'room-reports':
+      listRoomReports();
+      break;
     default:
       console.log(
         [
           'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
           '                          invite [count] | group <label> [maxUses] [hours] | groups | revoke-group <code> | ban-group <code>',
           '                          who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
-          '                          waitlist | stats [days] | drip [count] | suppress <email> [reason] | table-reports',
+          '                          waitlist | stats [days] | drip [count] | suppress <email> [reason] | table-reports | room-reports',
         ].join('\n'),
       );
       process.exitCode = command ? 1 : 0;

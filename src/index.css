@@ -3017,3 +3017,139 @@
     transition: none;
   }
 }
+
+/* --- rooms after a table (spec 007) ---------------------------------------- */
+
+.room-dialog .help-text {
+  margin-bottom: 1rem;
+}
+
+.room-dialog-actions {
+  gap: 0.75rem;
+}
+
+.room-block-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  margin-bottom: 0.75rem;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.room-block-check input {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--color-terracotta);
+}
+
+.room-invite-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px dashed var(--color-hairline);
+  border-radius: 0.625rem;
+  font-size: 14px;
+  color: var(--color-ink-muted);
+}
+
+.room-invite-note p {
+  margin: 0;
+}
+
+.room-invite-note .form-error {
+  width: 100%;
+}
+
+.room-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.room-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  font-weight: 400;
+  color: var(--color-ink);
+}
+
+.room-head .meta {
+  margin: 0.125rem 0 0;
+}
+
+.room-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.room-prompt {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0 0 1rem;
+  font-family: var(--font-serif);
+  font-size: 1.1rem;
+  color: var(--color-ink-muted);
+}
+
+.room-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: min(55vh, 28rem);
+  margin: 0 0 1rem;
+  padding: 0.75rem;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--color-hairline);
+  border-radius: 0.625rem;
+  background: var(--color-paper);
+}
+
+.room-empty {
+  padding: 1rem 0.5rem;
+  font-size: 14px;
+  font-style: italic;
+  color: var(--color-ink-subtle);
+  text-align: center;
+}
+
+.room-message {
+  max-width: 85%;
+  align-self: flex-start;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-hairline);
+  border-left: 2px solid var(--color-sage);
+  border-radius: 0.625rem;
+  background: var(--color-paper-card);
+}
+
+.room-message.is-mine {
+  align-self: flex-end;
+  border-left: 1px solid var(--color-hairline);
+  border-right: 2px solid var(--color-terracotta);
+  background: var(--color-paper-warm);
+}
+
+.room-message-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--color-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.room-composer .form-error {
+  margin-top: 0.5rem;
+}

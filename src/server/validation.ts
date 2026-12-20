@@ -21,6 +21,8 @@ export const PROMPT_MIN_LENGTH = 2;
 export const PROMPT_MAX_LENGTH = 280;
 export const ANSWER_MIN_LENGTH = 2;
 export const ANSWER_MAX_LENGTH = 2000;
+export const MESSAGE_MIN_LENGTH = 1;
+export const MESSAGE_MAX_LENGTH = 1000;
 export const DISPLAY_NAME_MIN_LENGTH = 1;
 export const DISPLAY_NAME_MAX_LENGTH = 40;
 export const PASSKEY_LABEL_MAX_LENGTH = 60;
@@ -37,6 +39,7 @@ const USER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 export const TEXT_LIMITS = {
   prompt: { min: PROMPT_MIN_LENGTH, max: PROMPT_MAX_LENGTH, label: 'Prompt' },
   answer: { min: ANSWER_MIN_LENGTH, max: ANSWER_MAX_LENGTH, label: 'Answer' },
+  message: { min: MESSAGE_MIN_LENGTH, max: MESSAGE_MAX_LENGTH, label: 'Message' },
 } as const;
 
 export type PostKind = keyof typeof TEXT_LIMITS;

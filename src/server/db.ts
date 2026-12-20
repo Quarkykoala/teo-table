@@ -164,6 +164,50 @@ CREATE TABLE IF NOT EXISTS table_queue (
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
+-- Rooms after a table (spec 007): both people opt in from a pop-up; either can leave.
+CREATE TABLE IF NOT EXISTS room_invites (
+  table_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('yes', 'no')),
+  decided_at INTEGER NOT NULL,
+  PRIMARY KEY (table_id, user_id),
+  FOREIGN KEY (table_id) REFERENCES tables(id),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS rooms (
+  id TEXT PRIMARY KEY,
+  table_id TEXT NOT NULL UNIQUE,
+  opened_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  closed_at INTEGER,
+  closed_by TEXT,
+  close_reason TEXT CHECK (close_reason IS NULL OR close_reason IN ('left', 'reported', 'expired')),
+  FOREIGN KEY (table_id) REFERENCES tables(id)
+);
+
+CREATE TABLE IF NOT EXISTS room_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  compose_ms INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (room_id) REFERENCES rooms(id),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- One person never wants to be paired with another again. Never shown to the blocked person.
+CREATE TABLE IF NOT EXISTS pair_blocks (
+  blocker_id TEXT NOT NULL,
+  blocked_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (blocker_id, blocked_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_room_messages_room ON room_messages(room_id, id);
+CREATE INDEX IF NOT EXISTS idx_rooms_open ON rooms(closed_at, expires_at);
+
 CREATE INDEX IF NOT EXISTS idx_prompts_user ON prompts(user_id);
 CREATE INDEX IF NOT EXISTS idx_credentials_user ON credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);

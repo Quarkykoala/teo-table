@@ -4,7 +4,9 @@ import { KeyRound } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
+  decideRoom,
   errorMessage,
+  getCurrentRoom,
   getCurrentTable,
   isUnauthorizedError,
   joinTable,
@@ -14,18 +16,28 @@ import {
   submitTableAnswer,
   updateCountry,
 } from '../api';
-import type { TableAnswerInput, TableView, WallUser } from '../types';
+import type { RoomView, TableAnswerInput, TableView, WallUser } from '../types';
 import { countryName, countryOptions } from '../utils/country';
 import { formatComposeTime } from '../utils/time';
 import { CountryFlag } from './CountryFlag';
 import { HumanTextarea } from './HumanTextarea';
 import { SessionRecoveryBar } from './SessionRecoveryBar';
+import { RoomClosed, RoomInviteDialog, RoomInviteNote, RoomScreen } from './TableRoom';
 import { useComposeStats, type ComposeStats } from './useComposeStats';
 
 const POLL_INTERVAL_MS = 3_000;
 const DRAFT_INTERVAL_MS = 2_000;
 const MIN_ANSWER_LENGTH = 2;
 const MAX_ANSWER_LENGTH = 2_000;
+const DISMISSED_ROOM_KEY = 'tt-room-dismissed';
+
+function readDismissedRoom(): string | null {
+  try {
+    return sessionStorage.getItem(DISMISSED_ROOM_KEY);
+  } catch {
+    return null;
+  }
+}
 
 interface TablePageProps {
   me: WallUser | null;
@@ -375,6 +387,11 @@ export function TablePage({
   const [recovering, setRecovering] = useState(false);
   const [recoverError, setRecoverError] = useState<string | null>(null);
 
+  const [room, setRoom] = useState<RoomView | null>(null);
+  const [dismissedRoomId, setDismissedRoomId] = useState<string | null>(() => readDismissedRoom());
+  const [roomBusy, setRoomBusy] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
+
   const mountedRef = useRef(true);
   const hasLoadedRef = useRef(false);
   const waitingRef = useRef(waiting);
@@ -428,6 +445,74 @@ export function TablePage({
     }
   }, []);
 
+  const loadRoom = useCallback(async (): Promise<void> => {
+    try {
+      const current = await getCurrentRoom();
+      if (!mountedRef.current) {
+        return;
+      }
+      setRoom(current.status !== 'none' && current.room ? current.room : null);
+    } catch {
+      // The table view still works; the room loads on the next try.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (signedIn) {
+      void loadRoom();
+    }
+  }, [signedIn, loadRoom]);
+
+  const openedRoomId = table?.roomInvite?.state === 'opened' ? table.roomInvite.roomId : null;
+  useEffect(() => {
+    if (openedRoomId && room?.id !== openedRoomId) {
+      void loadRoom();
+    }
+  }, [openedRoomId, room?.id, loadRoom]);
+
+  const dismissRoom = useCallback((roomId: string): void => {
+    setDismissedRoomId(roomId);
+    try {
+      sessionStorage.setItem(DISMISSED_ROOM_KEY, roomId);
+    } catch {
+      // Private mode: the closed note simply shows again after a reload.
+    }
+  }, []);
+
+  const handleRoomDecision = async (tableId: string, decision: 'yes' | 'no'): Promise<void> => {
+    if (roomBusy) {
+      return;
+    }
+    setRoomBusy(true);
+    setRoomError(null);
+    try {
+      const result = await decideRoom(tableId, decision);
+      if (!mountedRef.current) {
+        return;
+      }
+      setTable((previous) =>
+        previous && previous.id === tableId ? { ...previous, roomInvite: result.invite } : previous,
+      );
+    } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
+      setRoomError(
+        isUnauthorizedError(err) ? 'Your session expired. Sign in again to answer.' : errorMessage(err),
+      );
+      if (decision === 'no') {
+        // Closing the pop-up must always close it, even if the server could not be reached.
+        setTable((previous) =>
+          previous && previous.id === tableId ? { ...previous, roomInvite: { state: 'declined' } } : previous,
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setRoomBusy(false);
+      }
+    }
+  };
+
   useEffect(() => {
     if (!signedIn) {
       return;
@@ -445,7 +530,9 @@ export function TablePage({
   const shouldPoll =
     status === 'ready' &&
     signedIn &&
-    (waiting || (table !== null && !table.revealed && !table.expired));
+    (waiting ||
+      (table !== null && !table.revealed && !table.expired) ||
+      (table !== null && table.revealed && table.roomInvite?.state === 'waiting'));
 
   useEffect(() => {
     if (!shouldPoll) {
@@ -981,6 +1068,24 @@ export function TablePage({
               </article>
             )}
           </div>
+          {active.roomInvite ? (
+            <RoomInviteNote
+              invite={active.roomInvite}
+              partnerCountry={active.partnerCountry}
+              busy={roomBusy}
+              error={roomError}
+              onCancel={() => void handleRoomDecision(active.id, 'no')}
+            />
+          ) : null}
+          {active.roomInvite?.state === 'open' && !reported ? (
+            <RoomInviteDialog
+              partnerCountry={active.partnerCountry}
+              busy={roomBusy}
+              error={roomError}
+              onJoin={() => void handleRoomDecision(active.id, 'yes')}
+              onNotNow={() => void handleRoomDecision(active.id, 'no')}
+            />
+          ) : null}
           {reportNotice ? (
             <p className="form-note table-report-note" role="status">
               {reportNotice}
@@ -1076,6 +1181,30 @@ export function TablePage({
             Try again
           </button>
         </div>
+      );
+    }
+    if (room && !room.closed) {
+      return (
+        <RoomScreen
+          key={room.id}
+          initial={room}
+          signedIn={signedIn}
+          onClosed={(closed) => setRoom(closed)}
+        />
+      );
+    }
+    if (room && room.closed && room.id !== dismissedRoomId) {
+      return (
+        <RoomClosed
+          key={room.id}
+          room={room}
+          joining={busy === 'joining'}
+          onDone={() => dismissRoom(room.id)}
+          onAnotherTable={() => {
+            dismissRoom(room.id);
+            void handleJoin();
+          }}
+        />
       );
     }
     if (waiting) {

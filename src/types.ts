@@ -141,6 +141,42 @@ export interface TableView {
   myAnswer: TableAnswer | null;
   /** Null until revealed, after expiry, or once the viewer reports the table. */
   partnerAnswer: TableAnswer | null;
+  /** The room offer after the reveal (spec 007); null when no room is offered to the viewer. */
+  roomInvite: RoomInviteState | null;
+}
+
+/** The viewer's side of the room offer. Never says what the partner decided. */
+export type RoomInviteState =
+  | { state: 'open'; expiresAt: number }
+  | { state: 'waiting'; expiresAt: number }
+  | { state: 'declined' }
+  | { state: 'lapsed' }
+  | { state: 'opened'; roomId: string };
+
+export type RoomClosedReason = 'left' | 'partner_left' | 'expired' | 'reported';
+
+export interface RoomMessage {
+  id: number;
+  mine: boolean;
+  body: string;
+  createdAt: number;
+}
+
+export interface RoomView {
+  id: string;
+  prompt: string;
+  /** ISO code; the partner is only ever shown as a country. */
+  partnerCountry: string;
+  openedAt: number;
+  expiresAt: number;
+  closed: null | { reason: RoomClosedReason };
+  /** Messages newer than the `after` id that was asked for; empty once the room has closed. */
+  messages: RoomMessage[];
+}
+
+export interface RoomCurrent {
+  status: 'none' | 'open' | 'closed';
+  room?: RoomView;
 }
 
 export type TableStatus = 'none' | 'waiting' | 'seated';
