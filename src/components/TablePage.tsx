@@ -1,4 +1,4 @@
-/** /table — Table for two: two members in different countries get the same prompt and reveal together. */
+/** /table — Table for two: two members get the same prompt, answer blind, and reveal together. */
 
 import { KeyRound } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,6 +30,8 @@ const DRAFT_INTERVAL_MS = 2_000;
 const MIN_ANSWER_LENGTH = 2;
 const MAX_ANSWER_LENGTH = 2_000;
 const DISMISSED_ROOM_KEY = 'tt-room-dismissed';
+/** Mirrors ROOM_MIN_COMPATIBILITY in src/server/rooms.ts; the server decides. */
+const ROOM_MIN_COMPATIBILITY = 80;
 
 function readDismissedRoom(): string | null {
   try {
@@ -858,7 +860,7 @@ export function TablePage({
         </h2>
         <div className="box-body">
           <p className="help-text">
-            You and a member in another country get the same question. You answer blind, and the
+            You and another member get the same question. You answer blind, and the
             answers reveal together.
           </p>
           <p className="table-country-line">
@@ -904,11 +906,11 @@ export function TablePage({
     return (
       <section className="box table-waiting" aria-labelledby="table-waiting-heading">
         <h2 className="box-head" id="table-waiting-heading">
-          Looking for someone in another country…
+          Looking for someone to sit with…
         </h2>
         <div className="box-body">
           <p className="help-text" role="status">
-            The door opens as soon as someone from another country takes the other seat.
+            The door opens as soon as someone takes the other seat.
           </p>
           {actionError ? (
             <p className="form-error" role="alert">
@@ -938,7 +940,7 @@ export function TablePage({
         </h2>
         <div className="box-body">
           <p className="help-text" role="status">
-            No one from another country came by in 10 minutes. The wall is still young; try again in
+            No one came by in 10 minutes. The wall is still young; try again in
             a bit.
           </p>
           {actionError ? (
@@ -1068,6 +1070,11 @@ export function TablePage({
               </article>
             )}
           </div>
+          {!active.roomInvite && !reported && active.meter !== null && active.meter < ROOM_MIN_COMPATIBILITY ? (
+            <p className="room-invite-note">
+              A private room is offered when two answers reach {ROOM_MIN_COMPATIBILITY}% compatibility.
+            </p>
+          ) : null}
           {active.roomInvite ? (
             <RoomInviteNote
               invite={active.roomInvite}
@@ -1238,7 +1245,7 @@ export function TablePage({
       <div className="wall-column">
         <h1 className="page-title">Table for two</h1>
         <p className="page-subtitle">
-          Two members in different countries get the same question, answer blind, and reveal together.
+          Two members get the same question, answer blind, and reveal together.
         </p>
         <section className="box" aria-labelledby="table-signin-heading">
           <h2 className="box-head" id="table-signin-heading">

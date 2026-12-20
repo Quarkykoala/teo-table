@@ -241,7 +241,7 @@ test('members need a country: join without one is 400 and country can be set, ch
   });
 });
 
-test('same-country members wait instead of pairing; another country pairs with the oldest waiter', async () => {
+test('members in the same country pair with each other; the next joiner takes the oldest waiter', async () => {
   await withServer(async (ctx) => {
     const first = await createMember(ctx, 'First', 'US');
     const second = await createMember(ctx, 'Second', 'US');
@@ -250,29 +250,25 @@ test('same-country members wait instead of pairing; another country pairs with t
     const joinFirst = await first.post<JoinBody>('/api/tables/join');
     assert.equal(joinFirst.status, 200);
     assert.equal(joinFirst.body.status, 'waiting');
+    assert.equal(countTables(ctx.db), 0);
+    assert.equal((await current(first)).status, 'waiting');
+
     ctx.advance(1_000);
     const joinSecond = await second.post<JoinBody>('/api/tables/join');
     assert.equal(joinSecond.status, 200);
-    assert.equal(joinSecond.body.status, 'waiting');
-    assert.equal(countTables(ctx.db), 0);
-
-    assert.equal((await current(first)).status, 'waiting');
-    assert.equal((await current(second)).status, 'waiting');
-    assert.equal((await current(third)).status, 'none');
+    assert.equal(joinSecond.body.status, 'seated');
+    const table = joinSecond.body.table;
+    assert.ok(table);
+    assert.equal(table.myCountry, 'US');
+    assert.equal(table.partnerCountry, 'US');
+    assert.equal(countTables(ctx.db), 1);
+    assert.equal((await current(first)).table?.id, table.id);
 
     ctx.advance(1_000);
     const joinThird = await third.post<JoinBody>('/api/tables/join');
     assert.equal(joinThird.status, 200);
-    assert.equal(joinThird.body.status, 'seated');
-    const table = joinThird.body.table;
-    assert.ok(table);
+    assert.equal(joinThird.body.status, 'waiting');
     assert.equal(countTables(ctx.db), 1);
-
-    const firstCurrent = await current(first);
-    assert.equal(firstCurrent.status, 'seated');
-    assert.equal(firstCurrent.table?.id, table.id);
-    assert.equal((await current(second)).status, 'waiting');
-    assert.equal((await current(third)).table?.id, table.id);
   });
 });
 

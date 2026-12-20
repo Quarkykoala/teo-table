@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PostInput } from '../types.ts';
+import { tableMeter } from './tableMeter.ts';
 import {
   addPairBlock,
   hasReportedSeat,
@@ -16,6 +17,8 @@ import {
 } from './tableSafety.ts';
 
 export const ROOM_INVITE_TTL_MS = 10 * 60_000;
+/** A room is only suggested when the final compatibility meter reaches this (it moves in steps of 10). */
+export const ROOM_MIN_COMPATIBILITY = 80;
 export const ROOM_TTL_MS = 24 * 60 * 60_000;
 export const ROOM_CLOSED_VISIBLE_MS = 30 * 60_000;
 export const ROOM_MESSAGE_RETENTION_MS = 7 * 24 * 60 * 60_000;
@@ -120,10 +123,29 @@ function roomIdForTable(db: DatabaseSync, tableId: string): string | null {
   return row?.id ?? null;
 }
 
+/** The final compatibility meter of a revealed table, from both submitted answers. */
+function finalMeter(db: DatabaseSync, tableId: string): number | null {
+  const answers = db
+    .prepare('SELECT answer_body AS body FROM table_seats WHERE table_id = ? ORDER BY id ASC')
+    .all(tableId) as unknown as Array<{ body: string | null }>;
+  const [a, b] = answers;
+  if (!a?.body || !b?.body) {
+    return null;
+  }
+  return tableMeter(a.body, b.body);
+}
+
+/** True when this table's two answers are compatible enough to suggest a room. */
+export function compatibleEnoughForRoom(db: DatabaseSync, tableId: string): boolean {
+  const meter = finalMeter(db, tableId);
+  return meter !== null && meter >= ROOM_MIN_COMPATIBILITY;
+}
+
 /**
  * What the viewer sees about a room for this table. Never reveals the partner's
  * decision: a partner's "no" and a partner who never answered look the same.
- * Null when rooms are not offered to this viewer (not revealed, they reported, or they are blocked).
+ * Null when rooms are not offered to this viewer: not revealed, below 80% compatibility,
+ * they reported, or they are blocked.
  */
 export function roomInviteFor(
   db: DatabaseSync,
@@ -138,6 +160,9 @@ export function roomInviteFor(
   const roomId = roomIdForTable(db, table.id);
   if (roomId) {
     return { state: 'opened', roomId };
+  }
+  if (!compatibleEnoughForRoom(db, table.id)) {
+    return null;
   }
   if (hasReportedSeat(db, userId, partnerSeatId) || !canUseRooms(db, userId)) {
     return null;

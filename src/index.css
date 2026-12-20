@@ -3153,3 +3153,58 @@
 .room-composer .form-error {
   margin-top: 0.5rem;
 }
+
+/* --- small screens: the logo keeps its row; the signed-in links get their own ---
+   Signed in, the nav holds four items that don't fit beside the logo under
+   ~640px, and used to slide over "TwoTable". */
+
+.wall-brand {
+  flex-shrink: 0;
+}
+
+@media (max-width: 639px) {
+  .wall-header:has(.header-invites) {
+    height: auto;
+  }
+
+  .wall-header:has(.header-invites) .wall-header-inner {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+    padding-top: 0.625rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .wall-header:has(.header-invites) .wall-nav {
+    order: 2;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding-bottom: 0.25rem;
+  }
+
+  /* The Invites button now sits on the left; open its pop-up under the whole header instead. */
+  .wall-header:has(.header-invites) .header-invites {
+    position: static;
+  }
+
+  .wall-header:has(.header-invites) .invites-popover {
+    top: 100%;
+    right: 1rem;
+    left: 1rem;
+    width: auto;
+  }
+}
+
+/* Mid widths: the tagline and the member's name only appear once the full nav fits beside them. */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .wall-header:has(.header-invites) .wall-tagline {
+    display: none;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 899px) {
+  .wall-header:has(.header-invites) .wall-user {
+    display: none;
+  }
+}

@@ -3,7 +3,7 @@
 After a table reveals, the two people may move to a private room and keep talking. Nobody is ever sent there. Each person chooses in a pop-up, the room opens only if both say yes, and either can leave at any moment. Builds on spec 006 (Table for two). No AI anywhere: same human-writing rules as the wall and the table.
 
 ## Principles
-- **Opt-in only.** Never move anyone into a room automatically, whatever the compatibility score.
+- **Opt-in only.** Never move anyone into a room automatically. A high score (80%+) only makes the offer appear; both people still choose.
 - **Private choice.** Nobody learns that the other person said no. A "no" and "didn't answer in time" look the same.
 - **Leave any time.** One tap leaves, from anywhere in the room, with no reason asked.
 - **Same anonymity as the table.** The partner is still only a country flag. Never a name, id or handle.
@@ -11,6 +11,7 @@ After a table reveals, the two people may move to a private room and keep talkin
 ## Invitation (pop-up)
 - Shown once per table, as a modal dialog over the revealed table, only when:
   - the table is revealed (both submitted, not expired),
+  - the final compatibility meter is at least 80% (`ROOM_MIN_COMPATIBILITY`; the meter moves in steps of 10). Below that, the reveal shows "A private room is offered when two answers reach 80% compatibility." and no room can be opened, even by calling the API,
   - neither person has reported the other at this table,
   - neither person is table-blocked (spec 006 report rule) or has blocked the other (see Leaving).
 - Copy (draft): "Keep talking with 🇯🇵? You can open a private room together. They only find out if you both say yes. You can leave whenever you like."

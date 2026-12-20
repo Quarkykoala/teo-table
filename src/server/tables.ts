@@ -320,7 +320,6 @@ export function joinTable(
            JOIN users u ON u.id = q.user_id
           WHERE q.user_id <> ?
             AND u.country IS NOT NULL
-            AND u.country <> ?
             AND u.banned_at IS NULL
             AND NOT EXISTS (
               SELECT 1 FROM pair_blocks b
@@ -337,7 +336,7 @@ export function joinTable(
           ORDER BY q.joined_at ASC, q.user_id ASC
           LIMIT 20`,
       )
-      .all(userId, country, userId, userId, now) as unknown as Array<{ userId: string; country: string }>;
+      .all(userId, userId, userId, now) as unknown as Array<{ userId: string; country: string }>;
 
     const candidate = candidates.find((row) => !isTableBlocked(db, row.userId));
     if (candidate) {

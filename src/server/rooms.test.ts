@@ -11,6 +11,7 @@ import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
 import {
   containsContactDetails,
   ROOM_INVITE_TTL_MS,
+  ROOM_MIN_COMPATIBILITY,
   ROOM_MESSAGE_INTERVAL_MS,
   ROOM_MESSAGE_RETENTION_MS,
   ROOM_TTL_MS,
@@ -115,13 +116,16 @@ async function seat(ctx: Ctx, a: Client, b: Client): Promise<TableView> {
   return joined.body.table;
 }
 
-/** Seats two members and reveals their table. */
-async function reveal(ctx: Ctx, a: Client, b: Client): Promise<TableView> {
+const CLOSE_A = 'Morning walks by the sea with tea';
+const CLOSE_B = 'Morning walks by the sea with my tea';
+
+/** Seats two members and reveals their table. Default answers are close enough (100%) for a room. */
+async function reveal(ctx: Ctx, a: Client, b: Client, answers: [string, string] = [CLOSE_A, CLOSE_B]): Promise<TableView> {
   const table = await seat(ctx, a, b);
   ctx.advance(1_000);
-  assert.equal((await a.post(`/api/tables/${table.id}/answer`, payload('A quiet morning walk by the sea'))).status, 200);
+  assert.equal((await a.post(`/api/tables/${table.id}/answer`, payload(answers[0]))).status, 200);
   ctx.advance(1_000);
-  const done = await b.post<{ table: TableView }>(`/api/tables/${table.id}/answer`, payload('Morning tea while the city sleeps'));
+  const done = await b.post<{ table: TableView }>(`/api/tables/${table.id}/answer`, payload(answers[1]));
   assert.equal(done.status, 200);
   assert.equal(done.body.table.revealed, true);
   return done.body.table;
@@ -160,8 +164,8 @@ test('the room offer appears only after the reveal and opens only when both say 
     assert.equal((await decide(a, table.id, 'yes')).status, 409);
 
     ctx.advance(1_000);
-    await a.post(`/api/tables/${table.id}/answer`, payload('A quiet morning walk by the sea'));
-    await b.post(`/api/tables/${table.id}/answer`, payload('Morning tea while the city sleeps'));
+    await a.post(`/api/tables/${table.id}/answer`, payload(CLOSE_A));
+    await b.post(`/api/tables/${table.id}/answer`, payload(CLOSE_B));
 
     assert.equal((await tableInvite(a))?.state, 'open');
     assert.equal((await tableInvite(b))?.state, 'open');
@@ -186,6 +190,29 @@ test('the room offer appears only after the reveal and opens only when both say 
     assert.equal((await tableInvite(a))?.state, 'opened');
     // Saying yes again is harmless.
     assert.equal((await decide(a, table.id, 'yes')).body.invite?.state, 'opened');
+  });
+});
+
+test('no room is suggested below 80% compatibility, and it cannot be forced', async () => {
+  await withServer(async (ctx) => {
+    const a = await createMember(ctx, 'Asha', 'IN');
+    const b = await createMember(ctx, 'Ben', 'GB');
+    const table = await reveal(ctx, a, b, ['A quiet morning walk by the sea', 'Morning tea while the city sleeps']);
+    assert.ok(table.meter !== null && table.meter < ROOM_MIN_COMPATIBILITY);
+    assert.equal(table.roomInvite, null);
+    assert.equal(await tableInvite(a), null);
+    assert.equal((await decide(a, table.id, 'yes')).status, 403);
+    assert.equal((await decide(b, table.id, 'yes')).status, 403);
+    const count = ctx.db.prepare('SELECT COUNT(*) AS n FROM rooms').get() as { n: number };
+    assert.equal(Number(count.n), 0);
+  });
+
+  await withServer(async (ctx) => {
+    const a = await createMember(ctx, 'Asha', 'IN');
+    const b = await createMember(ctx, 'Ben', 'GB');
+    const table = await reveal(ctx, a, b);
+    assert.ok(table.meter !== null && table.meter >= ROOM_MIN_COMPATIBILITY);
+    assert.equal(table.roomInvite?.state, 'open');
   });
 });
 
