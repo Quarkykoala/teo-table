@@ -36,6 +36,10 @@ with **passkey** sign-in. Post under your name or anonymously.
   2 minutes. Set `localStorage['tt-voice-debug'] = '1'` or append `?voicedebug` to show a
   diagnostics line under the button.
 - **Listen.** Reads a prompt and its answers aloud using the browser's own voices.
+- **Country suggestion.** Table for two pre-fills the country picker from the visitor's IP
+  address, looked up on our own server against a bundled dataset. The IP is not sent anywhere,
+  stored or logged, and the member confirms or changes the country before it is saved. Private
+  addresses and VPNs may give no guess or the wrong one.
 - **Reports.** An item reported by 3 different people is hidden from everyone except its author.
 - **My posts** (`#/me`) lists your own prompts and answers, including anonymous ones.
 
@@ -196,3 +200,10 @@ JSON under `/api`:
 | POST | `/api/prompts/:id/answers` | Same body as a prompt |
 | POST | `/api/reports` | `{ itemType: 'prompt' \| 'answer', itemId }` |
 | GET | `/api/me/posts` | Your own prompts and answers |
+
+## Data credits
+
+IP-to-country data for the country suggestion comes from
+[ip-location-db](https://github.com/sapics/ip-location-db) (`geo-whois-asn-country`, CC0),
+which includes statistics from the [Number Resource Organization (nro.net)](https://www.nro.net/)
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

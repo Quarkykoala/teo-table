@@ -609,6 +609,29 @@ test('with the real posting limits, a minute of typing keeps the meter live and 
   );
 });
 
+test('the country guess is members-only, comes from the request IP, and saves nothing', async () => {
+  const seen: Array<string | undefined | null> = [];
+  await withServer(
+    async (ctx) => {
+      const anonymous = new Client(ctx.baseUrl);
+      assert.equal((await anonymous.get('/api/me/country-guess')).status, 401);
+
+      const member = await createMember(ctx, 'Nomad');
+      const guess = await member.get<{ country: string | null }>('/api/me/country-guess');
+      assert.equal(guess.status, 200);
+      assert.equal(guess.body.country, 'IN');
+      assert.ok(seen.length > 0 && typeof seen[0] === 'string' && seen[0].length > 0);
+      assert.equal((await member.get<{ country: string | null }>('/api/me')).body.country ?? null, null);
+    },
+    {
+      countryForIp: (ip) => {
+        seen.push(ip);
+        return 'IN';
+      },
+    },
+  );
+});
+
 test('draft meter is null under 20 characters and rounded to tens', async () => {
   await withServer(async (ctx) => {
     const ada = await createMember(ctx, 'Ada', 'US');

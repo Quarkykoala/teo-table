@@ -68,6 +68,7 @@ import {
   postRoomMessage,
   reportRoomPartner,
 } from './rooms.ts';
+import { createIpCountryLookup, type IpCountryLookup } from './ipCountry.ts';
 import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.ts';
 import {
   isPlainObject,
@@ -153,6 +154,11 @@ export interface CreateAppOptions {
   indexHtml?: (req: Request) => string | Promise<string>;
   /** Absolute path to the 1200x630 PNG social card served at /og-invite.png. */
   ogImagePath?: string;
+  /**
+   * IP → ISO country, used only to pre-fill the Table for two country picker.
+   * Defaults to the on-server dataset; tests inject a stub. Never stored or logged.
+   */
+  countryForIp?: IpCountryLookup;
 }
 
 /** Writes from one network per minute. Generous, because families and offices share an IP. */
@@ -280,6 +286,7 @@ function wwwAliasFor(rp: RelyingParty | null): string | null {
 }
 
 export function createApp(options: CreateAppOptions): express.Express {
+  const countryForIp = options.countryForIp ?? createIpCountryLookup();
   const {
     db,
     now = Date.now,
@@ -1410,6 +1417,11 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     res.json(result);
+  });
+
+  // A suggestion for the country picker, from the request's IP. Nothing is saved until the member confirms.
+  app.get('/api/me/country-guess', requireMember, (req: Request, res: Response) => {
+    res.json({ country: countryForIp(req.ip ?? req.socket.remoteAddress) });
   });
 
   app.get('/api/me/posts', requireMember, (_req: Request, res: Response) => {

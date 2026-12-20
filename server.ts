@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureStartupInvites, parseInviteCount, startSessionPurgeSchedule } from './src/server/accounts.ts';
 import { createApp } from './src/server/app.ts';
+import { createIpCountryLookup } from './src/server/ipCountry.ts';
 import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
 import { renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
@@ -129,8 +130,10 @@ async function startServer(): Promise<void> {
     });
   }
 
+  const countryForIp = createIpCountryLookup();
   const app = createApp({
     db,
+    countryForIp,
     production: !IS_DEV,
     publicOrigin: process.env.PUBLIC_APP_ORIGIN,
     ogImagePath: IS_DEV ? path.resolve(__dirname, 'public', 'og-invite.png') : path.join(distPath, 'og-invite.png'),
@@ -198,6 +201,8 @@ async function startServer(): Promise<void> {
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`TwoTable listening on http://localhost:${PORT} (${IS_DEV ? 'development' : 'production'})`);
+    // Load the IP-to-country data (~1 s) now, so the first country picker doesn't wait for it.
+    setTimeout(() => countryForIp('8.8.8.8'), 2_000).unref();
   });
 
   const shutdownHandler = createShutdownHandler({ server, db });

@@ -3208,3 +3208,8 @@
     display: none;
   }
 }
+
+.country-guess-note {
+  margin: 0.5rem 0 0;
+  font-size: 13px;
+}

@@ -216,6 +216,11 @@ export function updateDisplayName(displayName: string): Promise<WallUser> {
   return updateMe({ displayName });
 }
 
+/** The server's guess at the member's country from their connection, to pre-fill the picker. */
+export function getCountryGuess(): Promise<{ country: string | null }> {
+  return request<{ country: string | null }>('/api/me/country-guess');
+}
+
 /** Picks the ISO 3166-1 alpha-2 country for Table for two; null clears it. */
 export function updateCountry(country: string | null): Promise<WallUser> {
   return updateMe({ country });

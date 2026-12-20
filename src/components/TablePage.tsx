@@ -6,6 +6,7 @@ import type { FormEvent, ReactNode } from 'react';
 import {
   decideRoom,
   errorMessage,
+  getCountryGuess,
   getCurrentRoom,
   getCurrentTable,
   isUnauthorizedError,
@@ -384,6 +385,8 @@ export function TablePage({
   const [reportNotice, setReportNotice] = useState<string | null>(null);
 
   const [countryChoice, setCountryChoice] = useState('');
+  const [guessedCountry, setGuessedCountry] = useState<string | null>(null);
+  const guessRequestedRef = useRef(false);
   const [savingCountry, setSavingCountry] = useState(false);
   const [countryError, setCountryError] = useState<string | null>(null);
   const [countryNeedsReauth, setCountryNeedsReauth] = useState(false);
@@ -414,6 +417,26 @@ export function TablePage({
   }, [waiting]);
 
   const myCountry = me?.country ?? null;
+
+  // Pre-fill the picker from the connection's country. The member still confirms it with Continue.
+  useEffect(() => {
+    if (!signedIn || myCountry || guessRequestedRef.current) {
+      return;
+    }
+    guessRequestedRef.current = true;
+    void getCountryGuess()
+      .then((guess) => {
+        const code = guess?.country ?? null;
+        if (!mountedRef.current || !code || !countries.some((option) => option.code === code)) {
+          return;
+        }
+        setGuessedCountry(code);
+        setCountryChoice((current) => current || code);
+      })
+      .catch(() => {
+        // No guess: the member just picks from the list.
+      });
+  }, [signedIn, myCountry, countries]);
 
   const loadCurrent = useCallback(async (showLoading: boolean): Promise<void> => {
     if (showLoading) {
@@ -816,6 +839,7 @@ export function TablePage({
             id="table-country-select"
             className="wall-input table-country-select"
             value={countryChoice}
+            aria-describedby={guessedCountry && countryChoice === guessedCountry ? 'table-country-guess' : undefined}
             onChange={(event) => {
               setCountryChoice(event.target.value);
               if (countryError) {
@@ -831,6 +855,11 @@ export function TablePage({
               </option>
             ))}
           </select>
+          {guessedCountry && countryChoice === guessedCountry ? (
+            <p className="help-text country-guess-note" id="table-country-guess">
+              Suggested from your internet connection. If you use a VPN, check it’s right.
+            </p>
+          ) : null}
           {countryError ? (
             <p className="form-error" role="alert">
               {countryError}
