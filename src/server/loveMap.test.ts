@@ -12,7 +12,8 @@ import { DROP_GRACE_MS, DROP_TABLE_TTL_MS, runDueDrops } from './drop.ts';
 import { nextDropAt, parseDropSchedule } from './dropSchedule.ts';
 import { extractNodes } from '../lovemap/nodeExtractor.ts';
 import { linkNodes, placeMemory } from '../lovemap/layout.ts';
-import { repairSavedMaps } from './loveMap.ts';
+import { addWallToSavedMaps, repairSavedMaps } from './loveMap.ts';
+import { postNodes } from '../lovemap/nodeExtractor.ts';
 import { GROW_EVERY_MS, MAX_MAP_NODES } from '../lovemap/questions.ts';
 import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
 import { runRetention } from './retention.ts';
@@ -236,6 +237,73 @@ test('a map saved with broken quotes is made whole once, from the sentences behi
     ]);
     ctx.db.prepare("UPDATE love_nodes SET quote = 'Freedom are not' WHERE quote LIKE 'Responsibilities%'").run();
     assert.equal(repairSavedMaps(ctx.db), 0, 'only once');
+  });
+});
+
+test('a wall post gives whole sentences, and empty replies give nothing', () => {
+  const quotes = (text: string, kind: 'answer' | 'prompt' = 'answer') => postNodes(text, kind).map((node) => node.quote);
+  assert.deepEqual(quotes('Definitely a dog person, because who loves you that much. Other than your mom.'), ['Definitely a dog person']);
+  assert.deepEqual(quotes('A random stranger just hugged me when I was at my lowest'), ['A random stranger just hugged me when I was at my lowest']);
+  assert.deepEqual(quotes('Varan Bhaat 🙂'), ['Varan Bhaat']);
+  assert.deepEqual(quotes('Are you a cat person or a dog person? And why?', 'prompt'), ['Are you a cat person or a dog person?']);
+  for (const empty of ['Yes', 'Haha same here honestly.', 'Yes I agree with this so much.', 'Write to joe@example.com or 9876543210']) {
+    assert.deepEqual(quotes(empty), [], empty);
+  }
+});
+
+test('named questions and answers on the wall join the map, before and after it is made', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const b = await ctx.member('Ben');
+    const post = async (member: Member, path: string, text: string, anonymous = false) => {
+      const reply = await member.call('POST', path, { ...typed(text), anonymous });
+      assert.equal(reply.status, 201, JSON.stringify(reply.body));
+      return reply.body.prompt ?? reply.body.answer;
+    };
+    const seen = async () => (await a.call('GET', '/api/love-map')).body.map.nodes;
+    const has = async (quote: string) => (await seen()).find((node: any) => node.quote === quote);
+
+    const theirs = await post(b, '/api/prompts', 'Which lighthouse would you live in?');
+    await post(a, `/api/prompts/${theirs.id}/answers`, 'Definitely a dog person, because who loves you that much.');
+    await map(a);
+    assert.equal((await has('Definitely a dog person')).fromWall, 'answer', 'posted before the map');
+    const daily = (await a.call('GET', '/api/love-map')).body.map.growth.opensAt;
+
+    const mine = await post(a, '/api/prompts', 'Do you believe in soulmates?');
+    assert.equal((await has('Do you believe in soulmates?')).fromWall, 'prompt');
+    await post(a, `/api/prompts/${theirs.id}/answers`, 'I secretly collect umbrellas', true);
+    await post(a, '/api/prompts', 'Who else secretly collects umbrellas?', true);
+    const all = JSON.stringify(await seen());
+    assert.ok(!all.includes('umbrellas'), 'anonymous posts stay off');
+    assert.ok(!all.includes('lighthouse'), 'so do other people’s questions');
+    assert.equal((await a.call('GET', '/api/love-map')).body.map.growth.opensAt, daily, 'the daily question is still there');
+
+    const dog = await has('Definitely a dog person');
+    assert.equal((await a.call('DELETE', `/api/love-map/nodes/${dog.id}`)).status, 200);
+    await a.call('DELETE', `/api/prompts/${mine.id}`);
+    assert.equal(await has('Do you believe in soulmates?'), undefined, 'goes with the post');
+    await map(a);
+    assert.equal(await has('Definitely a dog person'), undefined, 'taken off for good');
+  });
+});
+
+test('maps made earlier get what was already on the wall, once; rooms and tables never', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    await map(a);
+    const add = ctx.db.prepare('INSERT INTO prompts (user_id, text, anonymous, created_at) VALUES (?, ?, ?, ?)');
+    add.run(a.id, 'Magnets as energy and propulsion systems', 0, 5);
+    add.run(a.id, 'My anonymous umbrellas', 1, 6);
+    ctx.db.prepare("INSERT INTO tables (id, prompt, created_at, expires_at) VALUES ('t', 'p', 1, 2)").run();
+    ctx.db.prepare("INSERT INTO table_seats (table_id, user_id, country, answer_body) VALUES ('t', ?, 'IN', 'SECRET umbrellas')").run(a.id);
+    ctx.db.prepare("INSERT INTO rooms (id, table_id, opened_at, expires_at) VALUES ('r', 't', 1, 2)").run();
+    ctx.db.prepare("INSERT INTO room_messages (room_id, user_id, body, created_at) VALUES ('r', ?, 'SECRET umbrellas', 1)").run(a.id);
+    assert.equal(addWallToSavedMaps(ctx.db), 1);
+    assert.equal(addWallToSavedMaps(ctx.db), 0, 'only once');
+    const { nodes } = (await a.call('GET', '/api/love-map')).body.map;
+    const magnets = nodes.find((node: any) => node.quote === 'Magnets as energy and propulsion systems');
+    assert.equal(magnets.addedAt, 5);
+    assert.ok(!JSON.stringify(nodes).includes('umbrellas'));
   });
 });
 

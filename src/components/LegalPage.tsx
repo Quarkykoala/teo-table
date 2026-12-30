@@ -79,9 +79,11 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
           server and not saved. We store only the country you confirm. Your partner sees it as a flag.
         </li>
         <li>
-          <strong>Your Identity Map, if you make one:</strong> short quotes from your answers, the sentence around each one,
+          <strong>Your Identity Map, if you make one:</strong> short quotes from your answers and from what you
+          post on the wall under your name, the sentence around each one,
           when you added it, how often it has come up, which questions you answered, and a hidden topic label we match on.
-          We don’t keep your full answers. What you choose to put on a map can say
+          We don’t keep your full answers to map questions. Anonymous posts, table answers and room messages never go on
+          a map. What you choose to put on a map can say
           personal things about you, so leave out anything you wouldn’t want a stranger to read.
         </li>
         {operator?.mapReading ? <li>
@@ -111,7 +113,8 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
       <p>
         If you save a seat, a program pairs you with whoever shares the rarest things on your map. The pairing is a word
         list and arithmetic, not AI. That person sees your country, up to three quotes you have in common and one thing only you
-        said. They don’t see your name or the rest of your map. You don’t have to talk to them, and you can take things
+        said. They don’t see your name or the rest of your map, but words you also posted on the wall can be found there,
+        next to your name. You don’t have to talk to them, and you can take things
         off your map or delete it at any time.
       </p>
       <p>

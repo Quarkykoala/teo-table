@@ -28,6 +28,15 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - A pause button (“Hold still”) stops all motion. Reduced-motion settings start it that way. Nothing animates off screen.
 - Only the owner sees it. Changes caused by other people were left for later.
 
+## Growing from the wall
+Decided 2026-12-31: a map is made of everything a member writes or says outside private chats. This uses the word list alone, for every member with a map; no AI and nothing leaves the server.
+
+- **Goes on the map:** answers and questions posted on the wall under the member's name, at once, and everything they posted before they made the map. **Never:** rooms, table answers, drop questions, anonymous posts, or posts hidden by reports.
+- `postNodes` takes whole sentences, or a whole clause of a long one, at most 3 per post. It never clips. Empty replies ("same here") add nothing. The map shortens long ones; tapping shows all of it.
+- It does not use up the daily question. The same thing said again counts as coming up again. Two different things about a broad topic ("films") stay two things.
+- Deleting the post takes its things off the map. Taking a thing off the map marks its post (`off_map`), so starting over does not bring it back.
+- `addWallToSavedMaps` runs once at startup for maps made before this (`user_version` 2).
+
 ## Learning from what someone writes
 “No AI” on TwoTable means people don't post AI-written words. The app may use AI, but it never writes in anyone's name.
 
@@ -59,7 +68,7 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - A visitor answers the same questions, without an account. Nothing they say is stored. They see the shared quotes, one thing only the owner said, and a 0–100 score.
 
 ## Data
-- `love_maps` (`asked`: questions answered, oldest first), `love_nodes` (`created_at`, `mentions`, `wall_answer_id`), `love_links`, `drop_seats`; `tables.kind` (`two` or `drop`), `table_seats.overlap_json` (what that person was shown).
+- `love_maps` (`asked`: questions answered, oldest first), `love_nodes` (`created_at`, `mentions`, `wall_answer_id`, `wall_prompt_id`), `love_links`, `drop_seats`; `tables.kind` (`two` or `drop`), `table_seats.overlap_json` (what that person was shown).
 - A drop table is a `tables` row, so rooms, reports, blocks, the 30-day and 180-day retention, export and deletion work as they already did.
 - Deleting an account removes the map, seat and link at once, and clears its quotes from partners' tables unless the table was reported.
 

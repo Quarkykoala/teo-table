@@ -10,7 +10,7 @@ import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
 import { renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
 import { startDropSchedule } from './src/server/drop.ts';
-import { repairSavedMaps } from './src/server/loveMap.ts';
+import { addWallToSavedMaps, repairSavedMaps } from './src/server/loveMap.ts';
 import { createMapReaderFromEnv } from './src/server/mapReader.ts';
 import { parseDropSchedule } from './src/server/dropSchedule.ts';
 import { startRetentionSchedule } from './src/server/retention.ts';
@@ -48,6 +48,10 @@ async function startServer(): Promise<void> {
   const repairedMaps = repairSavedMaps(db);
   if (repairedMaps > 0) {
     console.log(`Made the quotes whole on ${repairedMaps} Identity Map(s) saved before they were kept whole.`);
+  }
+  const grownMaps = addWallToSavedMaps(db);
+  if (grownMaps > 0) {
+    console.log(`Added earlier wall posts to ${grownMaps} Identity Map(s).`);
   }
   const encryptedCount = encryptPlainWaitlistEntries(db, process.env.WAITLIST_ENCRYPTION_KEY);
   if (encryptedCount > 0) {

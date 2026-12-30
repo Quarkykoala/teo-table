@@ -154,7 +154,7 @@ function MyMap({ map, act, busy, error, note, onRemake }: MyMapProps) {
           <>
             <p className="map-detail-said">{node.said ?? node.quote}</p>
             <p className="meta">
-              {[node.addedAt === null ? null : addedOn(node.addedAt), node.fromWall ? 'From your answer on the wall' : null, node.mentions > 1 ? `Come up ${node.mentions} times` : null]
+              {[node.addedAt === null ? null : addedOn(node.addedAt), node.fromWall === 'answer' ? 'From your answer on the wall' : node.fromWall === 'prompt' ? 'From a question you asked on the wall' : null, node.mentions > 1 ? `Come up ${node.mentions} times` : null]
                 .filter(Boolean)
                 .join('. ')}
             </p>
@@ -323,8 +323,8 @@ export default function LoveMapPage(props: LoveMapPageProps) {
         <h1 className="page-title">{map ? 'Draw it again' : 'Make your Identity Map'}</h1>
         <p className="page-subtitle">
           {map
-            ? 'Your current map stays until you finish this one. Then this one replaces it, with everything you have added since.'
-            : 'Three questions. Speak or type, and your own words become the map. We keep the short quotes, not your full answers.'}
+            ? 'Your current map stays until you finish this one. Then this one replaces it, daily answers included. What you posted on the wall under your name joins the new one.'
+            : 'Three questions. Speak or type, and your own words become the map. We keep the short quotes, not your full answers. What you post on the wall under your name joins in too.'}
         </p>
         {me?.needsAgreement ? (
           <p className="help-text">Tick the two boxes above first.</p>
