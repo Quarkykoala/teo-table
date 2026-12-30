@@ -1,7 +1,7 @@
 /**
  * "Speak" button under a text box: transcribes on-device with TinyASR and hands
  * back the raw text while the person talks, plus how long they have talked.
- * Nothing is uploaded.
+ * Nothing is uploaded. Permission goes through MicPopup, because phones make a refused microphone hard to find.
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -25,6 +25,7 @@ import {
   subscribeModelStatus,
   type TranscriptionSession,
 } from '../dictation/dictation';
+import { MicPopup, type MicPopupView } from './MicPopup';
 
 interface MicButtonProps {
   disabled?: boolean;
@@ -45,13 +46,27 @@ function formatElapsed(ms: number): string {
 
 function micErrorMessage(error: unknown): string {
   const name = error instanceof DOMException ? error.name : '';
-  if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Microphone access is blocked. Allow it in your browser to speak your answer.';
-  }
   if (name === 'NotFoundError') {
     return 'No microphone found.';
   }
+  if (name === 'NotReadableError' || name === 'AbortError') {
+    return 'Something else is using the microphone, maybe a call. End it and try again.';
+  }
   return 'Could not use the microphone. Try again, or type instead.';
+}
+
+const isRefusal = (error: unknown): boolean =>
+  error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError');
+
+/** Said yes since this page loaded. Safari can keep answering "prompt" even then. */
+let allowedThisVisit = false;
+
+async function queryMicPermission(): Promise<PermissionStatus | null> {
+  try {
+    return await navigator.permissions.query({ name: 'microphone' as PermissionName });
+  } catch {
+    return null; // Older browsers can't say.
+  }
 }
 
 function isVoiceDebugEnabled(): boolean {
@@ -68,6 +83,8 @@ export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButto
   const [phase, setPhase] = useState<Phase>('idle');
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [popup, setPopup] = useState<MicPopupView | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const model = useSyncExternalStore(subscribeModelStatus, getModelStatus, getModelStatus);
   const debug = useSyncExternalStore(subscribeDebugInfo, getDebugInfo, getDebugInfo);
 
@@ -103,9 +120,36 @@ export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButto
     };
   }, []);
 
-  if (!isDictationSupported()) {
-    return null;
-  }
+  // Known before the tap, because Safari only opens the microphone straight from one, with no waiting in between.
+  const permissionRef = useRef<PermissionStatus | null>(null);
+  useEffect(() => {
+    let gone = false;
+    void queryMicPermission().then((status) => {
+      if (!gone) permissionRef.current = status;
+    });
+    return () => {
+      gone = true;
+    };
+  }, []);
+
+  /** Someone who chose to type while the browser was still asking must not end up recorded. */
+  const cancelledRef = useRef(false);
+  const closePopup = (): void => {
+    cancelledRef.current = true;
+    setPopup(null);
+  };
+
+  const handleSpeak = (): void => {
+    if (startingRef.current) return;
+    setError(null);
+    if (!isDictationSupported()) {
+      setPopup('unsupported');
+    } else if (allowedThisVisit || permissionRef.current?.state === 'granted') {
+      void start();
+    } else {
+      setPopup(permissionRef.current?.state === 'denied' ? 'blocked' : 'ask');
+    }
+  };
 
   const startElapsedTimer = (): void => {
     startedAtRef.current = Date.now();
@@ -160,6 +204,8 @@ export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButto
   const start = async (): Promise<void> => {
     if (startingRef.current || phase !== 'idle') return;
     startingRef.current = true;
+    cancelledRef.current = false;
+    setWaiting(true);
     setError(null);
 
     try {
@@ -174,6 +220,7 @@ export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButto
         });
       } catch (err) {
         recordDebugError(err);
+        setPopup(null);
         setError(dictationErrorMessage(err, getCrashCount()));
         return;
       }
@@ -187,6 +234,15 @@ export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButto
       } catch (err) {
         session.cancel();
         if (unmountedRef.current) return;
+        if (isRefusal(err)) {
+          allowedThisVisit = false;
+          const state = (await queryMicPermission())?.state;
+          // "prompt" after a refusal means the question was closed, not answered. Twice in a row means the browser
+          // is refusing without asking, which Safari does after a "Don't Allow".
+          if (!unmountedRef.current && !cancelledRef.current) setPopup(state === 'prompt' && popup !== 'closed' ? 'closed' : 'blocked');
+          return;
+        }
+        setPopup(null);
         if (err instanceof DictationError) {
           recordDebugError(err);
           setError(dictationErrorMessage(err, getCrashCount()));
@@ -196,11 +252,13 @@ export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButto
         return;
       }
 
-      if (unmountedRef.current) {
+      allowedThisVisit = true;
+      if (unmountedRef.current || cancelledRef.current) {
         await capture.stop();
         session.cancel();
         return;
       }
+      setPopup(null);
 
       setDebugSampleRate(capture.sampleRate);
       captureRef.current = capture;
@@ -208,6 +266,7 @@ export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButto
       startElapsedTimer();
     } finally {
       startingRef.current = false;
+      setWaiting(false);
     }
   };
 
@@ -246,7 +305,7 @@ export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButto
       <button
         type="button"
         className={`mic-button${phase === 'recording' ? ' is-recording' : ''}`}
-        onClick={() => (phase === 'recording' ? void stop() : void start())}
+        onClick={() => (phase === 'recording' ? void stop() : handleSpeak())}
         disabled={disabled || phase === 'transcribing'}
         aria-pressed={phase === 'recording'}
         aria-label={phase === 'recording' ? 'Stop dictating' : 'Speak instead of typing'}
@@ -281,6 +340,7 @@ export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButto
           Reset and try again
         </button>
       ) : null}
+      {popup ? <MicPopup view={popup} waiting={waiting} onAllow={() => void start()} onClose={closePopup} /> : null}
     </span>
   );
 }
