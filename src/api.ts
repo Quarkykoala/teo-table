@@ -550,15 +550,18 @@ export function reportRoom(roomId: string): Promise<{ reported: boolean }> {
   });
 }
 
-// ---------- the Love Map and the nightly drop (spec 009) ----------
+// ---------- the Identity Map and the nightly drop (spec 009) ----------
 
 type MapReply = Promise<{ map: LoveMapView | null }>;
 
 const send = <T,>(path: string, method: 'POST' | 'DELETE', body: unknown = {}): Promise<T> =>
   request<T>(path, { method, body: JSON.stringify(body) });
 
-export const getLoveMap = (): MapReply => request('/api/love-map');
-export const saveLoveMap = (answers: MapAnswerInput[]): MapReply => send('/api/love-map', 'POST', { answers });
+export const getLoveMap = (): Promise<{ map: LoveMapView | null; canRead: boolean }> => request('/api/love-map');
+/** `reading` is only sent with a first map; making it again keeps the member's choice. */
+export const saveLoveMap = (answers: MapAnswerInput[], reading?: boolean): MapReply =>
+  send('/api/love-map', 'POST', { answers, reading });
+export const setMapReading = (on: boolean): MapReply => send('/api/love-map/reading', 'POST', { on });
 export const growLoveMap = (answer: MapAnswerInput): Promise<GrowResult> => send('/api/love-map/grow', 'POST', answer);
 export const deleteLoveMap = (): MapReply => send('/api/love-map', 'DELETE');
 export const removeLoveNode = (id: number): MapReply => send(`/api/love-map/nodes/${id}`, 'DELETE');

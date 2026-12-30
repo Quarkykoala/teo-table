@@ -91,7 +91,7 @@ export function Header({
                 aria-current={route === 'map' ? 'page' : undefined}
                 onClick={handleClick(onNavigateMap)}
               >
-                Love Map
+                <span className="nav-mid">Identity </span>Map
               </a>
               <a
                 className={onMe ? 'wall-nav-link is-active' : 'wall-nav-link'}

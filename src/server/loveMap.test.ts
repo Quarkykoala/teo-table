@@ -1,4 +1,4 @@
-/** The Love Map and the nightly drop (spec 009), through the real HTTP routes. */
+/** The Identity Map and the nightly drop (spec 009), through the real HTTP routes. */
 
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -10,6 +10,7 @@ import { createApp } from './app.ts';
 import { createDatabase } from './db.ts';
 import { DROP_GRACE_MS, DROP_TABLE_TTL_MS, runDueDrops } from './drop.ts';
 import { nextDropAt, parseDropSchedule } from './dropSchedule.ts';
+import { extractNodes } from '../lovemap/nodeExtractor.ts';
 import { linkNodes, placeMemory } from '../lovemap/layout.ts';
 import { GROW_EVERY_MS, MAX_MAP_NODES } from '../lovemap/questions.ts';
 import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
@@ -141,7 +142,7 @@ test('a map holds only the member’s own words, and keeps the hidden concept of
     assert.ok(saved.nodes.length >= 3);
     for (const node of saved.nodes) {
       assert.ok(spoken.includes(node.quote.toLowerCase()), node.quote);
-      assert.deepEqual(Object.keys(node).sort(), ['addedAt', 'category', 'id', 'mentions', 'others', 'quote', 'rarity', 'said']);
+      assert.deepEqual(Object.keys(node).sort(), ['addedAt', 'category', 'fromWall', 'id', 'mentions', 'others', 'quote', 'rarity', 'said']);
     }
     assert.equal((await a.call('DELETE', `/api/love-map/nodes/${saved.nodes[0].id}`)).body.map.nodes.length, saved.nodes.length - 1);
     const b = await ctx.member('Ben');
@@ -209,6 +210,16 @@ test('everything on a map is connected, and a big map keeps its lights apart', (
       for (const b of placed.slice(i + 1)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 26, `${size}: ${a.node.id} and ${b.node.id}`);
     });
   }
+});
+
+test('quotes read as whole thoughts, not leftovers', () => {
+  const quotes = (text: string): string[] => extractNodes([{ text, defaultCategory: 'Values' }]).map((node) => node.quote);
+  assert.deepEqual(quotes('Responsibilities and Freedom are not mutually exclusive, you can still be responsible and be free.'), [
+    'Responsibilities and Freedom are not mutually exclusive',
+  ]);
+  assert.deepEqual(quotes('I would do Yoga and Tantra. Apart from that nothing much.'), ['I would do Yoga and Tantra']);
+  assert.ok(quotes('People should always return the shopping cart because it shows who you are.').some((quote) => quote.endsWith('always return the shopping cart')));
+  assert.ok(quotes('Money is not the most important thing in life.').includes('Money is not the most important thing in life'));
 });
 
 test('pasted, thin and signed-out answers are refused', async () => {
@@ -421,7 +432,7 @@ test('export includes the map, and deleting the account removes every trace of i
     await a.call('POST', '/api/drop/seat');
     const { deleteAccount, exportAccount } = await import('./accountData.ts');
     const exported = JSON.parse(JSON.stringify(exportAccount(ctx.db, a.id, ctx.now(), {})));
-    assert.ok(exported.loveMap.things.length >= 3);
+    assert.ok(exported.identityMap.things.length >= 3);
     assert.equal(exported.tables[0].kind, 'nightly drop');
     deleteAccount(ctx.db, a.id, ctx.now());
     for (const table of ['love_maps', 'love_nodes', 'drop_seats']) {

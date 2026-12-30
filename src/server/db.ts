@@ -205,7 +205,7 @@ CREATE TABLE IF NOT EXISTS pair_blocks (
   PRIMARY KEY (blocker_id, blocked_id)
 );
 
--- The Love Map (spec 009): short verbatim quotes, plus the hidden concept each one matches on.
+-- The Identity Map (spec 009): short verbatim quotes, plus the hidden concept each one matches on.
 CREATE TABLE IF NOT EXISTS love_maps (
   user_id TEXT PRIMARY KEY,
   share_token TEXT UNIQUE,
@@ -225,6 +225,13 @@ CREATE TABLE IF NOT EXISTS love_nodes (
   said TEXT,
   UNIQUE(user_id, concept),
   FOREIGN KEY (user_id) REFERENCES love_maps(user_id)
+);
+
+-- What the map reader found to belong together. A link goes when either end does.
+CREATE TABLE IF NOT EXISTS love_links (
+  earlier_id INTEGER NOT NULL REFERENCES love_nodes(id) ON DELETE CASCADE,
+  later_id INTEGER NOT NULL REFERENCES love_nodes(id) ON DELETE CASCADE,
+  PRIMARY KEY (earlier_id, later_id)
 );
 
 -- A seat for the next nightly drop. outcome stays NULL until the drop has run; a paired seat is deleted.
@@ -334,6 +341,11 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['love_nodes', 'created_at', 'INTEGER'],
   ['love_nodes', 'mentions', 'INTEGER NOT NULL DEFAULT 1'],
   ['love_maps', 'asked', "TEXT NOT NULL DEFAULT '[]'"],
+  // Off until the member turns it on: the map reader may read their map answers and named wall answers (spec 009).
+  ['love_maps', 'reading', 'INTEGER NOT NULL DEFAULT 0'],
+  ['love_maps', 'next_question', 'TEXT'],
+  // Set when a thing came from the wall, so deleting that answer takes it off the map too.
+  ['love_nodes', 'wall_answer_id', 'INTEGER REFERENCES answers(id) ON DELETE CASCADE'],
 ];
 
 export function migrate(db: DatabaseSync): void {

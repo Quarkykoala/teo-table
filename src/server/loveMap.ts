@@ -1,4 +1,4 @@
-/** Saved Love Maps, their share links, and overlap with a visitor (spec 009). */
+/** Saved Identity Maps, their share links, and overlap with a visitor (spec 009). */
 
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -15,6 +15,7 @@ import {
   type MapQuestion,
 } from '../lovemap/questions.ts';
 import { slug, type Category, type LoveNode, type Profile } from '../lovemap/types.ts';
+import type { Known, MapReader, Thought } from './mapReader.ts';
 import type { LoveMapView, OverlapResult, OverlapView } from '../types.ts';
 import { isPlainObject, validatePost, type Result } from './validation.ts';
 
@@ -37,6 +38,7 @@ interface NodeRow {
   said: string | null;
   created_at: number | null;
   mentions: number;
+  wall_answer_id: number | null;
 }
 
 const toNode = (row: NodeRow): LoveNode => ({
@@ -89,13 +91,13 @@ function readAnswer(item: unknown, questions: readonly MapQuestion[]): Result<Sp
     : { ok: false, error: 'Unknown question.' };
 }
 
-/** Checks the answers like any other post, then turns them into nodes. */
-export function nodesFromAnswers(raw: unknown): Result<LoveNode[]> {
+/** Checks the answers like any other post. */
+export function readAnswers(raw: unknown): Result<Array<SpokenAnswer & { question: string }>> {
   const list = isPlainObject(raw) ? raw.answers : null;
   if (!Array.isArray(list) || list.length === 0 || list.length > MAP_QUESTIONS.length) {
     return { ok: false, error: `Send between 1 and ${MAP_QUESTIONS.length} answers.` };
   }
-  const answers: SpokenAnswer[] = [];
+  const answers: Array<SpokenAnswer & { question: string }> = [];
   for (const item of list) {
     const answer = readAnswer(item, MAP_QUESTIONS);
     if (!answer.ok) {
@@ -103,12 +105,21 @@ export function nodesFromAnswers(raw: unknown): Result<LoveNode[]> {
     }
     answers.push(answer.value);
   }
-  const nodes = extractNodes(answers);
+  return { ok: true, value: answers };
+}
+
+/** Turns answers into nodes with the word list alone. */
+export function nodesFromAnswers(raw: unknown): Result<LoveNode[]> {
+  const answers = readAnswers(raw);
+  if (!answers.ok) {
+    return answers;
+  }
+  const nodes = extractNodes(answers.value);
   return nodes.length < MIN_MAP_NODES ? { ok: false, error: TOO_LITTLE_ERROR } : { ok: true, value: nodes };
 }
 
-const INSERT_NODE = `INSERT INTO love_nodes (user_id, concept, label, category, theme, quote, said, created_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+const INSERT_NODE = `INSERT INTO love_nodes (user_id, concept, label, category, theme, quote, said, created_at, wall_answer_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 /** Replaces the whole map. `asked` is which questions it was made from, so growing starts with new ones. */
 export function saveLoveMap(
@@ -117,17 +128,19 @@ export function saveLoveMap(
   nodes: readonly LoveNode[],
   now: number,
   asked: readonly string[] = [],
+  reading = false,
 ): void {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare(
-      `INSERT INTO love_maps (user_id, created_at, updated_at, asked) VALUES (?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at, asked = excluded.asked`,
-    ).run(userId, now, now, JSON.stringify(asked));
+      `INSERT INTO love_maps (user_id, created_at, updated_at, asked, reading) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at, asked = excluded.asked,
+         reading = excluded.reading, next_question = NULL`,
+    ).run(userId, now, now, JSON.stringify(asked), reading ? 1 : 0);
     db.prepare('DELETE FROM love_nodes WHERE user_id = ?').run(userId);
     const insert = db.prepare(INSERT_NODE);
     for (const node of nodes) {
-      insert.run(userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now);
+      insert.run(userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now, null);
     }
     db.exec('COMMIT');
   } catch (error) {
@@ -136,18 +149,23 @@ export function saveLoveMap(
   }
 }
 
-/** Never answered first, then the ones answered longest ago. */
-function nextQuestions(asked: string): string[] {
+/** Never answered first, led by the one that follows best from the map, then the ones answered longest ago. */
+function nextQuestions(asked: string, chosen: string | null): string[] {
   const done = JSON.parse(asked) as string[];
-  return GROW_QUESTIONS.map((question) => question.id).sort((a, b) => done.lastIndexOf(a) - done.lastIndexOf(b));
+  const place = (id: string): number => (id === chosen && !done.includes(id) ? -2 : done.lastIndexOf(id));
+  return GROW_QUESTIONS.map((question) => question.id).sort((a, b) => place(a) - place(b));
 }
 
 export type GrowOutcome =
   | { ok: true; added: number[]; returned: number[] }
   | { ok: false; status: 400 | 404 | 409; error: string };
 
-/** Adds what one answer brings up. Something already on the map is not repeated: it counts as coming up again. */
-export function growLoveMap(db: DatabaseSync, userId: string, raw: unknown, now: number): GrowOutcome {
+type GrowCheck =
+  | { ok: true; answer: SpokenAnswer & { question: string }; room: number; asked: string }
+  | Extract<GrowOutcome, { ok: false }>;
+
+/** Whether this answer may be added now. */
+export function checkGrowth(db: DatabaseSync, userId: string, raw: unknown, now: number): GrowCheck {
   const map = db.prepare('SELECT asked, updated_at AS updatedAt FROM love_maps WHERE user_id = ?').get(userId) as
     | { asked: string; updatedAt: number }
     | undefined;
@@ -165,47 +183,162 @@ export function growLoveMap(db: DatabaseSync, userId: string, raw: unknown, now:
   if (!answer.ok) {
     return { ok: false, status: 400, error: answer.error };
   }
-  const found = extractNodes([answer.value], { min: 2, max: GROW_NODES });
-  if (found.length === 0) {
-    return { ok: false, status: 400, error: 'That wasn’t quite enough to add anything. Say a little more, and why.' };
-  }
+  return { ok: true, answer: answer.value, room, asked: map.asked };
+}
+
+/**
+ * Puts thoughts on a map. Something already there is not repeated: it counts as coming up again.
+ * Runs inside the caller's transaction.
+ */
+function addThoughts(
+  db: DatabaseSync,
+  userId: string,
+  thoughts: readonly Thought[],
+  { room, now, wallAnswerId = null }: { room: number; now: number; wallAnswerId?: number | null },
+): { added: number[]; returned: number[] } {
   const added: number[] = [];
   const returned: number[] = [];
-  const known = db.prepare('SELECT id FROM love_nodes WHERE user_id = ? AND concept = ?');
+  const known = db.prepare('SELECT id FROM love_nodes WHERE user_id = ? AND (id = ? OR concept = ?) ORDER BY id = ? DESC');
   const again = db.prepare('UPDATE love_nodes SET mentions = mentions + 1 WHERE id = ?');
   const insert = db.prepare(INSERT_NODE);
-  const asked = (JSON.parse(map.asked) as string[]).filter((id) => id !== answer.value.question);
+  const link = db.prepare(
+    `INSERT OR IGNORE INTO love_links (earlier_id, later_id)
+     SELECT id, ? FROM love_nodes WHERE id = ? AND user_id = ?`,
+  );
+  for (const { node, same, links } of thoughts) {
+    const existing = known.get(userId, same, node.id, same) as { id: number } | undefined;
+    if (existing) {
+      const id = Number(existing.id);
+      // Two quotes from one answer count once.
+      if (!returned.includes(id) && !added.includes(id)) {
+        again.run(id);
+        returned.push(id);
+      }
+    } else if (added.length < room) {
+      const { lastInsertRowid } = insert.run(
+        userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now, wallAnswerId,
+      );
+      const id = Number(lastInsertRowid);
+      added.push(id);
+      for (const other of links) link.run(id, other, userId);
+    }
+  }
+  return { added, returned };
+}
+
+/** Adds what one answer brings up: the reader's thoughts when there are any, else what the word list finds. */
+export function growLoveMap(
+  db: DatabaseSync,
+  userId: string,
+  raw: unknown,
+  now: number,
+  read: readonly Thought[] = [],
+): GrowOutcome {
+  const check = checkGrowth(db, userId, raw, now);
+  if (!check.ok) {
+    return check;
+  }
+  const { answer, room } = check;
+  const thoughts = read.length
+    ? read
+    : extractNodes([answer], { min: 2, max: GROW_NODES }).map((node): Thought => ({ node, same: null, links: [] }));
+  if (thoughts.length === 0) {
+    return { ok: false, status: 400, error: 'That wasn’t quite enough to add anything. Say a little more, and why.' };
+  }
+  const asked = (JSON.parse(check.asked) as string[]).filter((id) => id !== answer.question);
   db.exec('BEGIN IMMEDIATE');
   try {
-    for (const node of found) {
-      const existing = known.get(userId, node.id) as { id: number } | undefined;
-      if (existing) {
-        again.run(existing.id);
-        returned.push(Number(existing.id));
-      } else if (added.length < room) {
-        const { lastInsertRowid } = insert.run(
-          userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now,
-        );
-        added.push(Number(lastInsertRowid));
-      }
-    }
+    const result = addThoughts(db, userId, thoughts, { room, now });
     db.prepare('UPDATE love_maps SET updated_at = ?, asked = ? WHERE user_id = ?').run(
       now,
-      JSON.stringify([...asked, answer.value.question]),
+      JSON.stringify([...asked, answer.question]),
       userId,
     );
+    db.exec('COMMIT');
+    return { ok: true, ...result };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+// ---------- the map reader: only for members who turned it on ----------
+
+export function isReading(db: DatabaseSync, userId: string): boolean {
+  return db.prepare('SELECT 1 FROM love_maps WHERE user_id = ? AND reading = 1').get(userId) !== undefined;
+}
+
+export function setReading(db: DatabaseSync, userId: string, on: boolean): void {
+  db.prepare('UPDATE love_maps SET reading = ? WHERE user_id = ?').run(on ? 1 : 0, userId);
+}
+
+export function knownThings(db: DatabaseSync, userId: string): Known[] {
+  return (
+    db.prepare('SELECT id, quote FROM love_nodes WHERE user_id = ? ORDER BY id').all(userId) as unknown as Known[]
+  ).map(({ id, quote }) => ({ id: Number(id), quote }));
+}
+
+/** Joins up a new map. Anything the member removed meanwhile is skipped. */
+export async function connectMap(db: DatabaseSync, reader: MapReader, userId: string): Promise<void> {
+  if (!isReading(db, userId)) return;
+  const pairs = await reader.connect(knownThings(db, userId));
+  if (!isReading(db, userId)) return;
+  const link = db.prepare(
+    `INSERT OR IGNORE INTO love_links (earlier_id, later_id)
+     SELECT a.id, b.id FROM love_nodes a, love_nodes b WHERE a.id = ? AND b.id = ? AND a.user_id = ? AND b.user_id = ?`,
+  );
+  for (const [earlier, later] of pairs) link.run(earlier, later, userId, userId);
+}
+
+export async function chooseNextQuestion(db: DatabaseSync, reader: MapReader, userId: string): Promise<void> {
+  if (!isReading(db, userId)) return;
+  const { asked } = db.prepare('SELECT asked FROM love_maps WHERE user_id = ?').get(userId) as { asked: string };
+  const done = JSON.parse(asked) as string[];
+  const open = GROW_QUESTIONS.map((question) => question.id).filter((id) => !done.includes(id));
+  const next = await reader.nextQuestion(knownThings(db, userId), open);
+  db.prepare('UPDATE love_maps SET next_question = ? WHERE user_id = ? AND reading = 1').run(next, userId);
+}
+
+/**
+ * Lets the map respond to an answer on the wall. This is the only place the reader gets text from outside the map,
+ * and it reads the member's own row in `answers` alone: never tables, rooms, other people's words, or anonymous posts.
+ */
+export async function learnFromWall(
+  db: DatabaseSync,
+  reader: MapReader,
+  answerId: number,
+  now: () => number,
+): Promise<void> {
+  const find = () =>
+    db
+      .prepare(
+        `SELECT a.user_id AS userId, a.text FROM answers a JOIN love_maps m ON m.user_id = a.user_id
+          WHERE a.id = ? AND a.anonymous = 0 AND m.reading = 1`,
+      )
+      .get(answerId) as { userId: string; text: string } | undefined;
+  const answer = find();
+  if (!answer) return;
+  const { userId } = answer;
+  const thoughts = await reader.place(await reader.pickFromWall(answer.text), knownThings(db, userId));
+  // Reading takes a moment: the answer may be deleted by now, or reading turned off.
+  if (thoughts.length === 0 || !find()) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    addThoughts(db, userId, thoughts, { room: MAX_MAP_NODES - countNodes(db, userId), now: now(), wallAnswerId: answerId });
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
-  return { ok: true, added, returned };
+  await chooseNextQuestion(db, reader, userId);
 }
 
 export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveMapView | null {
   const map = db
-    .prepare('SELECT share_token AS shareToken, asked, updated_at AS updatedAt FROM love_maps WHERE user_id = ?')
-    .get(userId) as { shareToken: string | null; asked: string; updatedAt: number } | undefined;
+    .prepare('SELECT share_token AS shareToken, asked, reading, next_question AS next, updated_at AS updatedAt FROM love_maps WHERE user_id = ?')
+    .get(userId) as
+    | { shareToken: string | null; asked: string; reading: number; next: string | null; updatedAt: number }
+    | undefined;
   if (!map) {
     return null;
   }
@@ -216,11 +349,19 @@ export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveM
       WHERE n.concept = ? AND n.user_id <> ? AND u.banned_at IS NULL`,
   );
   const opensAt = Number(map.updatedAt) + GROW_EVERY_MS;
+  const read = (
+    db
+      .prepare('SELECT l.earlier_id AS a, l.later_id AS b FROM love_links l JOIN love_nodes n ON n.id = l.later_id WHERE n.user_id = ?')
+      .all(userId) as unknown as Array<{ a: number; b: number }>
+  ).map(({ a, b }): [number, number] => [Number(a), Number(b)]);
+  // Where the reader found a real connection, it replaces the guess. Everything else keeps the guess, so nothing is alone.
+  const guessed = linkNodes(rows.map((row) => ({ id: Number(row.id), category: row.category, theme: row.theme })));
   return {
     shareToken: map.shareToken,
-    links: linkNodes(rows.map((row) => ({ id: Number(row.id), category: row.category, theme: row.theme }))),
+    reading: Number(map.reading) === 1,
+    links: [...guessed.filter(([, later]) => !read.some(([, b]) => b === later)), ...read],
     growth: {
-      questions: nextQuestions(map.asked),
+      questions: nextQuestions(map.asked, map.next),
       opensAt: opensAt > now ? opensAt : null,
       full: rows.length >= MAX_MAP_NODES,
     },
@@ -233,6 +374,7 @@ export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveM
       others: Number((others.get(row.concept, userId) as { n: number }).n),
       addedAt: row.created_at === null ? null : Number(row.created_at),
       mentions: Number(row.mentions),
+      fromWall: row.wall_answer_id !== null,
     })),
   };
 }
@@ -314,6 +456,7 @@ export function exportLoveMap(db: DatabaseSync, userId: string): Record<string, 
     createdAt: new Date(Number(map.created_at)).toISOString(),
     updatedAt: new Date(Number(map.updated_at)).toISOString(),
     shareLinkOn: map.share_token !== null,
+    learnsFromWhatYouWrite: Number(map.reading) === 1,
     questionsAnswered: JSON.parse(String(map.asked)),
     seatSavedFor: seat ? new Date(Number(seat.dropAt)).toISOString() : null,
     things: (
@@ -326,6 +469,7 @@ export function exportLoveMap(db: DatabaseSync, userId: string): Record<string, 
       theme: row.theme,
       addedAt: row.created_at === null ? null : new Date(Number(row.created_at)).toISOString(),
       timesMentioned: Number(row.mentions),
+      fromTheWall: row.wall_answer_id !== null,
     })),
   };
 }

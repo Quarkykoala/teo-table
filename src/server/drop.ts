@@ -44,7 +44,7 @@ function sitProblem(db: DatabaseSync, userId: string, dropAt: number, now: numbe
 }
 
 const SIT_ERRORS: Record<DropSitProblem, string> = {
-  map: 'Make your Love Map first. The drop pairs people by what’s on it.',
+  map: 'Make your Identity Map first. The drop pairs people by what’s on it.',
   country: 'Choose your country first.',
   blocked: 'You cannot join tables right now.',
   room: 'Your room is still open then. Leave it first if you want a seat.',

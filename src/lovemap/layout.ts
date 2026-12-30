@@ -2,7 +2,7 @@ import type { Category } from './types.ts';
 
 export const CATEGORIES: Category[] = ['Rituals', 'Obsessions', 'Values', 'Quirks'];
 export const MAP_WIDTH = 340;
-const ROW = 122;
+const ROW = 120;
 /** Up to here every quote fits on screen at once. Beyond it, the map shows lights and wakes a few at a time. */
 export const SKY_MAX = 12;
 
@@ -18,13 +18,7 @@ export interface Placed<T extends MapItem> {
   y: number;
 }
 
-const hash = (text: string): number => {
-  let value = 2166136261;
-  for (const char of text) value = Math.imul(value ^ char.charCodeAt(0), 16777619);
-  return value >>> 0;
-};
-
-/** Snakes the nodes through three columns, grouped by category, with a small stable wobble. */
+/** Snakes the nodes through three even columns, grouped by category, so one line can join them without crossing words. */
 export function placeNodes<T extends MapItem>(nodes: readonly T[]): { placed: Placed<T>[]; height: number } {
   const ordered = [...nodes].sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category));
   const placed = ordered.map((node, i) => {
@@ -32,8 +26,7 @@ export function placeNodes<T extends MapItem>(nodes: readonly T[]): { placed: Pl
     const inRow = Math.min(3, ordered.length - row * 3);
     const step = row % 2 ? inRow - 1 - (i % 3) : i % 3;
     const x = inRow === 3 ? 58 + step * 112 : MAP_WIDTH / 2 + (step - (inRow - 1) / 2) * 130;
-    const seed = hash(node.quote);
-    return { node, x: x + (seed % 11) - 5, y: 34 + row * ROW + (step === 1 ? 22 : 0) + ((seed >> 5) % 13) - 6 };
+    return { node, x, y: 30 + row * ROW + (inRow === 3 && step === 1 ? 16 : 0) };
   });
   return { placed, height: Math.max(1, Math.ceil(ordered.length / 3)) * ROW + 26 };
 }
@@ -61,6 +54,17 @@ export function linkNodes<Id>(nodes: ReadonlyArray<{ id: Id; category: Category;
     const kin = earlier.find((other) => other.category === node.category) ?? earlier[0];
     return (family.length ? family : [kin]).map((other): [Id, Id] => [other.id, node.id]);
   });
+}
+
+/** A quote as it stands on the map: no marks around it, a capital to start, and lines of even length. */
+export function mapLabel(quote: string): string[] {
+  const text = quote.charAt(0).toUpperCase() + quote.slice(1);
+  const lines = wrapLabel(text);
+  for (let max = 6; max < 15; max += 1) {
+    const even = wrapLabel(text, max);
+    if (even.length === lines.length) return even;
+  }
+  return lines;
 }
 
 /** Wraps a quote and puts it in quotation marks. */

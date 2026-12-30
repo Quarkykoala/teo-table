@@ -348,6 +348,6 @@ test('turning on waitlist encryption later encrypts old addresses and keeps unsu
 test('the site says who runs it', async () => {
   await withServer(async (ctx) => {
     const { body } = await call(ctx.baseUrl, null, 'GET', '/api/legal');
-    assert.deepEqual(body, { name: 'Test Operator', contactEmail: 'privacy@example.com' });
+    assert.deepEqual(body, { name: 'Test Operator', contactEmail: 'privacy@example.com', mapReading: false });
   });
 });

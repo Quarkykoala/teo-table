@@ -65,7 +65,7 @@ export function exportAccount(
       writingTimeMs: Number(row.compose_ms),
       submittedAt: iso(row.submitted_at),
     })),
-    loveMap: exportLoveMap(db, userId),
+    identityMap: exportLoveMap(db, userId),
     roomChoices: rows('SELECT decision, decided_at FROM room_invites WHERE user_id = ? ORDER BY decided_at').map(
       (row) => ({ decision: row.decision, decidedAt: iso(row.decided_at) }),
     ),

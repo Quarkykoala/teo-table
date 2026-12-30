@@ -1,6 +1,8 @@
-# Spec 009: The Love Map and the nightly drop
+# Spec 009: The Identity Map and the nightly drop
 
-A member answers three questions, typed or spoken, and gets a map made of their own words. Once a night, everyone who saved a seat is seated in pairs by the rarest things they share. If both ask a question, a 24-hour room (spec 007) opens. No AI: a word list and arithmetic, in `src/lovemap/`.
+People see “Identity Map”. It was called the Love Map until 2026-12-30, and the code, tables and API paths keep the old name.
+
+A member answers three questions, typed or spoken, and gets a map made of their own words. Once a night, everyone who saved a seat is seated in pairs by the rarest things they share. If both ask a question, a 24-hour room (spec 007) opens. Pairing is a word list and arithmetic, in `src/lovemap/`. AI only helps a map learn, for members who turn that on.
 
 ## Principles
 - **Their words, not our labels.** People only ever see verbatim quotes. The concept that matched ("late-night walks") never leaves the server for a partner.
@@ -20,10 +22,23 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - **It grows.** One new question a day (it opens 20 hours after the last answer, so the same time tomorrow always works). Up to 4 new things per answer, 60 on a map. Questions never answered come first; a member can ask for a different one.
 - Growing never replaces anything. If an answer brings up something already there, its count goes up and its mark gets bigger. Nothing fades or is dropped by itself; a full map asks for room.
 - **Everything is connected:** to up to two earlier things in the same family, else the last of the same kind, else what was said just before. The family itself is never named.
-- **It moves.** Marks breathe, light runs along the threads, marks can be dragged and pull their neighbours, and a new thing drifts out from what it connects to. Tapping one lights up its neighbours and lists them.
-- **Up to 12 things** every quote is on show. **Past 12** it becomes quiet lights in a spiral, oldest in the middle, and wanders by itself from one thought to a connected one every few seconds, showing the words of that thought and up to three neighbours.
-- “Hold still” stops all motion. Reduced-motion settings start it that way. Nothing animates off screen.
+- **It moves.** Marks breathe, marks can be dragged and pull their neighbours, and a new thing drifts out from what it connects to. Tapping one lights up its neighbours and lists them.
+- **Up to 12 things** every quote is on show, joined by one line that never crosses the words, with a single light travelling along it. What truly connects shows on tapping. **Past 12** it becomes quiet lights in a spiral, oldest in the middle, and wanders by itself from one thought to a connected one every few seconds, showing the words of that thought and up to three neighbours.
+- Quotes are whole thoughts where possible: a statement of up to nine words is kept complete, a longer one is cut to 3 to 6 words that never end on a hanging word (“Freedom are not”), and a bare word only fills a nearly empty map.
+- A pause button (“Hold still”) stops all motion. Reduced-motion settings start it that way. Nothing animates off screen.
 - Only the owner sees it. Changes caused by other people were left for later.
+
+## Learning from what someone writes
+“No AI” on TwoTable means people don't post AI-written words. The app may use AI, but it never writes in anyone's name.
+
+- **Not offered to members.** Decided 2026-12-31: members' words are not shared with an outside AI, so production has no `OPENROUTER_API_KEY`. The choice, its routes' effect and its privacy text all stay hidden, and `/privacy` says no AI reads members' words. The rest of this section is what happens if that changes.
+- **Opt-in.** “Learn from what I write” is off until the member turns it on (`love_maps.reading`). Without it, or without `OPENROUTER_API_KEY`, the word list does everything.
+- **What it reads:** answers to map questions, the quotes on the map, and wall answers posted under the member's name after they turned it on. **Never** rooms, table answers, drop questions, anonymous posts, or other people's words, including the wall question. Chats are off limits until decided otherwise.
+- **What it does** (`src/server/mapReader.ts`, Gemini Decision 2 through OpenRouter's Decisions API, which can score and choose but not write): scores every run of up to 9 of the member's own words; scores how each new thing relates to what is there; chooses the next daily question among those never answered.
+- **How the map responds:** the same thing said again makes the mark bigger and brighter; related things are joined by a real connection (`love_links`) in place of the guessed one; something new and clearly personal is added. A wall answer adds at most 2 things, and only with a higher score than a map answer needs.
+- **When:** picking quotes from a map answer happens while the member waits (4 seconds at most, then the word list takes over). Connecting, choosing the next question and reading the wall happen afterwards, one job at a time, in memory. A lost job means the map stays as it was.
+- Deleting a wall answer takes what came from it off the map. Turning it off stops the reading and keeps the map.
+- Requests may only go to Google's own servers, and only with data collection refused. Keep prompt logging off in the OpenRouter account.
 
 ## Matching
 - Weight of a thing = `1 / ln(1 + people who have it)`. Same concept counts fully; same theme counts 35%.
@@ -44,12 +59,13 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - A visitor answers the same questions, without an account. Nothing they say is stored. They see the shared quotes, one thing only the owner said, and a 0–100 score.
 
 ## Data
-- `love_maps` (`asked`: questions answered, oldest first), `love_nodes` (`created_at`, `mentions`), `drop_seats`; `tables.kind` (`two` or `drop`), `table_seats.overlap_json` (what that person was shown).
+- `love_maps` (`asked`: questions answered, oldest first), `love_nodes` (`created_at`, `mentions`, `wall_answer_id`), `love_links`, `drop_seats`; `tables.kind` (`two` or `drop`), `table_seats.overlap_json` (what that person was shown).
 - A drop table is a `tables` row, so rooms, reports, blocks, the 30-day and 180-day retention, export and deletion work as they already did.
 - Deleting an account removes the map, seat and link at once, and clears its quotes from partners' tables unless the table was reported.
 
 ## API
 - `POST /api/love-map/grow` with one answer
+- `POST /api/love-map/reading` `{ on }`
 - `GET|POST|DELETE /api/love-map`, `DELETE /api/love-map/nodes/:id`, `POST /api/love-map/link` `{ on }`
 - `GET|POST /api/overlap/:token`
 - `GET /api/drop`, `POST|DELETE /api/drop/seat`, `POST /api/drop/tables/:id/question|pass|report`

@@ -13,6 +13,8 @@ export interface WallUser {
 
 /** Who runs the site, for /privacy and /terms. Null while the operator has not set it. */
 export interface OperatorInfo {
+  /** Members are offered “Learn from what I write”, so the privacy notice must explain it. */
+  mapReading: boolean;
   name: string | null;
   contactEmail: string | null;
 }
@@ -217,7 +219,7 @@ export interface TableReportResult {
   reported: boolean;
 }
 
-// ---------- the Love Map and the nightly drop (spec 009) ----------
+// ---------- the Identity Map and the nightly drop (spec 009) ----------
 
 export type MapCategory = 'Rituals' | 'Obsessions' | 'Values' | 'Quirks';
 
@@ -236,6 +238,8 @@ export interface LoveNodeView {
   addedAt: number | null;
   /** How many answers it has come up in. */
   mentions: number;
+  /** It came from an answer on the wall. */
+  fromWall: boolean;
 }
 
 export interface LoveMapView {
@@ -249,6 +253,8 @@ export interface LoveMapView {
     opensAt: number | null;
     full: boolean;
   };
+  /** The member lets the map learn from what they write for prompts. */
+  reading: boolean;
   shareToken: string | null;
 }
 

@@ -89,6 +89,12 @@ export function invitesLeft(db: DatabaseSync, userId: string): number {
   return Math.max(0, Number(row.quota) - Number(row.used));
 }
 
+/** What a member is told they have: codes nobody has used yet, whether or not they have been made. */
+export function invitesToShare(db: DatabaseSync, userId: string): number {
+  const row = db.prepare('SELECT COUNT(*) AS n FROM invites WHERE inviter_id = ? AND used_by IS NULL').get(userId) as { n: number };
+  return invitesLeft(db, userId) + Number(row.n);
+}
+
 /** A member's invite, counted against their quota. Null when they have none left. */
 export function createMemberInvite(db: DatabaseSync, userId: string, now: number): string | null {
   if (invitesLeft(db, userId) <= 0) {
@@ -340,7 +346,7 @@ export function getAccount(db: DatabaseSync, userId: string): Account | null {
   if (!row) {
     return null;
   }
-  return { id: row.id, displayName: row.displayName, invitesLeft: invitesLeft(db, row.id) };
+  return { id: row.id, displayName: row.displayName, invitesLeft: invitesToShare(db, row.id) };
 }
 
 /**

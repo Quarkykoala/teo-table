@@ -20,7 +20,7 @@ describe('safeDecodeURIComponent', () => {
 });
 
 describe('parseLocation', () => {
-  test('parses the Love Map and overlap links', () => {
+  test('parses the Identity Map and overlap links', () => {
     assert.deepEqual(parseLocation('/map', ''), { route: 'map', inviteCode: null });
     assert.deepEqual(parseLocation('/overlap/aB_9-x', ''), { route: 'overlap', inviteCode: null, mapToken: 'aB_9-x' });
     assert.equal(parseLocation('/overlap/<script>', '').route, 'wall');

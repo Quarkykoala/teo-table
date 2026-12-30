@@ -10,6 +10,7 @@ import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
 import { renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
 import { startDropSchedule } from './src/server/drop.ts';
+import { createMapReaderFromEnv } from './src/server/mapReader.ts';
 import { parseDropSchedule } from './src/server/dropSchedule.ts';
 import { startRetentionSchedule } from './src/server/retention.ts';
 import { createShutdownHandler } from './src/server/shutdown.ts';
@@ -150,6 +151,7 @@ async function startServer(): Promise<void> {
     db,
     countryForIp,
     dropSchedule,
+    mapReader: createMapReaderFromEnv(process.env),
     production: !IS_DEV,
     publicOrigin: process.env.PUBLIC_APP_ORIGIN,
     ogImagePath: IS_DEV ? path.resolve(__dirname, 'public', 'og-invite.png') : path.join(distPath, 'og-invite.png'),

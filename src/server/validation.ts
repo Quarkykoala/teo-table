@@ -40,7 +40,7 @@ export const TEXT_LIMITS = {
   prompt: { min: PROMPT_MIN_LENGTH, max: PROMPT_MAX_LENGTH, label: 'Prompt' },
   answer: { min: ANSWER_MIN_LENGTH, max: ANSWER_MAX_LENGTH, label: 'Answer' },
   message: { min: MESSAGE_MIN_LENGTH, max: MESSAGE_MAX_LENGTH, label: 'Message' },
-  /** One Love Map answer, and the one question asked at a drop table (spec 009). */
+  /** One Identity Map answer, and the one question asked at a drop table (spec 009). */
   mapAnswer: { min: 2, max: 1000, label: 'Each answer' },
   question: { min: 2, max: 300, label: 'Your question' },
 } as const;
