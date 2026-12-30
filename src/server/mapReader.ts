@@ -121,7 +121,11 @@ export function createMapReader(decide: Decide): MapReader {
             Object.fromEntries(list.map((item, i) => [`q${i}`, alone(item.quote)])),
             WAITING_MS,
           );
-          return choose(list, reply, { keep: KEEP, best: KEEP_BEST, max: PER_ANSWER }).map((item) => toNode(item, defaultCategory));
+          // Pieces cut out of a longer statement only count when no whole one will do.
+          const kept = choose(whole, reply, { keep: KEEP, max: PER_ANSWER });
+          return (kept.length ? kept : choose(list, reply, { keep: KEEP, best: KEEP_BEST, max: PER_ANSWER })).map((item) =>
+            toNode(item, defaultCategory),
+          );
         }),
       );
       const unique = new Map<string, LoveNode>();
