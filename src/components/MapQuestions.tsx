@@ -4,31 +4,29 @@ import { useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage, isUnauthorizedError } from '../api';
 import { extractNodes, MIN_NODES } from '../lovemap/nodeExtractor';
-import { CORE_QUESTIONS, MAP_ANSWER_MAX_LENGTH, MAP_QUESTIONS, MIN_MAP_NODES } from '../lovemap/questions';
-import type { LoveNode } from '../lovemap/types';
+import { linkNodes } from '../lovemap/layout';
+import { CORE_QUESTIONS, MAP_ANSWER_MAX_LENGTH, MAP_QUESTIONS, MIN_MAP_NODES, type MapQuestion } from '../lovemap/questions';
 import type { MapAnswerInput } from '../types';
 import { HumanTextarea } from './HumanTextarea';
-import { Constellation, type Star } from './MapDrawing';
+import { LivingMap } from './LivingMap';
 import { useComposeStats, type ComposeStats } from './useComposeStats';
 
 interface QuestionProps {
-  index: number;
-  total: number;
+  question: MapQuestion;
+  /** The small line above the question. */
+  meta: string;
   initialText: string;
   initialStats: ComposeStats | null;
   onChange: (text: string, stats: ComposeStats) => void;
 }
 
 /** Remounted per question, so each answer keeps its own typing and speaking counts. */
-function QuestionField({ index, total, initialText, initialStats, onChange }: QuestionProps) {
+export function QuestionField({ question, meta, initialText, initialStats, onChange }: QuestionProps) {
   const [text, setText] = useState(initialText);
   const tracker = useComposeStats(initialStats);
-  const question = MAP_QUESTIONS[index];
   return (
     <>
-      <p className="meta">
-        Question {index + 1} of {total}
-      </p>
+      <p className="meta">{meta}</p>
       <h2 className="map-question" id="map-question">
         {question.text}
       </h2>
@@ -50,9 +48,6 @@ function QuestionField({ index, total, initialText, initialStats, onChange }: Qu
   );
 }
 
-const toStars = (nodes: readonly LoveNode[]): Star[] =>
-  nodes.map(({ id, quote, category }) => ({ id, quote, category, rarity: 1 }));
-
 interface MapQuestionsProps {
   submitLabel: string;
   busyLabel: string;
@@ -71,6 +66,8 @@ export function MapQuestions({ submitLabel, busyLabel, onSubmit, onCancel }: Map
     () => extractNodes(texts.map((text, i) => ({ text: text ?? '', defaultCategory: MAP_QUESTIONS[i].category }))),
     [texts],
   );
+  const stars = useMemo(() => nodes.map(({ id, quote, category }) => ({ id, quote, category, rarity: 1 })), [nodes]);
+  const links = useMemo(() => linkNodes(nodes), [nodes]);
   // The extra questions appear only while the map is short, and stay once someone has reached them.
   const total = step >= CORE_QUESTIONS || (step === CORE_QUESTIONS - 1 && nodes.length < MIN_NODES) ? MAP_QUESTIONS.length : CORE_QUESTIONS;
   const answered = (texts[step] ?? '').trim().length >= 2;
@@ -116,8 +113,8 @@ export function MapQuestions({ submitLabel, busyLabel, onSubmit, onCancel }: Map
       <fieldset disabled={busy}>
         <QuestionField
           key={step}
-          index={step}
-          total={total}
+          question={MAP_QUESTIONS[step]}
+          meta={`Question ${step + 1} of ${total}`}
           initialText={texts[step] ?? ''}
           initialStats={statsRef.current[step] ?? null}
           onChange={(text, stats) => {
@@ -166,7 +163,7 @@ export function MapQuestions({ submitLabel, busyLabel, onSubmit, onCancel }: Map
             <p className="meta" role="status">
               {nodes.length === 1 ? '1 thing' : `${nodes.length} things`} on your map so far
             </p>
-            <Constellation stars={toStars(nodes)} title="Your map so far" />
+            <LivingMap stars={stars} links={links} title="Your map so far" />
           </>
         ) : (
           <p className="help-text">Your map appears here, in your own words, as you answer.</p>

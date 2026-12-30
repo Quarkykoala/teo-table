@@ -330,6 +330,10 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   // Nightly drop tables, and what each person there was shown (spec 009).
   ['tables', 'kind', "TEXT NOT NULL DEFAULT 'two'"],
   ['table_seats', 'overlap_json', 'TEXT'],
+  // A map grows over time: when each thing was added, how often it came up again, and what was asked (spec 009).
+  ['love_nodes', 'created_at', 'INTEGER'],
+  ['love_nodes', 'mentions', 'INTEGER NOT NULL DEFAULT 1'],
+  ['love_maps', 'asked', "TEXT NOT NULL DEFAULT '[]'"],
 ];
 
 export function migrate(db: DatabaseSync): void {

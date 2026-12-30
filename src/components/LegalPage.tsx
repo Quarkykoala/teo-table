@@ -79,7 +79,8 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
         </li>
         <li>
           <strong>Your Love Map, if you make one:</strong> short quotes from your answers, the sentence around each one,
-          and a hidden topic label we match on. We don’t keep your full answers. What you choose to put on a map can say
+          when you added it, how often it has come up, which questions you answered, and a hidden topic label we match on.
+          We don’t keep your full answers. What you choose to put on a map can say
           personal things about you, so leave out anything you wouldn’t want a stranger to read.
         </li>
         <li>

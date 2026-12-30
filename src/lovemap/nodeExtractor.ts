@@ -202,7 +202,11 @@ function phrases(text: string): { words: string[]; at: number }[] {
   return runs;
 }
 
-export function extractNodes(input: string | readonly SpokenAnswer[]): LoveNode[] {
+export function extractNodes(
+  input: string | readonly SpokenAnswer[],
+  /** `max` things at most; lone words only fill up to `min`. */
+  { min, max }: { min: number; max: number } = { min: MIN_NODES, max: MAX_NODES },
+): LoveNode[] {
   const answers: readonly SpokenAnswer[] =
     typeof input === 'string' ? [{ text: input, defaultCategory: 'Quirks' }] : input;
   const found = new Map<string, Found>();
@@ -266,7 +270,7 @@ export function extractNodes(input: string | readonly SpokenAnswer[]): LoveNode[
     .filter((item) => item.rank !== 3 || !long.some((other) => other.node.label.toLowerCase().split(' ').includes(item.node.label)))
     .sort((a, b) => a.rank - b.rank || a.answer - b.answer || a.at - b.at)
     // Lone words are the weakest signal, so they only fill a map that is still short.
-    .filter((item, i) => i < (item.rank === 3 ? MIN_NODES : MAX_NODES))
+    .filter((item, i) => i < (item.rank === 3 ? min : max))
     .sort((a, b) => a.answer - b.answer || a.at - b.at)
     .map((item) => item.node);
 }

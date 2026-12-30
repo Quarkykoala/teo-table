@@ -14,7 +14,16 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - Every answer passes the wall's typed-or-spoken check (`validatePost`). The server extracts the quotes; the browser's preview is only a preview.
 - Stored per thing: quote, the sentence around it (shown only to its owner), concept, category, theme. The full answers are not stored.
 - Quotes with links, emails, phone numbers or handles are never made.
-- The owner can remove things (down to 3), make it again, or delete it.
+- The owner can remove things (down to 3), make it again (this replaces everything), or delete it.
+
+## A living map
+- **It grows.** One new question a day (it opens 20 hours after the last answer, so the same time tomorrow always works). Up to 4 new things per answer, 60 on a map. Questions never answered come first; a member can ask for a different one.
+- Growing never replaces anything. If an answer brings up something already there, its count goes up and its mark gets bigger. Nothing fades or is dropped by itself; a full map asks for room.
+- **Everything is connected:** to up to two earlier things in the same family, else the last of the same kind, else what was said just before. The family itself is never named.
+- **It moves.** Marks breathe, light runs along the threads, marks can be dragged and pull their neighbours, and a new thing drifts out from what it connects to. Tapping one lights up its neighbours and lists them.
+- **Up to 12 things** every quote is on show. **Past 12** it becomes quiet lights in a spiral, oldest in the middle, and wanders by itself from one thought to a connected one every few seconds, showing the words of that thought and up to three neighbours.
+- “Hold still” stops all motion. Reduced-motion settings start it that way. Nothing animates off screen.
+- Only the owner sees it. Changes caused by other people were left for later.
 
 ## Matching
 - Weight of a thing = `1 / ln(1 + people who have it)`. Same concept counts fully; same theme counts 35%.
@@ -35,11 +44,12 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - A visitor answers the same questions, without an account. Nothing they say is stored. They see the shared quotes, one thing only the owner said, and a 0–100 score.
 
 ## Data
-- `love_maps`, `love_nodes`, `drop_seats`; `tables.kind` (`two` or `drop`), `table_seats.overlap_json` (what that person was shown).
+- `love_maps` (`asked`: questions answered, oldest first), `love_nodes` (`created_at`, `mentions`), `drop_seats`; `tables.kind` (`two` or `drop`), `table_seats.overlap_json` (what that person was shown).
 - A drop table is a `tables` row, so rooms, reports, blocks, the 30-day and 180-day retention, export and deletion work as they already did.
 - Deleting an account removes the map, seat and link at once, and clears its quotes from partners' tables unless the table was reported.
 
 ## API
+- `POST /api/love-map/grow` with one answer
 - `GET|POST|DELETE /api/love-map`, `DELETE /api/love-map/nodes/:id`, `POST /api/love-map/link` `{ on }`
 - `GET|POST /api/overlap/:token`
 - `GET /api/drop`, `POST|DELETE /api/drop/seat`, `POST /api/drop/tables/:id/question|pass|report`

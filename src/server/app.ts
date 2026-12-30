@@ -78,6 +78,7 @@ import {
   findSharedMap,
   forgetLoveMap,
   getLoveMap,
+  growLoveMap,
   nodesFromAnswers,
   nodesOf,
   overlapWithShared,
@@ -1683,7 +1684,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   // ---------- the Love Map and the nightly drop (spec 009) ----------
 
   app.get('/api/love-map', requireMember, (_req: Request, res: Response) => {
-    res.json({ map: getLoveMap(db, String(res.locals.userId)) });
+    res.json({ map: getLoveMap(db, String(res.locals.userId), now()) });
   });
 
   app.post('/api/love-map', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
@@ -1693,8 +1694,19 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(400).json({ error: nodes.error });
       return;
     }
-    saveLoveMap(db, userId, nodes.value, now());
-    res.json({ map: getLoveMap(db, userId) });
+    const asked = (bodyOf(req).answers as Array<{ question: string }>).map((answer) => answer.question);
+    saveLoveMap(db, userId, nodes.value, now(), asked);
+    res.json({ map: getLoveMap(db, userId, now()) });
+  });
+
+  app.post('/api/love-map/grow', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const result = growLoveMap(db, userId, req.body, now());
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ map: getLoveMap(db, userId, now()), added: result.added, returned: result.returned });
   });
 
   app.delete('/api/love-map', requireMember, guardWrites, (_req: Request, res: Response) => {
@@ -1714,13 +1726,13 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(409).json({ error: 'A map needs at least 3 things. Make a new one, or delete it.' });
       return;
     }
-    res.json({ map: getLoveMap(db, userId) });
+    res.json({ map: getLoveMap(db, userId, now()) });
   });
 
   app.post('/api/love-map/link', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
     const userId = String(res.locals.userId);
     setShareLink(db, userId, bodyOf(req).on === true);
-    res.json({ map: getLoveMap(db, userId) });
+    res.json({ map: getLoveMap(db, userId, now()) });
   });
 
   const guardOverlap = (req: Request, res: Response, next: NextFunction): void => {
