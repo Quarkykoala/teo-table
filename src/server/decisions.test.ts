@@ -128,6 +128,38 @@ test('a harmful post is noted for a person, and nothing else happens to it or it
   });
 });
 
+test('suggested questions follow the map, leave out what is answered or their own, and fall back to the wall’s order', async () => {
+  const model = standIn((text) => (text.includes('bread') ? 2.8 : 0.5));
+  await withServer(model.decide, ['wall-order'], async ({ db, member }) => {
+    const [asha, ben] = [await member('Asha'), await member('Ben')];
+    const ids: number[] = [];
+    for (const text of ['Who bakes their own bread?', 'What is your favourite bridge?', 'What do you whistle?', 'Is bread a meal?']) {
+      ids.push((await ben.call('POST', '/api/prompts', post(text))).body.prompt.id);
+    }
+    db.prepare('UPDATE prompts SET last_activity_at = id WHERE user_id = ?').run(ben.id);
+    const own = (await asha.call('POST', '/api/prompts', post('Does anyone else name their bread?', true))).body.prompt.id;
+    const suggested = async (): Promise<number[]> => (await asha.call('GET', '/api/wall/suggested')).body.prompts.map(({ id }: { id: number }) => id);
+    const [bread, bridge, whistle, meal] = ids;
+
+    giveMap(db, asha.id, ['I name my sourdough starters'], false);
+    assert.deepEqual(await suggested(), [meal, whistle, bridge, bread]);
+    assert.deepEqual(model.sent, [], 'not read without having turned it on');
+
+    db.prepare('UPDATE love_maps SET reading = 1').run();
+    model.state.down = true;
+    assert.deepEqual(await suggested(), [meal, whistle, bridge, bread]);
+    model.state.down = false;
+    assert.deepEqual(await suggested(), [meal, bread, whistle, bridge]);
+    assert.ok(!model.sent.join('\n').includes('name their bread'), `their own anonymous question (${own}) is not sent with their map`);
+
+    const before = model.sent.length;
+    await suggested();
+    assert.equal(model.sent.length, before, 'asked once');
+    await asha.call('POST', `/api/prompts/${meal}/answers`, post('It is the only meal'));
+    assert.deepEqual(await suggested(), [bread, whistle, bridge]);
+  });
+});
+
 test('every feature is off by default', async () => {
   const model = standIn(() => 4);
   await withServer(model.decide, [], async ({ db, member, reviewed }) => {

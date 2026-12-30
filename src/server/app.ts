@@ -99,6 +99,7 @@ import {
 import { WAITING_MS, type Decide, type DecisionFeature, type Decisions } from './decide.ts';
 import { createMapQueue, type MapReader } from './mapReader.ts';
 import { learnMeanings, loadMeaning } from './meaning.ts';
+import { createWallOrder } from './wallOrder.ts';
 import { flagPost } from './wallReview.ts';
 import { MAX_NODES } from '../lovemap/nodeExtractor.ts';
 import { GROW_NODES, MIN_MAP_NODES } from '../lovemap/questions.ts';
@@ -417,6 +418,8 @@ export function createApp(options: CreateAppOptions): express.Express {
   const ceremonies = new Map<string, PendingCeremony>();
   const mapQueue = createMapQueue();
   const reviewQueue = createMapQueue();
+  const orderBy = deciderFor('wall-order');
+  const wallOrder = orderBy && createWallOrder(db, orderBy);
   const tableDrafts = createTableDraftStore();
 
   const startCeremony = (ceremony: PendingCeremony): string => {
@@ -1483,6 +1486,18 @@ export function createApp(options: CreateAppOptions): express.Express {
     });
     res.json(page);
   });
+
+  // Not used by any page yet (spec 010).
+  app.get('/api/wall/suggested', requireMember, settled(async (_req, res) => {
+    const userId = String(res.locals.userId);
+    if (!wallOrder) {
+      res.status(404).json({ error: 'Not found.' });
+      return;
+    }
+    await withinWait('wall order', wallOrder.learn(userId));
+    const prompts = wallOrder.suggest(userId).flatMap((id) => getPromptById(db, id) ?? []);
+    res.json({ prompts });
+  }));
 
   app.get('/api/prompts/:id', (req: Request, res: Response) => {
     const promptId = validatePromptId(req.params.id);
