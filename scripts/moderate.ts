@@ -2,6 +2,8 @@
  * Moderation from the command line, against the same database the server uses.
  *
  *   npm run moderate -- reported            items with at least one report, most reported first
+ *   npm run moderate -- flagged             posts a model thinks need a look (it hides nothing itself)
+ *   npm run moderate -- looks-fine prompt 12  take a post off that list; the post stays as it is
  *   npm run moderate -- recent [count]      the newest prompts and answers (default 20)
  *   npm run moderate -- remove prompt 12    delete a prompt, its answers and their reports
  *   npm run moderate -- remove answer 34    delete one answer and its reports
@@ -52,6 +54,7 @@ import {
   TABLE_REPORT_BLOCK_THRESHOLD,
   TABLE_SEAT_REPORT_ITEM_TYPE,
 } from '../src/server/tables.ts';
+import { clearFlag, listFlagged } from '../src/server/wallReview.ts';
 import {
   dispatchWaitlistDrip,
   getWaitlistSummary,
@@ -120,6 +123,25 @@ function listReported(): void {
     const hidden = row.reports >= 3 ? ' HIDDEN' : '';
     console.log(`${row.type} ${row.id}  ${row.reports} report(s)${hidden}  ${when(row.last)}  ${preview(row.text ?? '(deleted)')}`);
   }
+}
+
+function listFlags(): void {
+  const rows = listFlagged(db);
+  if (rows.length === 0) {
+    console.log('Nothing is flagged.');
+    return;
+  }
+  for (const row of rows) {
+    console.log(`${row.type} ${row.id}  maybe ${row.kind} (${Number(row.score).toFixed(1)} of 2)  ${when(row.at)}  ${preview(row.text)}`);
+  }
+  console.log('Still on the wall. Either: remove <prompt|answer> <id>, or: looks-fine <prompt|answer> <id>');
+}
+
+function looksFine(): void {
+  const { itemType, itemId } = parseItem();
+  console.log(
+    clearFlag(db, itemType, itemId, Date.now()) ? `${itemType} ${itemId} is off the list. Nothing changed on the wall.` : `${itemType} ${itemId} is not flagged.`,
+  );
 }
 
 function listTableReports(): void {
@@ -540,6 +562,12 @@ async function main(): Promise<void> {
     case 'reported':
       listReported();
       break;
+    case 'flagged':
+      listFlags();
+      break;
+    case 'looks-fine':
+      looksFine();
+      break;
     case 'recent':
       listRecent();
       break;
@@ -603,7 +631,7 @@ async function main(): Promise<void> {
     default:
       console.log(
         [
-          'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
+          'Usage: npm run moderate -- reported | flagged | looks-fine <prompt|answer> <id> | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
           '                          invite [count] | group <label> [maxUses] [hours] | groups | revoke-group <code> | ban-group <code>',
           '                          who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
           '                          export <userId> | erase <userId> --yes',

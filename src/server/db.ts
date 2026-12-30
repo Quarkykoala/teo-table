@@ -243,6 +243,18 @@ CREATE TABLE IF NOT EXISTS love_bonds (
 );
 CREATE INDEX IF NOT EXISTS idx_love_bonds_b ON love_bonds(b_id);
 
+-- Posts a model thinks a person should look at (spec 010). A note for the moderator only: it hides nothing and names nobody.
+CREATE TABLE IF NOT EXISTS wall_flags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  prompt_id INTEGER UNIQUE REFERENCES prompts(id) ON DELETE CASCADE,
+  answer_id INTEGER UNIQUE REFERENCES answers(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('insult', 'threat', 'scam', 'spam')),
+  score REAL NOT NULL,
+  created_at INTEGER NOT NULL,
+  reviewed_at INTEGER,
+  CHECK ((prompt_id IS NULL) <> (answer_id IS NULL))
+);
+
 -- A seat for the next nightly drop. outcome stays NULL until the drop has run; a paired seat is deleted.
 CREATE TABLE IF NOT EXISTS drop_seats (
   user_id TEXT PRIMARY KEY,

@@ -99,6 +99,7 @@ import {
 import { WAITING_MS, type Decide, type DecisionFeature, type Decisions } from './decide.ts';
 import { createMapQueue, type MapReader } from './mapReader.ts';
 import { learnMeanings, loadMeaning } from './meaning.ts';
+import { flagPost } from './wallReview.ts';
 import { MAX_NODES } from '../lovemap/nodeExtractor.ts';
 import { GROW_NODES, MIN_MAP_NODES } from '../lovemap/questions.ts';
 import { createIpCountryLookup, type IpCountryLookup } from './ipCountry.ts';
@@ -348,6 +349,26 @@ export function createApp(options: CreateAppOptions): express.Express {
     decisions = null,
   } = options;
   const deciderFor = (feature: DecisionFeature): Decide | null => (decisions?.features.has(feature) ? decisions.decide : null);
+  /** Gives a model a moment while someone waits. True when it finished; otherwise it goes on by itself, for next time. */
+  const withinWait = async (what: string, work: Promise<unknown>): Promise<boolean> => {
+    const done = work.then(() => true, (error: unknown) => {
+      console.warn(`[decisions] ${what} without a model: ${error instanceof Error ? error.name : 'unknown'}`);
+      return false;
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), WAITING_MS);
+    });
+    return Promise.race([done, late]).finally(() => clearTimeout(timer));
+  };
+
+  /** Express 4 does not catch a rejected handler by itself. */
+  const settled =
+    (run: (req: Request, res: Response) => Promise<void>) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      run(req, res).catch(next);
+    };
+
   const operator = {
     name: (options.operator?.name ?? process.env.OPERATOR_NAME ?? '').trim() || null,
     contactEmail: (options.operator?.contactEmail ?? process.env.PRIVACY_CONTACT_EMAIL ?? '').trim() || null,
@@ -395,6 +416,7 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   const ceremonies = new Map<string, PendingCeremony>();
   const mapQueue = createMapQueue();
+  const reviewQueue = createMapQueue();
   const tableDrafts = createTableDraftStore();
 
   const startCeremony = (ceremony: PendingCeremony): string => {
@@ -451,6 +473,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   const app = express();
   // Tests wait on this; nothing else does.
   app.locals.mapIdle = mapQueue.idle;
+  app.locals.reviewIdle = reviewQueue.idle;
   app.disable('x-powered-by');
   app.set('etag', false);
   // Gzip everything compressible, including the speech engine.
@@ -1430,6 +1453,12 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
   };
 
+  /** Leaves a note for the moderator when a post looks harmful. The writer sees no difference. */
+  const review = (kind: 'answer' | 'prompt', id: number): void => {
+    const decide = deciderFor('wall-review');
+    if (decide) reviewQueue.add(() => flagPost(db, decide, kind, id, now));
+  };
+
   app.get('/api/wall', (req: Request, res: Response) => {
     const sort = parseSort(req.query.sort);
     if (!sort.ok) {
@@ -1478,6 +1507,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
     const prompt: WallPrompt = createPrompt(db, { userId, ...parsed.value }, now());
     growMap('prompt', prompt.id, userId);
+    review('prompt', prompt.id);
     res.status(201).json({ prompt });
   });
 
@@ -1503,6 +1533,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     growMap('answer', answer.id, userId);
+    review('answer', answer.id);
     res.status(201).json({ answer });
   });
 
@@ -1603,7 +1634,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json({ meter: result.meter });
   });
 
-  app.post('/api/tables/:id/answer', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
+  app.post('/api/tables/:id/answer', requireMember, requireAgreement, guardWrites, settled(async (req, res) => {
     const raw = bodyOf(req);
     const parsed = validatePost(
       { ...raw, text: raw.body !== undefined ? raw.body : raw.text },
@@ -1624,7 +1655,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     res.json({ table: result.table });
-  });
+  }));
 
   app.post(
     '/api/tables/:id/report',
@@ -1742,26 +1773,6 @@ export function createApp(options: CreateAppOptions): express.Express {
       return null;
     }
   };
-
-  /** Gives a model a moment while someone waits. True when it finished; otherwise it goes on by itself, for next time. */
-  const withinWait = async (what: string, work: Promise<unknown>): Promise<boolean> => {
-    const done = work.then(() => true, (error: unknown) => {
-      console.warn(`[decisions] ${what} without a model: ${error instanceof Error ? error.name : 'unknown'}`);
-      return false;
-    });
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), WAITING_MS);
-    });
-    return Promise.race([done, late]).finally(() => clearTimeout(timer));
-  };
-
-  /** Express 4 does not catch a rejected handler by itself. */
-  const settled =
-    (run: (req: Request, res: Response) => Promise<void>) =>
-    (req: Request, res: Response, next: NextFunction): void => {
-      run(req, res).catch(next);
-    };
 
   app.post('/api/love-map', requireMember, requireAgreement, guardWrites, settled(async (req, res) => {
     const userId = String(res.locals.userId);
