@@ -23,7 +23,7 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - Never paired: blocked pairs, members blocked by reports, banned or deleted accounts, anyone who has not accepted the current terms, anyone already in an open room.
 
 ## The drop
-- Daily at `DROP_TIME` in `DROP_TIME_ZONE` (default 21:00 Asia/Kolkata, as in the prototype). Shown in each viewer's own time. The schedule follows daylight saving.
+- Daily at `DROP_TIME` in `DROP_TIME_ZONE` (default 21:00 Asia/Kolkata, as in the prototype; production uses 21:00 America/New_York). Shown in each viewer's own time. The schedule follows daylight saving.
 - Saving a seat covers the next drop only, and needs a map, a country, the 18+ and terms ticks, and no room that will still be open.
 - The server checks every 15 seconds. If it was down for more than 10 minutes past the drop, those seats are marked missed rather than run late.
 - A drop table lasts 30 minutes. There are no notifications yet, so 5 minutes (the prototype) would lose most pairs.

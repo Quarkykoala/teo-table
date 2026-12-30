@@ -999,7 +999,7 @@ export default function App() {
       </main>
 
       <footer className="wall-footer">
-        TwoTable — written by people, read by people. No likes. No algorithms. No AI.
+        TwoTable — written by people, read by people. No likes. No AI.
         <nav className="wall-footer-links" aria-label="Legal">
           <a href="/terms">Terms</a>
           <a href="/privacy">Privacy</a>
