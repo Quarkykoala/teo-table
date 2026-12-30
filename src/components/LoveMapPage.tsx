@@ -77,7 +77,7 @@ function ShareLink({ token, act, busy }: { token: string | null; act: Act; busy:
 }
 
 const READING_TEXT =
-  'Google’s Gemini reads your map answers and what you answer on the wall under your name, to find what matters to you and connect it. It only picks from your own words. It never sees chats, table answers or anonymous posts.';
+  'Google’s Gemini, reached through OpenRouter, reads your map answers and what you answer on the wall under your name, to find what matters to you and connect it. It only picks from your own words. It never sees chats, table answers or anonymous posts.';
 
 function Reading({ on, act, busy }: { on: boolean; act: Act; busy: boolean }) {
   return (

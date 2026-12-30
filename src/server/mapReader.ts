@@ -207,29 +207,37 @@ export function createMapReader(decide: Decide): MapReader {
 
 export class ReaderBusyError extends Error {}
 
-/** Gemini Decision 2 scores and chooses; it has no way to write text. Errors never carry what was sent. */
-export function geminiDecide(apiKey: string): Decide {
-  return async (input, questions, timeoutMs) => {
-    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/decisions', {
+/**
+ * Gemini Decision 2 through OpenRouter. It scores and chooses; it has no way to write text. Only Google's own
+ * servers may answer, and only while they do not collect what is sent. Errors never carry what was sent.
+ */
+export function openRouterDecide(apiKey: string): Decide {
+  return async (state, questions, timeoutMs) => {
+    const response = await fetch('https://openrouter.ai/api/alpha/decisions', {
       method: 'POST',
-      headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'gemini-decision-2', input, questions }),
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'google/gemini-decision-2',
+        state,
+        questions,
+        provider: { only: ['google-vertex'], data_collection: 'deny' },
+      }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
-      const message = `Gemini answered ${response.status}`;
+      const message = `OpenRouter answered ${response.status}`;
       throw response.status === 429 || response.status >= 500 ? new ReaderBusyError(message) : new Error(message);
     }
     const { answers } = (await response.json()) as { answers?: Reply };
-    if (!answers) throw new Error('Gemini sent no answers');
+    if (!answers) throw new Error('OpenRouter sent no answers');
     return answers;
   };
 }
 
 /** Null without a key: maps are then made by the word list alone, and members are not offered the choice. */
 export function createMapReaderFromEnv(env: NodeJS.ProcessEnv): MapReader | null {
-  const key = env.GEMINI_API_KEY?.trim();
-  return key ? createMapReader(geminiDecide(key)) : null;
+  const key = env.OPENROUTER_API_KEY?.trim();
+  return key ? createMapReader(openRouterDecide(key)) : null;
 }
 
 /** One job at a time, after the member already has their reply. A failed job is dropped: the map just stays as it was. */

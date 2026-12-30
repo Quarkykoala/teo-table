@@ -31,13 +31,13 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 ## Learning from what someone writes
 “No AI” on TwoTable means people don't post AI-written words. The app may use AI, but it never writes in anyone's name.
 
-- **Opt-in.** “Learn from what I write” is off until the member turns it on (`love_maps.reading`). Without it, or without `GEMINI_API_KEY`, the word list does everything.
+- **Opt-in.** “Learn from what I write” is off until the member turns it on (`love_maps.reading`). Without it, or without `OPENROUTER_API_KEY`, the word list does everything.
 - **What it reads:** answers to map questions, the quotes on the map, and wall answers posted under the member's name after they turned it on. **Never** rooms, table answers, drop questions, anonymous posts, or other people's words, including the wall question. Chats are off limits until decided otherwise.
-- **What it does** (`src/server/mapReader.ts`, Gemini Decision 2, which can score and choose but not write): scores every run of up to 9 of the member's own words; scores how each new thing relates to what is there; chooses the next daily question among those never answered.
+- **What it does** (`src/server/mapReader.ts`, Gemini Decision 2 through OpenRouter's Decisions API, which can score and choose but not write): scores every run of up to 9 of the member's own words; scores how each new thing relates to what is there; chooses the next daily question among those never answered.
 - **How the map responds:** the same thing said again makes the mark bigger and brighter; related things are joined by a real connection (`love_links`) in place of the guessed one; something new and clearly personal is added. A wall answer adds at most 2 things, and only with a higher score than a map answer needs.
 - **When:** picking quotes from a map answer happens while the member waits (4 seconds at most, then the word list takes over). Connecting, choosing the next question and reading the wall happen afterwards, one job at a time, in memory. A lost job means the map stays as it was.
 - Deleting a wall answer takes what came from it off the map. Turning it off stops the reading and keeps the map.
-- Use a paid Gemini plan with real members: Google may use free-plan data to improve its products.
+- Requests may only go to Google's own servers, and only with data collection refused. Keep prompt logging off in the OpenRouter account.
 
 ## Matching
 - Weight of a thing = `1 / ln(1 + people who have it)`. Same concept counts fully; same theme counts 35%.
