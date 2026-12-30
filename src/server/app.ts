@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
-import type { MePosts, ReportResult, WaitlistResponse, WallAnswer, WallPage, WallPrompt, WallUser } from '../types.ts';
+import type { MePosts, ReportResult, WaitlistResponse, WallAnswer, WallPage, WallPrompt, WallUser, OperatorInfo } from '../types.ts';
 import {
   REAUTH_WINDOW_MS,
   SESSION_TTL_MS,
@@ -727,7 +727,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   // ---------- terms, privacy and your data (spec 008) ----------
 
   app.get('/api/legal', (_req: Request, res: Response) => {
-    res.json(operator);
+    res.json({ ...operator, mapReading: mapReader !== null } satisfies OperatorInfo);
   });
 
   app.post('/api/me/agreement', requireMember, (req: Request, res: Response) => {

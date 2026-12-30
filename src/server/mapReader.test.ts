@@ -109,6 +109,7 @@ test('the reader is off until a member turns it on', async () => {
   });
   await withMember(null, async ({ call }) => {
     assert.equal((await call('GET', '/api/love-map')).body.canRead, false);
+    assert.equal((await call('GET', '/api/legal')).body.mapReading, false);
     assert.equal((await call('POST', '/api/love-map', { answers: ANSWERS, reading: true })).body.map.reading, false);
   });
 });

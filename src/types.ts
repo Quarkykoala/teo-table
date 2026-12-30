@@ -13,6 +13,8 @@ export interface WallUser {
 
 /** Who runs the site, for /privacy and /terms. Null while the operator has not set it. */
 export interface OperatorInfo {
+  /** Members are offered “Learn from what I write”, so the privacy notice must explain it. */
+  mapReading: boolean;
   name: string | null;
   contactEmail: string | null;
 }

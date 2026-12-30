@@ -31,6 +31,7 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 ## Learning from what someone writes
 “No AI” on TwoTable means people don't post AI-written words. The app may use AI, but it never writes in anyone's name.
 
+- **Not offered to members.** Decided 2026-12-31: members' words are not shared with an outside AI, so production has no `OPENROUTER_API_KEY`. The choice, its routes' effect and its privacy text all stay hidden, and `/privacy` says no AI reads members' words. The rest of this section is what happens if that changes.
 - **Opt-in.** “Learn from what I write” is off until the member turns it on (`love_maps.reading`). Without it, or without `OPENROUTER_API_KEY`, the word list does everything.
 - **What it reads:** answers to map questions, the quotes on the map, and wall answers posted under the member's name after they turned it on. **Never** rooms, table answers, drop questions, anonymous posts, or other people's words, including the wall question. Chats are off limits until decided otherwise.
 - **What it does** (`src/server/mapReader.ts`, Gemini Decision 2 through OpenRouter's Decisions API, which can score and choose but not write): scores every run of up to 9 of the member's own words; scores how each new thing relates to what is there; chooses the next daily question among those never answered.
