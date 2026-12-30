@@ -1,5 +1,6 @@
 /** Typed fetch helpers for the wall API. Every call either resolves with typed data or throws ApiError. */
 
+import { READING_VERSION } from './legal';
 import type {
   GeneratedRecoveryCodes,
   InviteLookup,
@@ -558,10 +559,12 @@ const send = <T,>(path: string, method: 'POST' | 'DELETE', body: unknown = {}): 
   request<T>(path, { method, body: JSON.stringify(body) });
 
 export const getLoveMap = (): Promise<{ map: LoveMapView | null; canRead: boolean }> => request('/api/love-map');
-/** `reading` is only sent with a first map; making it again keeps the member's choice. */
-export const saveLoveMap = (answers: MapAnswerInput[], reading?: boolean): MapReply =>
-  send('/api/love-map', 'POST', { answers, reading });
-export const setMapReading = (on: boolean): MapReply => send('/api/love-map/reading', 'POST', { on });
+/** A yes to “Let AI read what I write” only comes with a first map; making it again keeps the member's choice. */
+export const saveLoveMap = (answers: MapAnswerInput[], saysYes = false): MapReply =>
+  send('/api/love-map', 'POST', { answers, readingVersion: saysYes ? READING_VERSION : undefined });
+export const setMapReading = (on: boolean): MapReply =>
+  on ? send('/api/love-map/reading', 'POST', { readingVersion: READING_VERSION }) : send('/api/love-map/reading', 'DELETE');
+export const getSuggestedPrompts = (): Promise<{ prompts: WallPrompt[] }> => request('/api/wall/suggested');
 export const growLoveMap = (answer: MapAnswerInput): Promise<GrowResult> => send('/api/love-map/grow', 'POST', answer);
 export const deleteLoveMap = (): MapReply => send('/api/love-map', 'DELETE');
 export const removeLoveNode = (id: number): MapReply => send(`/api/love-map/nodes/${id}`, 'DELETE');

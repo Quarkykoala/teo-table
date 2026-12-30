@@ -362,9 +362,12 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['love_nodes', 'created_at', 'INTEGER'],
   ['love_nodes', 'mentions', 'INTEGER NOT NULL DEFAULT 1'],
   ['love_maps', 'asked', "TEXT NOT NULL DEFAULT '[]'"],
-  // Off until the member turns it on: the map reader may read their map answers and named wall answers (spec 009).
+  // The yes to an earlier, narrower wording. Not used any more: see reading_version.
   ['love_maps', 'reading', 'INTEGER NOT NULL DEFAULT 0'],
   ['love_maps', 'next_question', 'TEXT'],
+  // Which wording of “Let AI read what I write” the member said yes to, and when. NULL is no (spec 010).
+  ['love_maps', 'reading_version', 'TEXT'],
+  ['love_maps', 'reading_at', 'INTEGER'],
   // Set when a thing came from the wall, so deleting that answer takes it off the map too.
   ['love_nodes', 'wall_answer_id', 'INTEGER REFERENCES answers(id) ON DELETE CASCADE'],
   ['love_nodes', 'wall_prompt_id', 'INTEGER REFERENCES prompts(id) ON DELETE CASCADE'],

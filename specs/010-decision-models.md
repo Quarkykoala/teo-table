@@ -3,8 +3,8 @@
 A decision model scores and chooses among what we give it. It cannot write, so nothing it produces is ever shown as someone's words. Built 2026-12-31, **off for real members**.
 
 ## Limits
-- **Nothing here is on in production.** `createDecisionsFromEnv` returns nothing there, even with a key. Turning a feature on for members needs the operator's explicit yes and a `/privacy` that says so, in the same change.
-- Locally, each feature is switched on by name: `OPENROUTER_API_KEY` plus `DECISION_FEATURES=matching,wall-review,wall-order,table-score`. A key alone turns on none of them.
+- **Nothing here is on in production.** Setting the two variables there needs the operator's explicit yes. `/privacy` changes with them by itself. The wall review and the table score cannot be switched on there without changing `createDecisionsFromEnv`.
+- **A key alone turns on nothing.** `MEMBER_LEARNING=on` plus `OPENROUTER_API_KEY` offers members the choice below, which covers map reading, matching and suggested questions. `DECISION_FEATURES=wall-review,table-score` works on a developer's machine only.
 - Requests go to Google's own servers only, with data collection refused (`src/server/decide.ts`).
 - Rooms are never read. Anonymous posts are never joined to a person.
 - Every feature has an answer of its own when the model is off, slow or down: today's rules.
@@ -13,13 +13,21 @@ A decision model scores and chooses among what we give it. It cannot write, so n
 
 | Name | Reads | Without a model |
 | - | - | - |
-| `matching` | Map quotes of two members who both turned reading on | Word list |
-| map reading (spec 009) | A member's own map answers and named wall posts, after they turned reading on | Word rules |
+| matching | Map quotes of two members who both said yes | Word list |
+| map reading (spec 009) | A member's own map answers and named wall posts, if they said yes | Word rules |
 | `wall-review` | The words of any new wall post, anonymous ones too, without the author | Members' reports, as today |
-| `wall-order` | Map quotes of a member who turned reading on, and open wall questions by others, without authors | The wall's own order |
+| suggested questions | Map quotes of a member who said yes; open wall questions posted under their name by others who said yes, and the site's own | No suggestions; the wall as it is |
 | `table-score` | Two finished answers at one table, and its question | Word meter |
 
-`wall-review`, `wall-order` and `table-score` read words of people who did not turn reading on. Table answers are not public, so that one needs its own decision.
+`wall-review` and `table-score` read words of people who were never asked, so each needs its own decision. Table answers are not public.
+
+## The choice: “Let AI read what I write”
+- One yes covers map reading, matching and suggested questions. Off by default; offered when making a first map and on the map page. The wording is in `ReadingChoice.tsx`.
+- **The yes is to a wording.** `love_maps.reading_version` holds the `READING_VERSION` the member saw, and `reading_at` when. Raise the version when more is sent or it is used for more: every earlier yes then stops counting and members are asked again. The old `reading` column is ignored. The page sends the version it showed, so an old open page cannot say yes to new wording.
+- **`READERS` in `loveMap.ts` is the only rule for whose words may be sent.** It is asked before every request, between the steps of one job, and again before saving. A request already on its way cannot be called back; its result is thrown away.
+- Both people must have said yes before any words of either are compared. A visitor who answers an overlap link's questions is never read.
+- Saying no deletes subjects, scores with others, connections the model found, the chosen next question and remembered suggestions. Quotes stay. It works even when the feature is off or new terms are waiting. Deleting the map or account does the same.
+- A suggested question by a named member shows that its writer said yes too.
 
 ## Matching by meaning (`meaning.ts`)
 1. Each thing on a map is sorted once into up to three subjects (`love_nodes.subjects`).
@@ -28,7 +36,6 @@ A decision model scores and chooses among what we give it. It cannot write, so n
 - From 1.5 it is the same thing and counts fully; from 0.9 it is related and counts 35%; below that it is no match, even if a word is shared. A pair never asked about falls back to the word list.
 - Code still does the rest: rarity (counting everyone who has it, in whatever words), blocks, bans, and who has met.
 - The drop never waits for a model. Pairs are compared during the ten minutes before it. An overlap link waits four seconds at most. A visitor without a map is matched by words.
-- Turning reading off deletes the subjects and scores.
 
 ## Map memory (`mapReader.ts`)
 - The reader chooses among whole statements, alone or joined to their neighbours, so “Lighthouses, I have been to thirty one of them” keeps its lighthouses. Cut-out pieces are used on a map answer only when no whole statement will do, and never on a wall post.
@@ -40,8 +47,9 @@ A decision model scores and chooses among what we give it. It cannot write, so n
 - Marks insults, threats, scams and spam in `wall_flags`. It never hides, reports, bans or tells anyone.
 - `npm run moderate -- flagged` lists them. A person then uses `remove`, or `looks-fine` to clear the note.
 
-## Wall order (`wallOrder.ts`)
-- `GET /api/wall/suggested` gives five open questions. No page uses it yet.
+## Suggested questions (`wallOrder.ts`)
+- `GET /api/wall/suggested` gives up to three open questions scoring 1.5 or more of 3, shown above the wall as “Close to your map”. The wall's own order never changes.
+- The order is kept in memory until the map or the open questions change.
 
 ## Table score (`tableScore.ts`)
 - Only once both have answered, and never for a reported table. Drafts are never read, so the meter while typing is always the word meter.

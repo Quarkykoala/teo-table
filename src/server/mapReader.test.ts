@@ -11,6 +11,7 @@ import { createApp } from './app.ts';
 import { createDatabase } from './db.ts';
 import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
 import { learnFromWall } from './loveMap.ts';
+import { READING_VERSION } from '../legal.ts';
 import { ReaderBusyError, type Decide } from './decide.ts';
 import { createMapQueue, createMapReader } from './mapReader.ts';
 
@@ -57,7 +58,7 @@ async function withMember(
   const db = createDatabase(':memory:');
   const many = { max: 100_000 };
   const app = createApp({
-    db, now: () => time, passkeys: fakePasskeys(), mapReader: decide && createMapReader(decide),
+    db, now: () => time, passkeys: fakePasskeys(), decisions: { learning: decide },
     rateLimit: many, ipRateLimit: many, authRateLimit: many,
   });
   const server = app.listen(0, '127.0.0.1');
@@ -104,6 +105,9 @@ test('the reader is off until a member turns it on', async () => {
     assert.equal((await call('GET', '/api/love-map')).body.canRead, true);
     const { map } = (await call('POST', '/api/love-map', { answers: ANSWERS })).body;
     assert.equal(map.reading, false);
+    for (const body of [{ on: true }, { readingVersion: '2026-12-30' }]) {
+      assert.equal((await call('POST', '/api/love-map/reading', body)).status, 409, 'a yes to another wording does not count');
+    }
     const prompt = (await call('POST', '/api/prompts', { ...typed('What do you do on Sundays?'), anonymous: false })).body.prompt;
     await call('POST', `/api/prompts/${prompt.id}/answers`, { ...typed('I name my sourdough starters'), anonymous: false });
     await idle();
@@ -113,14 +117,14 @@ test('the reader is off until a member turns it on', async () => {
   await withMember(null, async ({ call }) => {
     assert.equal((await call('GET', '/api/love-map')).body.canRead, false);
     assert.equal((await call('GET', '/api/legal')).body.mapReading, false);
-    assert.equal((await call('POST', '/api/love-map', { answers: ANSWERS, reading: true })).body.map.reading, false);
+    assert.equal((await call('POST', '/api/love-map', { answers: ANSWERS, readingVersion: READING_VERSION })).body.map.reading, false);
   });
 });
 
 test('a map picks the telling quotes, connects them, and chooses the next question', async () => {
   const gemini = standIn(PICKS, [['make pancakes with my sister', 'I name my sourdough starters', 1.2]]);
   await withMember(gemini.decide, async ({ call, idle, set }) => {
-    const saved = (await call('POST', '/api/love-map', { answers: ANSWERS, reading: true })).body.map;
+    const saved = (await call('POST', '/api/love-map', { answers: ANSWERS, readingVersion: READING_VERSION })).body.map;
     assert.deepEqual(quotes(saved), Object.keys(PICKS));
     await idle();
     const { map } = (await call('GET', '/api/love-map')).body;
@@ -142,7 +146,7 @@ test('when the reader is down, the word list makes and grows the map', async () 
   const gemini = standIn(PICKS);
   gemini.fail();
   await withMember(gemini.decide, async ({ call, set, idle }) => {
-    const saved = await call('POST', '/api/love-map', { answers: ANSWERS, reading: true });
+    const saved = await call('POST', '/api/love-map', { answers: ANSWERS, readingVersion: READING_VERSION });
     assert.equal(saved.status, 200);
     assert.ok(saved.body.map.nodes.length >= 3);
     await idle();
@@ -155,7 +159,7 @@ test('a named wall answer joins the map, and leaves with the answer', async () =
   const quote = 'I call my grandmother every Sunday';
   const gemini = standIn({ ...PICKS, [quote]: 2.4 }, [['make pancakes with my sister', quote, 1.3]]);
   await withMember(gemini.decide, async ({ call, idle }) => {
-    const first = (await call('POST', '/api/love-map', { answers: ANSWERS, reading: true })).body.map;
+    const first = (await call('POST', '/api/love-map', { answers: ANSWERS, readingVersion: READING_VERSION })).body.map;
     const prompt = (await call('POST', '/api/prompts', { ...typed('What is the secret prompt text?'), anonymous: true })).body.prompt;
     const { answer } = (await call('POST', `/api/prompts/${prompt.id}/answers`, { ...typed(quote), anonymous: false })).body;
     await idle();
@@ -170,7 +174,7 @@ test('a named wall answer joins the map, and leaves with the answer', async () =
     assert.equal((await call('DELETE', `/api/answers/${answer.id}`)).status, 200);
     assert.deepEqual(quotes((await call('GET', '/api/love-map')).body.map), quotes(first));
 
-    await call('POST', '/api/love-map/reading', { on: false });
+    await call('DELETE', '/api/love-map/reading');
     const before = gemini.sent.length;
     await call('POST', `/api/prompts/${prompt.id}/answers`, { ...typed(quote), anonymous: false });
     await idle();
@@ -181,7 +185,7 @@ test('a named wall answer joins the map, and leaves with the answer', async () =
 test('chats, table answers and anonymous posts are never read', async () => {
   const gemini = standIn(PICKS);
   await withMember(gemini.decide, async ({ db, call, idle }) => {
-    await call('POST', '/api/love-map', { answers: ANSWERS, reading: true });
+    await call('POST', '/api/love-map', { answers: ANSWERS, readingVersion: READING_VERSION });
     const { id } = db.prepare('SELECT user_id AS id FROM love_maps').get() as { id: string };
     db.prepare("INSERT INTO tables (id, prompt, created_at, expires_at) VALUES ('t', 'p', 1, 2)").run();
     db.prepare("INSERT INTO table_seats (table_id, user_id, country, answer_body) VALUES ('t', ?, 'IN', 'SECRET table answer')").run(id);
@@ -215,11 +219,21 @@ test('a thought is offered whole, with the thing it is about', () => {
   }
 });
 
+test('an answer that names the thing first keeps the thing', () => {
+  const offered = (text: string) => wholeThoughts(text, 14).map(({ quote }) => quote);
+  const keyboards = offered('Right now it is mechanical keyboards. I have built four of them and my wife thinks I am insane.');
+  assert.ok(keyboards.includes('mechanical keyboards. I have built four of them'), keyboards.join(' / '));
+  assert.ok(!keyboards.includes('mechanical keyboards'), 'the name alone is cut off');
+  assert.ok(!offered('I live on bread and my grandmother’s jam.').includes('I live on bread'), 'nothing is cut off');
+  assert.ok(offered('It’s old maps. I cannot throw one away.').includes('old maps. I cannot throw one away'));
+  assert.ok(!offered('It is what it is and I have stopped fighting. I sleep well.').some((quote) => quote.includes('fighting. I')));
+});
+
 test('a wall question can join the map, small talk cannot, and the word rules take over when the reader is down', async () => {
   const quote = 'Why do I always cry at airports?';
   const gemini = standIn({ ...PICKS, [quote]: 2.2, 'I had soup for lunch today': 2.2 });
   await withMember(gemini.decide, async ({ call, idle }) => {
-    const first = (await call('POST', '/api/love-map', { answers: ANSWERS, reading: true })).body.map;
+    const first = (await call('POST', '/api/love-map', { answers: ANSWERS, readingVersion: READING_VERSION })).body.map;
     const { prompt } = (await call('POST', '/api/prompts', { ...typed(quote), anonymous: false })).body;
     await idle();
     const added = (await call('GET', '/api/love-map')).body.map.nodes.at(-1);

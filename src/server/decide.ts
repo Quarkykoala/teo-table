@@ -49,21 +49,26 @@ export function openRouterDecide(
   };
 }
 
-/** What may be switched on besides map reading, each by name in DECISION_FEATURES. */
-const FEATURES = ['matching', 'wall-review', 'wall-order', 'table-score'] as const;
-export type DecisionFeature = (typeof FEATURES)[number];
+/** Each part of the app gets its own, so none can use a model that was switched on for another. Null is off. */
 export interface Decisions {
-  decide: Decide;
-  features: ReadonlySet<DecisionFeature>;
+  /** What members say yes to together: their map, matching by meaning and suggested questions. */
+  learning: Decide | null;
+  wallReview: Decide | null;
+  tableScore: Decide | null;
 }
 
 /**
- * Null unless there is a key and at least one named feature. Never on in production: turning one on for real
- * members needs their operator's yes and a privacy page that says so, which means changing this line with it.
+ * A key alone turns on nothing. `MEMBER_LEARNING=on` offers members the choice, and only those who say yes are read.
+ * The wall review and the table score read people who were never asked, so they work on a developer's machine only:
+ * using them for real members needs their operator's yes and a privacy page that says so, and a change to this code.
  */
-export function createDecisionsFromEnv(env: NodeJS.ProcessEnv, production: boolean): Decisions | null {
+export function createDecisionsFromEnv(env: NodeJS.ProcessEnv, production: boolean): Decisions {
   const key = env.OPENROUTER_API_KEY?.trim();
-  const wanted = (env.DECISION_FEATURES ?? '').split(',').map((name) => name.trim());
-  const features = new Set(FEATURES.filter((name) => wanted.includes(name)));
-  return production || !key || features.size === 0 ? null : { decide: openRouterDecide(key), features };
+  const decide = key ? openRouterDecide(key) : null;
+  const local = production ? [] : (env.DECISION_FEATURES ?? '').split(',').map((name) => name.trim());
+  return {
+    learning: env.MEMBER_LEARNING?.trim() === 'on' ? decide : null,
+    wallReview: local.includes('wall-review') ? decide : null,
+    tableScore: local.includes('table-score') ? decide : null,
+  };
 }

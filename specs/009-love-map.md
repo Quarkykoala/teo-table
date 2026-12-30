@@ -40,13 +40,13 @@ Decided 2026-12-31: a map is made of everything a member writes or says outside 
 ## Learning from what someone writes
 “No AI” on TwoTable means people don't post AI-written words. The app may use AI, but it never writes in anyone's name.
 
-- **Not offered to members.** Decided 2026-12-31: members' words are not shared with an outside AI, so production has no `OPENROUTER_API_KEY`. The choice, its routes' effect and its privacy text all stay hidden, and `/privacy` says no AI reads members' words. The rest of this section is what happens if that changes.
-- **Opt-in.** “Learn from what I write” is off until the member turns it on (`love_maps.reading`). Without it, or without `OPENROUTER_API_KEY`, the word list does everything.
-- **What it reads:** answers to map questions, the quotes on the map, and wall answers and questions posted under the member's name after they turned it on. **Never** rooms, table answers, drop questions, anonymous posts, or other people's words, including the wall question being answered. (Matching between two members who both turned it on is spec 010, and also off.) Chats are off limits until decided otherwise.
+- **Not offered to members.** Decided 2026-12-31: members' words are not shared with an outside AI, so production has neither `OPENROUTER_API_KEY` nor `MEMBER_LEARNING=on`; both are needed. The choice, its routes' effect and its privacy text all stay hidden, and `/privacy` says no AI reads members' words. The rest of this section is what happens if that changes.
+- **Opt-in.** “Let AI read what I write” (spec 010) is off until the member says yes. Without it the word list does everything.
+- **What it reads:** answers to map questions, the quotes on the map, and wall answers and questions posted under the member's name, for those who said yes. **Never** rooms, table answers, drop questions, anonymous posts, or other people's words, including the wall question being answered. (Matching two members who both said yes, and suggested questions, are spec 010.) Chats are off limits until decided otherwise.
 - **What it does** (`src/server/mapReader.ts`, Gemini Decision 2 through OpenRouter's Decisions API, which can score and choose but not write): scores whole statements in the member's own words (see spec 010); scores how each new thing relates to what is there; chooses the next daily question among those never answered.
 - **How the map responds:** the same thing said again makes the mark bigger and brighter; related things are joined by a real connection (`love_links`) in place of the guessed one; something new and clearly personal is added. A wall answer adds at most 2 things, and only with a higher score than a map answer needs.
 - **When:** picking quotes from a map answer happens while the member waits (4 seconds at most, then the word list takes over). Connecting, choosing the next question and reading the wall happen afterwards, one job at a time, in memory. A lost job means the map stays as it was, except that a wall post then goes through the word rules.
-- Deleting a wall answer takes what came from it off the map. Turning it off stops the reading and keeps the map.
+- Deleting a wall answer takes what came from it off the map. Turning it off stops the reading, removes the connections it found, and keeps the map.
 - Requests may only go to Google's own servers, and only with data collection refused. Keep prompt logging off in the OpenRouter account.
 
 ## Matching

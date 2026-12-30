@@ -9,11 +9,13 @@ export interface WallUser {
   country?: string | null;
   /** True when this member still has to confirm they are 18+ and accept the current terms. */
   needsAgreement?: boolean;
+  /** Only there when this member said yes to “Let AI read what I write” and it is available (spec 010). */
+  suggestions?: true;
 }
 
 /** Who runs the site, for /privacy and /terms. Null while the operator has not set it. */
 export interface OperatorInfo {
-  /** Members are offered “Learn from what I write”, so the privacy notice must explain it. */
+  /** Members are offered “Let AI read what I write”, so the privacy notice must explain it. */
   mapReading: boolean;
   name: string | null;
   contactEmail: string | null;
@@ -253,7 +255,7 @@ export interface LoveMapView {
     opensAt: number | null;
     full: boolean;
   };
-  /** The member lets the map learn from what they write for prompts. */
+  /** The member said yes to “Let AI read what I write”, in its current wording. */
   reading: boolean;
   shareToken: string | null;
 }

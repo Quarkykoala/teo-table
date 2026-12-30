@@ -8,7 +8,7 @@ import { buildRarityIndex, computeOverlap, NEAR, pairDrop, type Meaning } from '
 import { conceptFor, postNodes } from '../../src/lovemap/nodeExtractor.ts';
 import { createDatabase } from '../../src/server/db.ts';
 import { GEMINI, openRouterDecide } from '../../src/server/decide.ts';
-import { loadProfiles, rarityIndexFor, saveLoveMap } from '../../src/server/loveMap.ts';
+import { loadProfiles, rarityIndexFor, saveLoveMap, startReading } from '../../src/server/loveMap.ts';
 import { createMapReader } from '../../src/server/mapReader.ts';
 import { comparePairs, findSubjects, learnMeanings, loadMeaning } from '../../src/server/meaning.ts';
 import { tableMeter } from '../../src/server/tableMeter.ts';
@@ -84,7 +84,7 @@ async function order(people: readonly questions.Person[]): Promise<void> {
   for (const { quotes, questions: list } of people) {
     const open = list.map(([text], id) => ({ id, text }));
     const best = list.filter(([, story]) => story).length;
-    const ids = await orderQuestions(decide, quotes, open);
+    const ids = (await orderQuestions(decide, quotes, open)).map(({ id }) => id);
     const hits = (top: readonly number[]) => top.slice(0, best).filter((id) => list[id][1]).length;
     console.log(`\n${quotes.join(' / ')}\n  of the first ${best}, worth asking: wall order ${hits(open.map(({ id }) => id))}, model ${hits(ids)}`);
     for (const id of ids.slice(0, best)) console.log(`    ${list[id][1] ? 'good ' : 'wrong'} ${list[id][0]}`);
@@ -108,7 +108,8 @@ async function drop(): Promise<void> {
   const names = Object.keys(PEOPLE);
   for (const name of names) {
     db.prepare('INSERT INTO users (id, display_name, created_at) VALUES (?, ?, 1)').run(name, name);
-    saveLoveMap(db, name, PEOPLE[name].map((quote) => ({ ...conceptFor(quote, 'Quirks'), quote })), 1, [], true);
+    saveLoveMap(db, name, PEOPLE[name].map((quote) => ({ ...conceptFor(quote, 'Quirks'), quote })), 1);
+    startReading(db, name, 1);
   }
   const show = (title: string, meaning?: Meaning) => {
     const profiles = loadProfiles(db);

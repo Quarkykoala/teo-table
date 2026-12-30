@@ -11,6 +11,7 @@ import { GrowMap } from './GrowMap';
 import { LivingMap } from './LivingMap';
 import { CategoryKey } from './MapDrawing';
 import { MapQuestions } from './MapQuestions';
+import { READING_TITLE, ReadingText } from './ReadingChoice';
 
 interface LoveMapPageProps {
   me: WallUser | null;
@@ -76,23 +77,20 @@ function ShareLink({ token, act, busy }: { token: string | null; act: Act; busy:
   );
 }
 
-const READING_TEXT =
-  'Google’s Gemini, reached through OpenRouter, reads your map answers and what you answer on the wall under your name, to find what matters to you and connect it. It only picks from your own words. It never sees chats, table answers or anonymous posts.';
-
 function Reading({ on, act, busy }: { on: boolean; act: Act; busy: boolean }) {
   return (
     <section className="box" aria-labelledby="map-reading-heading">
       <h2 className="box-head" id="map-reading-heading">
-        Learn from what I write
+        {READING_TITLE}
       </h2>
       <div className="box-body">
-        <p className="help-text">{READING_TEXT}</p>
+        <ReadingText />
         <div className="form-row">
           <span className="meta" role="status">
-            {on ? 'On' : 'Off'}
+            {on ? 'You said yes' : 'Off'}
           </span>
           <button type="button" className="button-secondary" onClick={() => void act(() => setMapReading(!on))} disabled={busy}>
-            {on ? 'Turn off' : 'Turn on'}
+            {on ? 'Turn it off' : 'Yes, turn it on'}
           </button>
         </div>
       </div>
@@ -250,6 +248,12 @@ export default function LoveMapPage(props: LoveMapPageProps) {
     };
   }, [signedIn, attempt]);
 
+  // The wall shows suggestions to members who said yes, so tell the rest of the app when that changes.
+  const suggestions = canRead && map?.reading ? true : undefined;
+  useEffect(() => {
+    if (me && map !== undefined && me.suggestions !== suggestions) onMeUpdated({ ...me, suggestions });
+  }, [me, map, suggestions, onMeUpdated]);
+
   // The map goes on connecting for a few seconds after an answer, so look again.
   const lookAgain = (saved: LoveMapView | null): void => {
     if (saved?.reading) window.setTimeout(() => setAttempt((count) => count + 1), 4000);
@@ -331,24 +335,30 @@ export default function LoveMapPage(props: LoveMapPageProps) {
         ) : (
           <>
           {canRead && !map ? (
-            <label className="checkbox-label map-reading-choice" htmlFor="map-reading">
-              <input
-                id="map-reading"
-                type="checkbox"
-                checked={wantsReading}
-                onChange={(event) => setWantsReading(event.target.checked)}
-              />
-              <span>
-                <strong>Learn from what I write.</strong> {READING_TEXT} You can turn this off at any time.
-              </span>
-            </label>
+            <section className="box map-reading-choice" aria-labelledby="map-reading-heading">
+              <h2 className="box-head" id="map-reading-heading">
+                {READING_TITLE}
+              </h2>
+              <div className="box-body">
+                <ReadingText />
+                <label className="checkbox-label" htmlFor="map-reading">
+                  <input
+                    id="map-reading"
+                    type="checkbox"
+                    checked={wantsReading}
+                    onChange={(event) => setWantsReading(event.target.checked)}
+                  />
+                  Yes, let AI read what I write
+                </label>
+              </div>
+            </section>
           ) : null}
           <MapQuestions
             submitLabel="Save my map"
             busyLabel="Saving…"
             onCancel={map ? () => setMaking(false) : undefined}
             onSubmit={async (answers) => {
-              const saved = (await saveLoveMap(answers, map ? undefined : canRead && wantsReading)).map;
+              const saved = (await saveLoveMap(answers, !map && canRead && wantsReading)).map;
               setMap(saved);
               lookAgain(saved);
               setMaking(false);

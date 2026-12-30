@@ -35,6 +35,7 @@ import {
   type InviteLookup,
   type SessionInfo,
 } from './accounts.ts';
+import { READING_VERSION } from '../legal.ts';
 import { deleteAccount, exportAccount } from './accountData.ts';
 import { AGREEMENT_ERROR, hasBothConsents, needsAgreement, recordAgreement } from './agreement.ts';
 import { parseCookies, serializeCookie, type CookieOptions } from './cookies.ts';
@@ -92,12 +93,13 @@ import {
   readAnswers,
   removeLoveNode,
   saveLoveMap,
-  setReading,
   setShareLink,
+  startReading,
+  stopReading,
   TOO_LITTLE_ERROR,
 } from './loveMap.ts';
-import { WAITING_MS, type Decide, type DecisionFeature, type Decisions } from './decide.ts';
-import { createMapQueue, type MapReader } from './mapReader.ts';
+import { WAITING_MS, type Decisions } from './decide.ts';
+import { createMapQueue, createMapReader, type MapReader } from './mapReader.ts';
 import { learnMeanings, loadMeaning } from './meaning.ts';
 import { scoreTable } from './tableScore.ts';
 import { createWallOrder } from './wallOrder.ts';
@@ -156,10 +158,8 @@ export interface RateLimitOptions {
 export interface CreateAppOptions {
   /** When the nightly drop happens (spec 009). */
   dropSchedule?: DropSchedule;
-  /** Reads prompt answers for members who asked for it (spec 009). None: the word list does everything. */
-  mapReader?: MapReader | null;
-  /** Decision models for the features that are switched on (spec 010). None: today's rules do everything. */
-  decisions?: Decisions | null;
+  /** Decision models for the parts that are switched on (spec 010). None: today's rules do everything. */
+  decisions?: Partial<Decisions>;
   db: DatabaseSync;
   now?: () => number;
   rateLimit?: RateLimitOptions;
@@ -347,10 +347,9 @@ export function createApp(options: CreateAppOptions): express.Express {
     production = false,
     passkeys = simpleWebAuthnPasskeys,
     dropSchedule = DEFAULT_DROP_SCHEDULE,
-    mapReader = null,
-    decisions = null,
+    decisions: { learning = null, wallReview = null, tableScore = null } = {},
   } = options;
-  const deciderFor = (feature: DecisionFeature): Decide | null => (decisions?.features.has(feature) ? decisions.decide : null);
+  const mapReader = learning && createMapReader(learning);
   /** Gives a model a moment while someone waits. True when it finished; otherwise it goes on by itself, for next time. */
   const withinWait = async (what: string, work: Promise<unknown>): Promise<boolean> => {
     const done = work.then(() => true, (error: unknown) => {
@@ -419,8 +418,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   const ceremonies = new Map<string, PendingCeremony>();
   const mapQueue = createMapQueue();
   const reviewQueue = createMapQueue();
-  const orderBy = deciderFor('wall-order');
-  const wallOrder = orderBy && createWallOrder(db, orderBy);
+  const wallOrder = learning && createWallOrder(db, learning);
   const tableDrafts = createTableDraftStore();
 
   const startCeremony = (ceremony: PendingCeremony): string => {
@@ -673,6 +671,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       displayName: account.displayName,
       invitesLeft: account.invitesLeft,
       needsAgreement: needsAgreement(db, account.id),
+      ...(learning && isReading(db, account.id) ? { suggestions: true } : {}),
     };
   };
 
@@ -792,6 +791,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
     const userId = String(res.locals.userId);
     deleteAccount(db, userId, now());
+    wallOrder?.forget();
     forgetUserDrafts(tableDrafts, userId);
     res.setHeader('Set-Cookie', sessionCookie('', 0));
     res.json({ deleted: true });
@@ -1459,8 +1459,7 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   /** Leaves a note for the moderator when a post looks harmful. The writer sees no difference. */
   const review = (kind: 'answer' | 'prompt', id: number): void => {
-    const decide = deciderFor('wall-review');
-    if (decide) reviewQueue.add(() => flagPost(db, decide, kind, id, now));
+    if (wallReview) reviewQueue.add(() => flagPost(db, wallReview, kind, id, now));
   };
 
   app.get('/api/wall', (req: Request, res: Response) => {
@@ -1488,10 +1487,10 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json(page);
   });
 
-  // Not used by any page yet (spec 010).
+  /** Only for members who said yes. Empty when nothing fits, or the model is slow or down: the wall itself never changes. */
   app.get('/api/wall/suggested', requireMember, settled(async (_req, res) => {
     const userId = String(res.locals.userId);
-    if (!wallOrder) {
+    if (!wallOrder || !isReading(db, userId)) {
       res.status(404).json({ error: 'Not found.' });
       return;
     }
@@ -1670,9 +1669,8 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    const decide = deciderFor('table-score');
-    if (decide && result.table.revealed) {
-      await withinWait('table score', scoreTable(db, decide, result.table.id));
+    if (tableScore && result.table.revealed) {
+      await withinWait('table score', scoreTable(db, tableScore, result.table.id));
       const again = getCurrentTable(db, String(res.locals.userId), now(), tableDrafts);
       if (again.status === 'seated' && again.table.id === result.table.id) result.table.meter = again.table.meter;
     }
@@ -1804,16 +1802,23 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(400).json({ error: answers.error });
       return;
     }
-    const wanted = bodyOf(req).reading;
-    const reading = mapReader !== null && (typeof wanted === 'boolean' ? wanted : isReading(db, userId));
-    const picked = await tryReading(reading, (reader) => reader.pick(answers.value, MAX_NODES));
+    // Someone's first map comes with their yes, if they gave one. After that only the switch on the map page counts.
+    const saysYes = mapReader !== null && countNodes(db, userId) === 0 && bodyOf(req).readingVersion === READING_VERSION;
+    const mayRead = (): boolean => saysYes || isReading(db, userId);
+    const found = await tryReading(mayRead(), (reader) => reader.pick(answers.value, MAX_NODES));
+    if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL').get(userId)) {
+      res.status(401).json({ error: 'This account was deleted.' });
+      return;
+    }
+    const picked = mayRead() ? found : null;
     const nodes = picked && picked.length >= MIN_MAP_NODES ? picked : byWordList.ok ? byWordList.value : null;
     if (!nodes) {
       res.status(400).json({ error: TOO_LITTLE_ERROR });
       return;
     }
-    saveLoveMap(db, userId, nodes, now(), answers.value.map((answer) => answer.question), reading);
-    if (reading && mapReader) {
+    saveLoveMap(db, userId, nodes, now(), answers.value.map((answer) => answer.question));
+    if (saysYes) startReading(db, userId, now());
+    if (mapReader && isReading(db, userId)) {
       mapQueue.add(async () => {
         await connectMap(db, mapReader, userId);
         await chooseNextQuestion(db, mapReader, userId);
@@ -1829,10 +1834,10 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(check.status).json({ error: check.error });
       return;
     }
-    const thoughts = await tryReading(isReading(db, userId), async (reader) =>
-      reader.place(await reader.pick([check.answer], GROW_NODES), knownThings(db, userId), true),
-    );
-    const result = growLoveMap(db, userId, req.body, now(), thoughts ?? []);
+    // Asked again before each step, because the member may turn it off in between.
+    const picked = await tryReading(isReading(db, userId), (reader) => reader.pick([check.answer], GROW_NODES));
+    const placed = picked && await tryReading(isReading(db, userId), (reader) => reader.place(picked, knownThings(db, userId), true));
+    const result = growLoveMap(db, userId, req.body, now(), (isReading(db, userId) && placed) || []);
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
@@ -1841,14 +1846,28 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json({ map: getLoveMap(db, userId, now()), added: result.added, returned: result.returned });
   }));
 
+  /** The page says which wording it showed, so a page left open from before a change cannot say yes to the new one. */
   app.post('/api/love-map/reading', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
     const userId = String(res.locals.userId);
-    setReading(db, userId, mapReader !== null && bodyOf(req).on === true);
+    if (!mapReader || bodyOf(req).readingVersion !== READING_VERSION) {
+      res.status(409).json({ error: 'This choice has changed. Reload the page and read it again.' });
+      return;
+    }
+    startReading(db, userId, now());
+    res.json({ map: getLoveMap(db, userId, now()) });
+  });
+
+  // Saying no always works: before the terms are agreed to again, and while the feature is switched off.
+  app.delete('/api/love-map/reading', requireMember, (_req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    stopReading(db, userId);
+    wallOrder?.forget();
     res.json({ map: getLoveMap(db, userId, now()) });
   });
 
   app.delete('/api/love-map', requireMember, guardWrites, (_req: Request, res: Response) => {
     forgetLoveMap(db, String(res.locals.userId));
+    wallOrder?.forget();
     res.json({ map: null });
   });
 
@@ -1902,14 +1921,13 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
     const userId = res.locals.userId;
     if (bodyOf(req).useMyMap === true && typeof userId === 'string') {
-      const decide = deciderFor('matching');
-      if (decide) await withinWait('overlap', learnMeanings(db, decide, [shared.userId, userId]));
+      if (learning) await withinWait('overlap', learnMeanings(db, learning, [shared.userId, userId]));
       // The link may have been turned off, or the map deleted, while we waited.
       if (!findSharedMap(db, req.params.token)) {
         res.status(404).json({ error: 'This link isn’t active any more.' });
         return;
       }
-      res.json(overlapWithShared(db, shared.userId, nodesOf(db, userId), decide ? loadMeaning(db) : undefined));
+      res.json(overlapWithShared(db, shared.userId, nodesOf(db, userId), learning ? loadMeaning(db) : undefined));
       return;
     }
     const nodes = nodesFromAnswers(req.body);
@@ -1921,7 +1939,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   }));
 
   const sendDrop = (res: Response): void => {
-    res.json(getDrop(db, String(res.locals.userId), now(), dropSchedule, deciderFor('matching') !== null));
+    res.json(getDrop(db, String(res.locals.userId), now(), dropSchedule, learning !== null));
   };
 
   app.get('/api/drop', requireMember, (_req: Request, res: Response) => {

@@ -44,7 +44,7 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
       <p>
         The short version: we store what you write and what we need to sign you in and keep people safe. There are no
         adverts, no analytics{operator?.mapReading === false ? ' and no AI reading your words' : ''}, and we don’t sell your
-        data.{operator?.mapReading ? ' AI reads your words only if you turn that on for your Identity Map.' : ''}
+        data.{operator?.mapReading ? ' AI reads your words only if you say yes to that on your Identity Map. It is off until you do, and it never sees private chats, table answers or anonymous posts.' : ''}
       </p>
 
       <h2>Who we are</h2>
@@ -87,11 +87,19 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
           personal things about you, so leave out anything you wouldn’t want a stranger to read.
         </li>
         {operator?.mapReading ? <li>
-          <strong>If you turn on “Learn from what I write”:</strong> we send your map answers, the quotes on your map and
-          the answers you post on the wall under your name to Google’s Gemini, through a service called OpenRouter. It scores which of your own words say the
-          most about you, what connects, and which question to ask you next. It doesn’t write anything. We never add your
-          name, and never send table answers, room messages or anonymous posts. It is off until you turn it on, and you can turn it off
-          at any time. Deleting a wall answer also takes what came from it off your map.
+          <strong>If you say yes to “Let AI read what I write”:</strong> we send words of yours to Google’s Gemini, through
+          a service called OpenRouter. We send your full answers to map questions, the quotes on your map, and what you
+          post on the wall under your name, earlier posts too. We use it to choose quotes for your map, connect them, pick
+          your next question, find what you have in common with other members who said yes, and suggest questions on the
+          wall. For that, your words can be sent together with theirs. It only picks and scores; it never writes anything.
+          We don’t add your name, and we never send room messages, table answers, questions from the nightly drop or
+          anonymous posts. We keep when you said yes and which wording you saw.
+        </li> : null}
+        {operator?.mapReading ? <li>
+          <strong>Turning that off:</strong> it is off unless you turn it on, and everything works without it. You can turn
+          it off on your Identity Map at any time. We then stop sending your words and delete what it worked out about you:
+          your topics, what it found you share with others, how it connected your map, and the question it chose for you. Your map and
+          its quotes stay. We can’t take back what was already sent.
         </li> : null}
         <li>
           <strong>Safety:</strong> reports you make or receive, and people you ask not to be paired with. We don’t tell
@@ -111,8 +119,7 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
 
       <h2>The Identity Map and the nightly drop</h2>
       <p>
-        If you save a seat, a program pairs you with whoever shares the rarest things on your map. The pairing is a word
-        list and arithmetic, not AI. That person sees your country, up to three quotes you have in common and one thing only you
+        If you save a seat, a program pairs you with whoever shares the rarest things on your map. The pairing is {operator?.mapReading ? 'a word list and arithmetic. If you both said yes to “Let AI read what I write”, AI also scores how much your quotes have in common. If only one of you did, it doesn’t.' : 'a word list and arithmetic, not AI.'} That person sees your country, up to three quotes you have in common and one thing only you
         said. They don’t see your name or the rest of your map, but words you also posted on the wall can be found there,
         next to your name. You don’t have to talk to them, and you can take things
         off your map or delete it at any time.
@@ -120,7 +127,7 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
       <p>
         An overlap link is off until you make one. Anyone who has it sees your name and can compare their own answers
         with your map, which shows them quotes from it. If you answer someone else’s link, your answers are compared once
-        and not saved.
+        and not saved.{operator?.mapReading ? ' AI never reads them. It only helps when you use your own map and you both said yes.' : ''}
       </p>
 
       <h2>If you join the waitlist</h2>
@@ -148,8 +155,9 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
         <li>Resend delivers our waitlist invites, so it receives the address we are writing to and the email itself.</li>
         {operator?.mapReading ? (
           <li>
-            OpenRouter passes what is described above to Google, which reads it. This is only for members who turned on
-            “Learn from what I write”.
+            OpenRouter passes the words described above to Google, whose Gemini reads them. We only allow Google’s own
+            servers, and ask that what we send is not collected. This is only for members who said yes to “Let AI read
+            what I write”.
           </li>
         ) : null}
         <li>We may hand over data when the law requires it, or to protect someone from serious harm.</li>
@@ -161,6 +169,7 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
         <li>Room messages: 7 days after the room closes.</li>
         <li>Table answers, and what each of you was shown at a nightly drop: 30 days.</li>
         <li>Your Identity Map: until you change it, delete it or delete your account.</li>
+        {operator?.mapReading ? <li>What AI worked out about you: until you turn that off, or delete your map or account.</li> : null}
         <li>Table answers and room messages that were reported: up to 180 days after the last report.</li>
         <li>
           Waitlist emails: 30 days after you join, unsubscribe or let an invite expire, or 12 months if you were never

@@ -6,7 +6,7 @@
 import { candidateQuotes, conceptFor, wholeThoughts, type Candidate, type SpokenAnswer } from '../lovemap/nodeExtractor.ts';
 import { GROW_QUESTIONS } from '../lovemap/questions.ts';
 import type { Category, LoveNode } from '../lovemap/types.ts';
-import { BACKGROUND_MS, openRouterDecide, ReaderBusyError, WAITING_MS, type Decide, type Question, type Reply } from './decide.ts';
+import { BACKGROUND_MS, ReaderBusyError, WAITING_MS, type Decide, type Question, type Reply } from './decide.ts';
 
 /** Something already on the map. */
 export interface Known {
@@ -209,12 +209,6 @@ export function createMapReader(decide: Decide): MapReader {
       return best.chance > 0 ? best.id : null;
     },
   };
-}
-
-/** Null without a key: maps are then made by the word list alone, and members are not offered the choice. */
-export function createMapReaderFromEnv(env: NodeJS.ProcessEnv): MapReader | null {
-  const key = env.OPENROUTER_API_KEY?.trim();
-  return key ? createMapReader(openRouterDecide(key)) : null;
 }
 
 /** One job at a time, after the member already has their reply. A failed job is dropped: the map just stays as it was. */

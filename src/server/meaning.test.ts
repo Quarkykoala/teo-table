@@ -10,8 +10,8 @@ import { TERMS_VERSION } from '../legal.ts';
 import { createDatabase } from './db.ts';
 import { createDecisionsFromEnv, type Decide } from './decide.ts';
 import { DROP_PREPARE_MS, prepareDrop, runDueDrops } from './drop.ts';
-import { saveLoveMap, setReading } from './loveMap.ts';
-import { learnMeanings, loadMeaning } from './meaning.ts';
+import { saveLoveMap, startReading, stopReading } from './loveMap.ts';
+import { findSubjects, learnMeanings, loadMeaning } from './meaning.ts';
 import { addPairBlock } from './tableSafety.ts';
 
 const BASE = 1_800_000_000_000;
@@ -43,7 +43,8 @@ function member(db: DatabaseSync, id: string, quotes: string[], { reading = true
     `INSERT INTO users (id, display_name, created_at, country, age_confirmed_at, terms_version, terms_accepted_at)
      VALUES (?, ?, 1, 'IN', 1, ?, 1)`,
   ).run(id, id, TERMS_VERSION);
-  saveLoveMap(db, id, quotes.map(node), BASE, [], reading);
+  saveLoveMap(db, id, quotes.map(node), BASE);
+  if (reading) startReading(db, id, BASE);
   if (seatAt) db.prepare('INSERT INTO drop_seats (user_id, drop_at, created_at) VALUES (?, ?, ?)').run(id, seatAt, BASE);
 }
 
@@ -86,13 +87,17 @@ test('nobody is read without having turned it on, and turning it off forgets wha
   const model = standIn({ [DOG]: 'animals', [LABRADOR]: 'animals' }, [[DOG, LABRADOR, 1.8]]);
   assert.equal(await learnMeanings(db, model.decide, ['asha', 'ben']), 0);
   assert.deepEqual(model.asked, []);
-  setReading(db, 'ben', true);
+  // A yes to the older, narrower wording is not a yes to this.
+  db.prepare("UPDATE love_maps SET reading = 1, reading_version = '2026-12-30' WHERE user_id = 'ben'").run();
+  assert.equal(await learnMeanings(db, model.decide, ['asha', 'ben']), 0);
+  assert.deepEqual(model.asked, []);
+  startReading(db, 'ben', BASE);
   assert.equal(await learnMeanings(db, model.decide, ['asha', 'ben']), 1);
   const [a, b] = ['asha', 'ben'].map((id) => ({
     ...node(''), row: Number((db.prepare('SELECT MIN(id) AS id FROM love_nodes WHERE user_id = ?').get(id) as { id: number }).id),
   }));
   assert.equal(loadMeaning(db).score(a, b), 1.8);
-  setReading(db, 'ben', false);
+  stopReading(db, 'ben');
   assert.equal(loadMeaning(db).score(a, b), null);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM love_bonds').get()!.n, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM love_nodes WHERE user_id = 'ben' AND subjects IS NOT NULL").get()!.n, 0);
@@ -105,7 +110,7 @@ test('someone who turns reading off, or leaves, while the model thinks is left o
   member(db, 'ben', BEN);
   const slow: Decide = async (input, questions, timeoutMs) => {
     const reply = await DOGS.decide(input, questions, timeoutMs);
-    if (Object.values(questions)[0].type === 'score') setReading(db, 'ben', false);
+    if (Object.values(questions)[0].type === 'score') stopReading(db, 'ben');
     return reply;
   };
   await learnMeanings(db, slow, ['asha', 'ben']);
@@ -140,10 +145,54 @@ test('the model can overrule a shared word, and common things stay weak however 
   assert.ok(computeOverlap(a, b, index, meaning(1)).raw < rare / 2);
 });
 
-test('nothing is on without a key and a named feature, and never in production', () => {
-  const env = { OPENROUTER_API_KEY: 'k', DECISION_FEATURES: 'matching, nonsense' };
-  assert.deepEqual([...createDecisionsFromEnv(env, false)!.features], ['matching']);
-  assert.equal(createDecisionsFromEnv(env, true), null);
-  assert.equal(createDecisionsFromEnv({ OPENROUTER_API_KEY: 'k' }, false), null);
-  assert.equal(createDecisionsFromEnv({ DECISION_FEATURES: 'matching' }, false), null);
+test('a key alone turns on nothing, and the switch for members never turns on what they were not asked about', () => {
+  const on = (env: NodeJS.ProcessEnv, production = true): string[] =>
+    Object.entries(createDecisionsFromEnv(env, production)).filter(([, decide]) => decide).map(([name]) => name);
+  const key = { OPENROUTER_API_KEY: 'k' };
+  const every = 'wall-review,table-score,learning,matching';
+  assert.deepEqual(on(key), []);
+  assert.deepEqual(on({ MEMBER_LEARNING: 'on' }), []);
+  assert.deepEqual(on({ ...key, MEMBER_LEARNING: 'off' }), []);
+  assert.deepEqual(on({ ...key, MEMBER_LEARNING: 'on' }), ['learning']);
+  assert.deepEqual(on({ ...key, MEMBER_LEARNING: 'on', DECISION_FEATURES: every }), ['learning']);
+  assert.deepEqual(on({ ...key, DECISION_FEATURES: every }), []);
+  assert.deepEqual(on({ ...key, DECISION_FEATURES: every }, false), ['wallReview', 'tableScore']);
+});
+
+test('someone who says no between two requests is left out of the next one', async () => {
+  const db = createDatabase(':memory:');
+  // Six people with 20 things each: 900 pairs, so six requests of which four go out together. Zed is in the last ones.
+  const names = ['asha', 'ben', 'cleo', 'dev', 'eli', 'zed'];
+  const add = db.prepare("INSERT INTO love_nodes (user_id, concept, label, category, quote) VALUES (?, ?, 'x', 'Quirks', ?)");
+  for (const id of names) {
+    member(db, id, []);
+    for (let i = 0; i < 20; i += 1) add.run(id, `${id} ${i}`, `${id} thing ${i}`);
+  }
+  const requests: string[] = [];
+  await learnMeanings(db, async (_input, questions) => {
+    const list = Object.values(questions);
+    const choosing = list[0].type === 'choice';
+    if (!choosing) requests.push(list.map((question) => question.instructions).join('\n'));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (!choosing) stopReading(db, 'zed');
+    return Object.fromEntries(Object.keys(questions).map((key) => [key, choosing ? { choice: 'animals' } : { score: 1 }]));
+  }, names);
+  assert.ok(requests.slice(0, 4).join().includes('zed thing'));
+  assert.ok(requests.length > 4 && !requests.slice(4).join().includes('zed thing'));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM love_bonds b JOIN love_nodes n ON n.id IN (b.a_id, b.b_id) WHERE n.user_id = 'zed'").get()!.n, 0);
+
+  // Two members, more things than one request holds, and a no while the first is out.
+  const quotes = Array.from({ length: 1_000 }, (_, i) => (i % 2 ? `Ben ${i}` : `Asha ${i}`));
+  let bensYes = true;
+  const sent: string[] = [];
+  await findSubjects(async (_input, questions) => {
+    sent.push(Object.values(questions).map((question) => question.instructions).join('\n'));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    bensYes = false;
+    return {};
+  }, quotes, () => (i) => bensYes || !quotes[i].startsWith('Ben'));
+  assert.ok(sent[0].includes('Ben'));
+  assert.equal(sent.length, 7);
+  for (const later of sent.slice(4)) assert.ok(later.includes('Asha') && !later.includes('Ben'));
+  db.close();
 });
