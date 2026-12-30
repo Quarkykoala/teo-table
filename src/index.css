@@ -3034,6 +3034,23 @@
   gap: 0.75rem;
 }
 
+.mic-popup-steps {
+  margin: 0 0 1.25rem;
+  padding-left: 1.25rem;
+  list-style: decimal;
+  color: var(--color-ink);
+}
+
+.mic-popup-steps li { margin-bottom: 0.625rem; }
+
+.mic-popup-link {
+  margin: 0 0 1.25rem;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+  color: var(--color-ink);
+}
+
 .room-block-check {
   display: flex;
   align-items: center;

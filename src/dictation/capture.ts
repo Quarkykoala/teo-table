@@ -59,7 +59,7 @@ export async function startCapture(
   }
 
   const ctx = existingContext;
-  const resumePromise = ctx.resume().catch(() => {});
+  void ctx.resume().catch(() => {});
 
   let stream: MediaStream | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
@@ -106,7 +106,10 @@ export async function startCapture(
 
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
-    await resumePromise;
+    // The permission question can pause audio on phones. Ask again now, but never wait on it for ever.
+    if (ctx.state !== 'running') {
+      await Promise.race([ctx.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1500))]);
+    }
 
     if (!ctx.audioWorklet) {
       throw new DictationError('unsupported', 'AudioWorklet is not supported in this browser.');
