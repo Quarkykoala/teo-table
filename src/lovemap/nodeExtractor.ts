@@ -243,6 +243,44 @@ export function candidateQuotes(input: string): Candidate[] {
     });
 }
 
+const LONGEST_THOUGHT = 20;
+/** "Typewriters. I own nine of them": a few words that name what the next sentence is about. */
+const NAMING = 4;
+
+/**
+ * Whole statements, alone and joined to the ones next to them, so "Lighthouses, I have been to thirty of them" can be
+ * kept with its lighthouses. Nothing here is ever cut in the middle of a statement.
+ */
+export function wholeThoughts(input: string, longest = LONGEST_THOUGHT): Candidate[] {
+  const text = clean(input);
+  const tokens = tokenize(text);
+  const starts = tokens.flatMap((_, i) => (startsNew(tokens, i) ? [i] : []));
+  const endsSentence = (at: number): boolean => at + 1 >= tokens.length || /[.!?]/.test(text.slice(tokens[at].end, tokens[at + 1].start));
+  const found = new Map<string, Candidate>();
+  starts.forEach((start, i) => {
+    let sentence = start;
+    for (let j = i; j < starts.length; j += 1) {
+      const end = (starts[j + 1] ?? tokens.length) - 1;
+      let from = start;
+      let to = end;
+      while (from < to && LEAD_IN.has(tokens[from].text)) from += 1;
+      while (to > from && TAIL.has(tokens[to].text)) to -= 1;
+      if (to - from >= longest) break;
+      const run = tokens.slice(from, to + 1).map((token) => token.text);
+      const words = run.length > 1 && !hangs(run) ? toQuote(text, tokens, { from, to }) : null;
+      if (words && !UNQUOTABLE.test(words)) {
+        const quote = to === end && text[tokens[to].end] === '?' ? `${words}?` : words;
+        found.set(`${from} ${to}`, { from, to, quote, said: snippet(text, tokens[from].start, tokens[to].end) });
+      }
+      if (endsSentence(end)) {
+        if (end - sentence >= NAMING || text[tokens[end].end] === '?') break;
+        sentence = end + 1;
+      }
+    }
+  });
+  return [...found.values()].slice(0, MAX_CANDIDATES);
+}
+
 /** How far the saved sentence reaches on each side of a quote (see `snippet`). Near that, its edge may not be the real one. */
 const SNIPPET_EDGE = 50;
 

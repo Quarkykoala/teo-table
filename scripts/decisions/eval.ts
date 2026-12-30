@@ -1,13 +1,15 @@
 /**
  * Compares decision models with today's rules on made-up people (spec 010). Spends a little real money.
  *
- *   OPENROUTER_API_KEY=... node scripts/decisions/eval.ts pairs [fresh] [jev]
+ *   OPENROUTER_API_KEY=... npx tsx scripts/decisions/eval.ts pairs|memory [fresh] [jev]
  */
 
 import { buildRarityIndex, computeOverlap, NEAR } from '../../src/lovemap/matchingEngine.ts';
-import { conceptFor } from '../../src/lovemap/nodeExtractor.ts';
+import { conceptFor, postNodes } from '../../src/lovemap/nodeExtractor.ts';
 import { GEMINI, openRouterDecide } from '../../src/server/decide.ts';
 import { comparePairs, findSubjects } from '../../src/server/meaning.ts';
+import { createMapReader } from '../../src/server/mapReader.ts';
+import * as memories from './memories.ts';
 import { FRESH, TUNING, type Pair } from './pairs.ts';
 
 const [what, ...options] = process.argv.slice(2);
@@ -45,6 +47,22 @@ async function pairs(list: readonly Pair[]): Promise<void> {
   console.log('scores no: ', scores.filter((_, i) => !list[i][2]).map((s) => s?.toFixed(2)).join(' '));
 }
 
+async function memory(posts: readonly memories.Post[]): Promise<void> {
+  const reader = createMapReader(decide);
+  const plain = (text: string) => text.toLowerCase().replace(/’/g, "'");
+  const judge = (name: string, found: ReadonlyArray<readonly string[]>) => {
+    report(name, posts.map((post, i) => {
+      const got = found[i].join(' / ');
+      const whole = post.keep.every((words) => plain(got).includes(plain(words)));
+      return { label: post.text, want: post.keep.length > 0, got: post.keep.length > 0 ? whole && got !== '' : got !== '', note: `→ ${got || 'nothing'}` };
+    }));
+    if (options.includes('show')) found.forEach((quotes, i) => console.log(`  · ${posts[i].text}\n      ${quotes.join(' / ') || '—'}`));
+  };
+  judge('Word rules', posts.map((post) => postNodes(post.text, post.kind).map((node) => node.quote)));
+  judge('Model', await Promise.all(posts.map(async (post) => (await reader.pickFromWall(post.text, post.kind)).map((node) => node.quote))));
+}
+
 const started = performance.now();
 if (what === 'pairs') await pairs(options.includes('fresh') ? FRESH : TUNING);
+if (what === 'memory') await memory(options.includes('fresh') ? memories.FRESH : memories.TUNING);
 console.log(`\n${model.model}: ${requests} requests, $${dollars.toFixed(5)}, ${Math.round(performance.now() - started)} ms`);

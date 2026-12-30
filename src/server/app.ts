@@ -1413,11 +1413,20 @@ export function createApp(options: CreateAppOptions): express.Express {
   // ---------- the wall ----------
 
   /** The post is already saved, so trouble with the map must not make it look as if it failed. */
-  const growMap = (kind: 'answer' | 'prompt', id: number): void => {
-    try {
-      growFromWall(db, kind, id);
-    } catch (error) {
-      console.error(`Could not add a wall post to a map: ${error instanceof Error ? error.message : 'unknown'}`);
+  const growMap = (kind: 'answer' | 'prompt', id: number, userId: string): void => {
+    const byWords = (): void => {
+      try {
+        growFromWall(db, kind, id);
+      } catch (error) {
+        console.error(`Could not add a wall post to a map: ${error instanceof Error ? error.message : 'unknown'}`);
+      }
+    };
+    if (mapReader && isReading(db, userId)) {
+      mapQueue.add(() => learnFromWall(db, mapReader, kind, id, now), byWords);
+      // On its own, so trouble here cannot add the same post twice.
+      mapQueue.add(() => chooseNextQuestion(db, mapReader, userId));
+    } else {
+      byWords();
     }
   };
 
@@ -1468,7 +1477,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     const prompt: WallPrompt = createPrompt(db, { userId, ...parsed.value }, now());
-    growMap('prompt', prompt.id);
+    growMap('prompt', prompt.id, userId);
     res.status(201).json({ prompt });
   });
 
@@ -1493,11 +1502,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(404).json({ error: 'Prompt not found.' });
       return;
     }
-    if (mapReader && isReading(db, userId)) {
-      mapQueue.add(() => learnFromWall(db, mapReader, answer.id, now));
-    } else {
-      growMap('answer', answer.id);
-    }
+    growMap('answer', answer.id, userId);
     res.status(201).json({ answer });
   });
 

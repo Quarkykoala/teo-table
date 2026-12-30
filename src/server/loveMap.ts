@@ -388,37 +388,40 @@ export async function chooseNextQuestion(db: DatabaseSync, reader: MapReader, us
 }
 
 /**
- * Lets the map respond to an answer on the wall. This is the only place the reader gets text from outside the map,
- * and it reads the member's own row in `answers` alone: never tables, rooms, other people's words, or anonymous posts.
+ * Lets the map respond to something its owner posted on the wall. This is the only place the reader gets text from
+ * outside the map, and it reads the member's own row in `answers` or `prompts` alone: never tables, rooms, other
+ * people's words, or anonymous posts.
  */
 export async function learnFromWall(
   db: DatabaseSync,
   reader: MapReader,
-  answerId: number,
+  kind: WallPost['kind'],
+  id: number,
   now: () => number,
 ): Promise<void> {
-  const find = () =>
-    db
-      .prepare(
-        `SELECT a.user_id AS userId, a.text FROM answers a JOIN love_maps m ON m.user_id = a.user_id
-          WHERE a.id = ? AND a.anonymous = 0 AND m.reading = 1`,
-      )
-      .get(answerId) as { userId: string; text: string } | undefined;
-  const answer = find();
-  if (!answer) return;
-  const { userId } = answer;
-  const thoughts = await reader.place(await reader.pickFromWall(answer.text), knownThings(db, userId));
-  // Reading takes a moment: the answer may be deleted by now, or reading turned off.
-  if (thoughts.length === 0 || !find()) return;
+  const find = () => db.prepare(`${POSTS} AND kind = ? AND id = ?`).get(kind, id) as unknown as WallPost | undefined;
+  const post = find();
+  if (!post) return;
+  const { userId } = post;
+  if (!isReading(db, userId)) return growFromWall(db, kind, id);
+  const thoughts = await reader.place(await reader.pickFromWall(post.text, kind), knownThings(db, userId));
+  // Reading takes a moment: the post may be deleted by now, or reading turned off.
+  if (!find()) return;
+  if (!isReading(db, userId)) return growFromWall(db, kind, id);
+  if (thoughts.length === 0) return;
   db.exec('BEGIN IMMEDIATE');
   try {
-    addThoughts(db, userId, thoughts, { room: MAX_MAP_NODES - countNodes(db, userId), now: now(), wallAnswerId: answerId });
+    addThoughts(db, userId, thoughts, {
+      room: MAX_MAP_NODES - countNodes(db, userId),
+      now: now(),
+      wallAnswerId: kind === 'answer' ? id : null,
+      wallPromptId: kind === 'prompt' ? id : null,
+    });
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
-  await chooseNextQuestion(db, reader, userId);
 }
 
 export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveMapView | null {

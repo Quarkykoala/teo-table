@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import { candidateQuotes } from '../lovemap/nodeExtractor.ts';
+import { candidateQuotes, wholeThoughts } from '../lovemap/nodeExtractor.ts';
 import { GROW_EVERY_MS } from '../lovemap/questions.ts';
 import { createRootInvites } from './accounts.ts';
 import { createApp } from './app.ts';
@@ -26,20 +26,22 @@ const ANSWERS = [
 function standIn(scores: Record<string, number>, bonds: Array<[string, string, number]> = [], next = 'trust') {
   const sent: string[] = [];
   let down = false;
+  let lasting = true;
   const decide: Decide = async (input, questions) => {
     if (down) throw new Error('down');
     sent.push(input, ...Object.values(questions).map((question) => question.instructions));
     return Object.fromEntries(
       Object.entries(questions).map(([key, question]) => {
         const text = question.instructions;
-        if (question.type === 'choice') return [key, { choice: key === 'next' ? next : 'Rituals' }];
+        if (question.type === 'choice') return [key, { choice: key === 'kind' ? 'Rituals' : next }];
+        if (key === 'lasting') return [key, { score: lasting ? 1.9 : 0.2 }];
         const pair = bonds.find(([a, b]) => text.includes(`"${a}"`) && text.includes(`"${b}"`));
         if (text.startsWith('How do these two')) return [key, { score: pair?.[2] ?? 0 }];
         return [key, { score: scores[/"(.*)"$/.exec(text)?.[1] ?? ''] ?? 0 }];
       }),
     );
   };
-  return { decide, sent, fail: () => { down = true; } };
+  return { decide, sent, fail: () => { down = true; }, smallTalk: () => { lasting = false; } };
 }
 
 async function withMember(
@@ -190,10 +192,50 @@ test('chats, table answers and anonymous posts are never read', async () => {
     await idle();
     // Even when asked for by number.
     for (const wrong of [Number(message.lastInsertRowid), answer.id]) {
-      await learnFromWall(db, createMapReader(gemini.decide), wrong, () => BASE);
+      for (const kind of ['answer', 'prompt'] as const) {
+        if (kind === 'prompt' && wrong === prompt.id) continue;
+        await learnFromWall(db, createMapReader(gemini.decide), kind, wrong, () => BASE);
+      }
     }
     assert.ok(gemini.sent.length > 0);
     assert.ok(!gemini.sent.join('\n').includes('SECRET'));
+  });
+});
+
+test('a thought is offered whole, with the thing it is about', () => {
+  const offered = (text: string) => wholeThoughts(text).map(({ quote }) => quote);
+  const lighthouses = 'Lighthouses, I have been to thirty one of them and I keep a notebook with the sound each one makes';
+  assert.ok(offered(lighthouses).includes(lighthouses));
+  assert.ok(offered(lighthouses).includes('Lighthouses, I have been to thirty one of them'));
+  assert.ok(offered('Typewriters. I own nine of them.').includes('Typewriters. I own nine of them'));
+  assert.ok(offered('Why do I cry at airports?').includes('Why do I cry at airports?'));
+  assert.ok(!offered('I love my hives on the roof. The shop was closed today.').some((quote) => quote.includes('roof. The')));
+  for (const secret of ['I love bees, write to asha@example.com, I answer', 'I love bees, call 98765 43210, I answer', 'I love bees, see www.bees.com, I answer']) {
+    for (const quote of offered(secret)) assert.doesNotMatch(quote, /@|\d|www|\.com/);
+  }
+});
+
+test('a wall question can join the map, small talk cannot, and the word rules take over when the reader is down', async () => {
+  const quote = 'Why do I always cry at airports?';
+  const gemini = standIn({ ...PICKS, [quote]: 2.2, 'I had soup for lunch today': 2.2 });
+  await withMember(gemini.decide, async ({ call, idle }) => {
+    const first = (await call('POST', '/api/love-map', { answers: ANSWERS, reading: true })).body.map;
+    const { prompt } = (await call('POST', '/api/prompts', { ...typed(quote), anonymous: false })).body;
+    await idle();
+    const added = (await call('GET', '/api/love-map')).body.map.nodes.at(-1);
+    assert.deepEqual([added.quote, added.fromWall, added.category], [quote, 'prompt', 'Rituals']);
+    assert.equal((await call('DELETE', `/api/prompts/${prompt.id}`)).status, 200);
+    assert.deepEqual(quotes((await call('GET', '/api/love-map')).body.map), quotes(first));
+
+    gemini.smallTalk();
+    await call('POST', '/api/prompts', { ...typed('I had soup for lunch today'), anonymous: false });
+    await idle();
+    assert.deepEqual(quotes((await call('GET', '/api/love-map')).body.map), quotes(first));
+
+    gemini.fail();
+    await call('POST', '/api/prompts', { ...typed('Does anyone else name their houseplants?'), anonymous: false });
+    await idle();
+    assert.equal((await call('GET', '/api/love-map')).body.map.nodes.length, first.nodes.length + 1);
   });
 });
 
