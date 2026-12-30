@@ -42,14 +42,15 @@ Decided 2026-12-31: a map is made of everything a member writes or says outside 
 
 - **Not offered to members.** Decided 2026-12-31: members' words are not shared with an outside AI, so production has no `OPENROUTER_API_KEY`. The choice, its routes' effect and its privacy text all stay hidden, and `/privacy` says no AI reads members' words. The rest of this section is what happens if that changes.
 - **Opt-in.** “Learn from what I write” is off until the member turns it on (`love_maps.reading`). Without it, or without `OPENROUTER_API_KEY`, the word list does everything.
-- **What it reads:** answers to map questions, the quotes on the map, and wall answers posted under the member's name after they turned it on. **Never** rooms, table answers, drop questions, anonymous posts, or other people's words, including the wall question. Chats are off limits until decided otherwise.
-- **What it does** (`src/server/mapReader.ts`, Gemini Decision 2 through OpenRouter's Decisions API, which can score and choose but not write): scores every run of up to 9 of the member's own words; scores how each new thing relates to what is there; chooses the next daily question among those never answered.
+- **What it reads:** answers to map questions, the quotes on the map, and wall answers and questions posted under the member's name after they turned it on. **Never** rooms, table answers, drop questions, anonymous posts, or other people's words, including the wall question being answered. (Matching between two members who both turned it on is spec 010, and also off.) Chats are off limits until decided otherwise.
+- **What it does** (`src/server/mapReader.ts`, Gemini Decision 2 through OpenRouter's Decisions API, which can score and choose but not write): scores whole statements in the member's own words (see spec 010); scores how each new thing relates to what is there; chooses the next daily question among those never answered.
 - **How the map responds:** the same thing said again makes the mark bigger and brighter; related things are joined by a real connection (`love_links`) in place of the guessed one; something new and clearly personal is added. A wall answer adds at most 2 things, and only with a higher score than a map answer needs.
-- **When:** picking quotes from a map answer happens while the member waits (4 seconds at most, then the word list takes over). Connecting, choosing the next question and reading the wall happen afterwards, one job at a time, in memory. A lost job means the map stays as it was.
+- **When:** picking quotes from a map answer happens while the member waits (4 seconds at most, then the word list takes over). Connecting, choosing the next question and reading the wall happen afterwards, one job at a time, in memory. A lost job means the map stays as it was, except that a wall post then goes through the word rules.
 - Deleting a wall answer takes what came from it off the map. Turning it off stops the reading and keeps the map.
 - Requests may only go to Google's own servers, and only with data collection refused. Keep prompt logging off in the OpenRouter account.
 
 ## Matching
+- Matching by meaning is built but off (spec 010). This is what runs today.
 - Weight of a thing = `1 / ln(1 + people who have it)`. Same concept counts fully; same theme counts 35%.
 - Broad concepts ("music") start with a head start of 40 people, so they stay nearly worthless while the community is small. The count shown to people is always the real one.
 - The drop pairs strongest overlap first. Pairs who have not met at a drop come before pairs who have.
