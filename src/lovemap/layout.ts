@@ -3,6 +3,8 @@ import type { Category } from './types.ts';
 export const CATEGORIES: Category[] = ['Rituals', 'Obsessions', 'Values', 'Quirks'];
 export const MAP_WIDTH = 340;
 const ROW = 122;
+/** Up to here every quote fits on screen at once. Beyond it, the map shows lights and wakes a few at a time. */
+export const SKY_MAX = 12;
 
 export interface MapItem {
   id: string;
@@ -36,6 +38,31 @@ export function placeNodes<T extends MapItem>(nodes: readonly T[]): { placed: Pl
   return { placed, height: Math.max(1, Math.ceil(ordered.length / 3)) * ROW + 26 };
 }
 
+/** A golden-angle spiral, oldest in the middle. Each new thing lands on the outside, so nothing jumps about. */
+export function placeMemory<T extends MapItem>(nodes: readonly T[]): { placed: Placed<T>[]; height: number } {
+  const reach = Math.max(175, nodes.length * 7.5);
+  const placed = nodes.map((node, i) => {
+    const angle = i * 2.39996 + 0.6;
+    const out = Math.sqrt((i + 0.7) / nodes.length);
+    return { node, x: MAP_WIDTH / 2 + 126 * out * Math.cos(angle), y: reach + 26 + reach * out * Math.sin(angle) };
+  });
+  return { placed, height: Math.round(reach * 2 + 92) };
+}
+
+/**
+ * What belongs together: up to two earlier things from the same family ("night", "books"), otherwise the last
+ * thing of the same kind, otherwise whatever was said just before. So nothing on a map is ever alone.
+ */
+export function linkNodes<Id>(nodes: ReadonlyArray<{ id: Id; category: Category; theme?: string | null }>): Array<[Id, Id]> {
+  return nodes.flatMap((node, i) => {
+    if (i === 0) return [];
+    const earlier = nodes.slice(0, i).reverse();
+    const family = earlier.filter((other) => node.theme && other.theme === node.theme).slice(0, 2);
+    const kin = earlier.find((other) => other.category === node.category) ?? earlier[0];
+    return (family.length ? family : [kin]).map((other): [Id, Id] => [other.id, node.id]);
+  });
+}
+
 /** Wraps a quote and puts it in quotation marks. */
 export const wrapQuote = (quote: string, max?: number): string[] => wrapLabel(`“${quote.replace(/“/g, '‘').replace(/”/g, '’')}”`, max);
 
@@ -48,9 +75,6 @@ function wrapLabel(label: string, max = 15): string[] {
   }
   return lines;
 }
-
-/** Paper behind the middle of a label, so vertical connecting lines never run through the words. */
-export const labelPlate = (lines: readonly string[], radius: number) => ({ x: -16, y: radius + 5, width: 32, height: lines.length * 15 + 7 });
 
 /** Each category has its own mark, so the map never relies on colour alone. SVG path centred on 0,0. */
 export function markPath(category: Category, r: number): string {

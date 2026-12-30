@@ -4,7 +4,16 @@ import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { buildRarityIndex, computeOverlap, type Overlap, type RarityIndex } from '../lovemap/matchingEngine.ts';
 import { BROAD, extractNodes, type SpokenAnswer } from '../lovemap/nodeExtractor.ts';
-import { MAP_QUESTIONS, MIN_MAP_NODES } from '../lovemap/questions.ts';
+import { linkNodes } from '../lovemap/layout.ts';
+import {
+  GROW_EVERY_MS,
+  GROW_NODES,
+  GROW_QUESTIONS,
+  MAP_QUESTIONS,
+  MAX_MAP_NODES,
+  MIN_MAP_NODES,
+  type MapQuestion,
+} from '../lovemap/questions.ts';
 import { slug, type Category, type LoveNode, type Profile } from '../lovemap/types.ts';
 import type { LoveMapView, OverlapResult, OverlapView } from '../types.ts';
 import { isPlainObject, validatePost, type Result } from './validation.ts';
@@ -26,6 +35,8 @@ interface NodeRow {
   theme: string | null;
   quote: string;
   said: string | null;
+  created_at: number | null;
+  mentions: number;
 }
 
 const toNode = (row: NodeRow): LoveNode => ({
@@ -67,6 +78,17 @@ export function toOverlapView(overlap: Overlap): OverlapView {
   };
 }
 
+function readAnswer(item: unknown, questions: readonly MapQuestion[]): Result<SpokenAnswer & { question: string }> {
+  const parsed = validatePost(item, 'mapAnswer');
+  if (!parsed.ok) {
+    return parsed;
+  }
+  const question = questions.find((entry) => isPlainObject(item) && entry.id === item.question);
+  return question
+    ? { ok: true, value: { text: parsed.value.text, defaultCategory: question.category, question: question.id } }
+    : { ok: false, error: 'Unknown question.' };
+}
+
 /** Checks the answers like any other post, then turns them into nodes. */
 export function nodesFromAnswers(raw: unknown): Result<LoveNode[]> {
   const list = isPlainObject(raw) ? raw.answers : null;
@@ -75,33 +97,37 @@ export function nodesFromAnswers(raw: unknown): Result<LoveNode[]> {
   }
   const answers: SpokenAnswer[] = [];
   for (const item of list) {
-    const parsed = validatePost(item, 'mapAnswer');
-    if (!parsed.ok) {
-      return parsed;
+    const answer = readAnswer(item, MAP_QUESTIONS);
+    if (!answer.ok) {
+      return answer;
     }
-    const question = MAP_QUESTIONS.find((entry) => isPlainObject(item) && entry.id === item.question);
-    if (!question) {
-      return { ok: false, error: 'Unknown question.' };
-    }
-    answers.push({ text: parsed.value.text, defaultCategory: question.category });
+    answers.push(answer.value);
   }
   const nodes = extractNodes(answers);
   return nodes.length < MIN_MAP_NODES ? { ok: false, error: TOO_LITTLE_ERROR } : { ok: true, value: nodes };
 }
 
-export function saveLoveMap(db: DatabaseSync, userId: string, nodes: readonly LoveNode[], now: number): void {
+const INSERT_NODE = `INSERT INTO love_nodes (user_id, concept, label, category, theme, quote, said, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+
+/** Replaces the whole map. `asked` is which questions it was made from, so growing starts with new ones. */
+export function saveLoveMap(
+  db: DatabaseSync,
+  userId: string,
+  nodes: readonly LoveNode[],
+  now: number,
+  asked: readonly string[] = [],
+): void {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare(
-      `INSERT INTO love_maps (user_id, created_at, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at`,
-    ).run(userId, now, now);
+      `INSERT INTO love_maps (user_id, created_at, updated_at, asked) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at, asked = excluded.asked`,
+    ).run(userId, now, now, JSON.stringify(asked));
     db.prepare('DELETE FROM love_nodes WHERE user_id = ?').run(userId);
-    const insert = db.prepare(
-      'INSERT INTO love_nodes (user_id, concept, label, category, theme, quote, said) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    );
+    const insert = db.prepare(INSERT_NODE);
     for (const node of nodes) {
-      insert.run(userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null);
+      insert.run(userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now);
     }
     db.exec('COMMIT');
   } catch (error) {
@@ -110,10 +136,76 @@ export function saveLoveMap(db: DatabaseSync, userId: string, nodes: readonly Lo
   }
 }
 
-export function getLoveMap(db: DatabaseSync, userId: string): LoveMapView | null {
-  const map = db.prepare('SELECT share_token AS shareToken FROM love_maps WHERE user_id = ?').get(userId) as
-    | { shareToken: string | null }
+/** Never answered first, then the ones answered longest ago. */
+function nextQuestions(asked: string): string[] {
+  const done = JSON.parse(asked) as string[];
+  return GROW_QUESTIONS.map((question) => question.id).sort((a, b) => done.lastIndexOf(a) - done.lastIndexOf(b));
+}
+
+export type GrowOutcome =
+  | { ok: true; added: number[]; returned: number[] }
+  | { ok: false; status: 400 | 404 | 409; error: string };
+
+/** Adds what one answer brings up. Something already on the map is not repeated: it counts as coming up again. */
+export function growLoveMap(db: DatabaseSync, userId: string, raw: unknown, now: number): GrowOutcome {
+  const map = db.prepare('SELECT asked, updated_at AS updatedAt FROM love_maps WHERE user_id = ?').get(userId) as
+    | { asked: string; updatedAt: number }
     | undefined;
+  if (!map) {
+    return { ok: false, status: 404, error: 'Make your map first.' };
+  }
+  if (now < Number(map.updatedAt) + GROW_EVERY_MS) {
+    return { ok: false, status: 409, error: 'Your next question isn’t open yet.' };
+  }
+  const room = MAX_MAP_NODES - countNodes(db, userId);
+  if (room <= 0) {
+    return { ok: false, status: 409, error: 'Your map is full. Take something off it to make room.' };
+  }
+  const answer = readAnswer(raw, GROW_QUESTIONS);
+  if (!answer.ok) {
+    return { ok: false, status: 400, error: answer.error };
+  }
+  const found = extractNodes([answer.value], { min: 2, max: GROW_NODES });
+  if (found.length === 0) {
+    return { ok: false, status: 400, error: 'That wasn’t quite enough to add anything. Say a little more, and why.' };
+  }
+  const added: number[] = [];
+  const returned: number[] = [];
+  const known = db.prepare('SELECT id FROM love_nodes WHERE user_id = ? AND concept = ?');
+  const again = db.prepare('UPDATE love_nodes SET mentions = mentions + 1 WHERE id = ?');
+  const insert = db.prepare(INSERT_NODE);
+  const asked = (JSON.parse(map.asked) as string[]).filter((id) => id !== answer.value.question);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const node of found) {
+      const existing = known.get(userId, node.id) as { id: number } | undefined;
+      if (existing) {
+        again.run(existing.id);
+        returned.push(Number(existing.id));
+      } else if (added.length < room) {
+        const { lastInsertRowid } = insert.run(
+          userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now,
+        );
+        added.push(Number(lastInsertRowid));
+      }
+    }
+    db.prepare('UPDATE love_maps SET updated_at = ?, asked = ? WHERE user_id = ?').run(
+      now,
+      JSON.stringify([...asked, answer.value.question]),
+      userId,
+    );
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return { ok: true, added, returned };
+}
+
+export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveMapView | null {
+  const map = db
+    .prepare('SELECT share_token AS shareToken, asked, updated_at AS updatedAt FROM love_maps WHERE user_id = ?')
+    .get(userId) as { shareToken: string | null; asked: string; updatedAt: number } | undefined;
   if (!map) {
     return null;
   }
@@ -123,8 +215,15 @@ export function getLoveMap(db: DatabaseSync, userId: string): LoveMapView | null
     `SELECT COUNT(*) AS n FROM love_nodes n JOIN users u ON u.id = n.user_id
       WHERE n.concept = ? AND n.user_id <> ? AND u.banned_at IS NULL`,
   );
+  const opensAt = Number(map.updatedAt) + GROW_EVERY_MS;
   return {
     shareToken: map.shareToken,
+    links: linkNodes(rows.map((row) => ({ id: Number(row.id), category: row.category, theme: row.theme }))),
+    growth: {
+      questions: nextQuestions(map.asked),
+      opensAt: opensAt > now ? opensAt : null,
+      full: rows.length >= MAX_MAP_NODES,
+    },
     nodes: rows.map((row) => ({
       id: Number(row.id),
       quote: row.quote,
@@ -132,6 +231,8 @@ export function getLoveMap(db: DatabaseSync, userId: string): LoveMapView | null
       said: row.said,
       rarity: Math.round(index.weight(row.concept) * 100) / 100,
       others: Number((others.get(row.concept, userId) as { n: number }).n),
+      addedAt: row.created_at === null ? null : Number(row.created_at),
+      mentions: Number(row.mentions),
     })),
   };
 }
@@ -213,6 +314,7 @@ export function exportLoveMap(db: DatabaseSync, userId: string): Record<string, 
     createdAt: new Date(Number(map.created_at)).toISOString(),
     updatedAt: new Date(Number(map.updated_at)).toISOString(),
     shareLinkOn: map.share_token !== null,
+    questionsAnswered: JSON.parse(String(map.asked)),
     seatSavedFor: seat ? new Date(Number(seat.dropAt)).toISOString() : null,
     things: (
       db.prepare('SELECT * FROM love_nodes WHERE user_id = ? ORDER BY id').all(userId) as unknown as NodeRow[]
@@ -222,6 +324,8 @@ export function exportLoveMap(db: DatabaseSync, userId: string): Record<string, 
       category: row.category,
       matchedAs: row.label,
       theme: row.theme,
+      addedAt: row.created_at === null ? null : new Date(Number(row.created_at)).toISOString(),
+      timesMentioned: Number(row.mentions),
     })),
   };
 }

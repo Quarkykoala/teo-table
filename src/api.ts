@@ -27,6 +27,7 @@ import type {
   WallSort,
   WallUser,
   DropState,
+  GrowResult,
   LoveMapView,
   MapAnswerInput,
   OverlapResult,
@@ -558,6 +559,7 @@ const send = <T,>(path: string, method: 'POST' | 'DELETE', body: unknown = {}): 
 
 export const getLoveMap = (): MapReply => request('/api/love-map');
 export const saveLoveMap = (answers: MapAnswerInput[]): MapReply => send('/api/love-map', 'POST', { answers });
+export const growLoveMap = (answer: MapAnswerInput): Promise<GrowResult> => send('/api/love-map/grow', 'POST', answer);
 export const deleteLoveMap = (): MapReply => send('/api/love-map', 'DELETE');
 export const removeLoveNode = (id: number): MapReply => send(`/api/love-map/nodes/${id}`, 'DELETE');
 export const setMapLink = (on: boolean): MapReply => send('/api/love-map/link', 'POST', { on });

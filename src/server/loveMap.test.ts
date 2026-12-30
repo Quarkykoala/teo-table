@@ -10,6 +10,8 @@ import { createApp } from './app.ts';
 import { createDatabase } from './db.ts';
 import { DROP_GRACE_MS, DROP_TABLE_TTL_MS, runDueDrops } from './drop.ts';
 import { nextDropAt, parseDropSchedule } from './dropSchedule.ts';
+import { linkNodes, placeMemory } from '../lovemap/layout.ts';
+import { GROW_EVERY_MS, MAX_MAP_NODES } from '../lovemap/questions.ts';
 import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
 import { runRetention } from './retention.ts';
 import { ROOM_TTL_MS } from './rooms.ts';
@@ -139,12 +141,74 @@ test('a map holds only the member’s own words, and keeps the hidden concept of
     assert.ok(saved.nodes.length >= 3);
     for (const node of saved.nodes) {
       assert.ok(spoken.includes(node.quote.toLowerCase()), node.quote);
-      assert.deepEqual(Object.keys(node).sort(), ['category', 'id', 'others', 'quote', 'rarity', 'said']);
+      assert.deepEqual(Object.keys(node).sort(), ['addedAt', 'category', 'id', 'mentions', 'others', 'quote', 'rarity', 'said']);
     }
     assert.equal((await a.call('DELETE', `/api/love-map/nodes/${saved.nodes[0].id}`)).body.map.nodes.length, saved.nodes.length - 1);
     const b = await ctx.member('Ben');
     assert.equal((await b.call('DELETE', `/api/love-map/nodes/${saved.nodes[1].id}`)).status, 404);
   });
+});
+
+test('a map grows by one answer a day, keeps what was there, and notices what comes up again', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const grow = (question: string, text: string) => a.call('POST', '/api/love-map/grow', { question, ...typed(text) });
+    assert.equal((await grow('kept', 'I kept my old film cameras')).status, 404);
+    const first = await map(a);
+    assert.equal(first.growth.opensAt, BASE + GROW_EVERY_MS);
+    assert.equal((await grow('kept', 'I kept my old film cameras')).status, 409, 'not open yet');
+
+    ctx.set(BASE + GROW_EVERY_MS);
+    const open = (await a.call('GET', '/api/love-map')).body.map;
+    assert.equal(open.growth.opensAt, null);
+    assert.equal((await grow('kept', 'um')).status, 400);
+    assert.equal((await grow('hill', 'I love film cameras')).status, 400, 'not one of the daily questions');
+    const asked = open.growth.questions[0];
+    const answer = 'I have kept film cameras for years. I still go on long walks at night.';
+    const pasted = { question: asked, ...typed(answer), keystrokes: 1 };
+    assert.equal((await a.call('POST', '/api/love-map/grow', pasted)).status, 400);
+    const grown = await grow(asked, answer);
+    assert.equal(grown.status, 200, JSON.stringify(grown.body));
+    assert.ok(grown.body.added.length >= 1);
+    assert.equal(grown.body.returned.length, 1, 'the walks were already there');
+    assert.deepEqual(grown.body.map.nodes.slice(0, first.nodes.length).map((n: any) => n.id), first.nodes.map((n: any) => n.id));
+    const again = grown.body.map.nodes.find((n: any) => n.id === grown.body.returned[0]);
+    assert.equal(again.mentions, 2);
+    assert.equal(again.addedAt, BASE);
+    assert.equal(grown.body.map.nodes.at(-1).addedAt, ctx.now());
+    assert.equal(grown.body.map.growth.questions.at(-1), asked, 'answered questions go to the back');
+    assert.equal((await grow('awake', 'I think about film cameras')).status, 409, 'one a day');
+    assert.equal((await ctx.visitor('POST', '/api/love-map/grow', { question: 'kept', ...typed(answer) })).status, 401);
+  });
+});
+
+test('a full map asks for room instead of dropping anything', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const { nodes } = await map(a);
+    const insert = ctx.db.prepare("INSERT INTO love_nodes (user_id, concept, label, category, quote) VALUES (?, ?, 'x', 'Values', 'x')");
+    for (let i = nodes.length; i < MAX_MAP_NODES; i += 1) insert.run(a.id, `filler-${i}`);
+    ctx.set(BASE + GROW_EVERY_MS);
+    assert.equal((await a.call('GET', '/api/love-map')).body.map.growth.full, true);
+    assert.equal((await a.call('POST', '/api/love-map/grow', { question: 'kept', ...typed('I kept my film cameras') })).status, 409);
+  });
+});
+
+test('everything on a map is connected, and a big map keeps its lights apart', () => {
+  const kinds = ['Rituals', 'Obsessions', 'Values', 'Quirks'] as const;
+  const nodes = Array.from({ length: MAX_MAP_NODES }, (_, i) => ({
+    id: String(i), quote: `thing ${i}`, category: kinds[(i * 7) % 4], theme: i % 5 === 0 ? 'night' : null,
+  }));
+  const reached = new Set(['0']);
+  for (const [from, to] of linkNodes(nodes)) if (reached.has(from)) reached.add(to);
+  assert.equal(reached.size, nodes.length);
+  for (const size of [13, 30, MAX_MAP_NODES]) {
+    const { placed, height } = placeMemory(nodes.slice(0, size));
+    placed.forEach((a, i) => {
+      assert.ok(a.x > 40 && a.x < 300 && a.y > 10 && a.y < height - 40);
+      for (const b of placed.slice(i + 1)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 26, `${size}: ${a.node.id} and ${b.node.id}`);
+    });
+  }
 });
 
 test('pasted, thin and signed-out answers are refused', async () => {

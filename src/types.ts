@@ -232,10 +232,23 @@ export interface LoveNodeView {
   rarity: number;
   /** How many other members have the same thing. */
   others: number;
+  /** When it joined the map. */
+  addedAt: number | null;
+  /** How many answers it has come up in. */
+  mentions: number;
 }
 
 export interface LoveMapView {
   nodes: LoveNodeView[];
+  /** Pairs of node ids that belong together. Every thing on a map is connected to something. */
+  links: Array<[number, number]>;
+  growth: {
+    /** Question ids, the next one first. */
+    questions: string[];
+    /** When the next question opens, or null when it is open now. */
+    opensAt: number | null;
+    full: boolean;
+  };
   shareToken: string | null;
 }
 
@@ -246,6 +259,13 @@ export interface MapAnswerInput {
   keystrokes: number;
   spokenMs: number;
   spokenChars: number;
+}
+
+export interface GrowResult {
+  map: LoveMapView;
+  /** Ids of new things, and of things already there that came up again. */
+  added: number[];
+  returned: number[];
 }
 
 export interface OverlapView {

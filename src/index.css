@@ -3334,18 +3334,43 @@
 
 .star-map text,
 .overlap-map text { fill: var(--color-ink); }
-.star-line { stroke: var(--color-ink-subtle); stroke-width: 0.8; opacity: 0.7; }
-.star-line.is-faint { stroke-dasharray: 2 5; opacity: 0.45; }
-.star-halo, .star-plate { fill: var(--color-paper); }
-.box .star-halo, .box .star-plate { fill: var(--color-paper-card); }
-.star-mark { fill: var(--color-ink); }
-.star { animation: starAppear 500ms ease-out both; }
-.star[role="button"] { cursor: pointer; }
-.star[role="button"]:hover .star-mark,
+.star-map text { transition: opacity 500ms ease; }
+.star-map text { paint-order: stroke; stroke: var(--color-paper); stroke-width: 4px; stroke-linejoin: round; }
+.star-halo { fill: var(--color-paper); }
+.box .star-halo { fill: var(--color-paper-card); }
+.box .star-map text { stroke: var(--color-paper-card); }
+.star-mark { fill: var(--color-ink); transition: fill 300ms ease; }
+
+.star-thread { transition: opacity 400ms ease; }
+.star-thread line { stroke: var(--color-ink-subtle); stroke-width: 0.9; opacity: 0.45; }
+.star-thread circle { fill: var(--color-terracotta-dark); }
+.star-thread.is-lit line { stroke: var(--color-terracotta); opacity: 0.9; }
+.star-thread.is-far { opacity: 0.35; }
+.is-memory .star-thread line { opacity: 0.3; }
+.is-memory .star-thread.is-lit line { opacity: 0.9; }
+
+.star { animation: starAppear 500ms ease-out backwards; transition: opacity 400ms ease; }
+.star.is-far { opacity: 0.5; }
+.star.is-quiet text { opacity: 0; }
+/* Sideways drags move a star; up and down still scrolls the page. */
+.star[role="button"] { cursor: grab; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.star[role="button"]:active { cursor: grabbing; }
+.star.is-near .star-mark,
 .star.is-active .star-mark { fill: var(--color-terracotta); }
-.star.is-active .star-halo { stroke: var(--color-terracotta); stroke-width: 1; }
+@media (hover: hover) {
+  .star[role="button"]:hover .star-mark { fill: var(--color-terracotta); }
+}
 .star:focus { outline: none; }
 .star:focus-visible .star-halo { stroke: var(--color-ink-blue); stroke-width: 2; }
+.star:focus-visible.is-quiet text { opacity: 1; }
+
+.living-map { text-align: center; }
+.living-map-hold { min-height: 44px; font-size: 13px; }
+.living-map-hold[aria-pressed="true"] { color: var(--color-ink); }
+.map-anchor { scroll-margin-top: 5rem; }
+.map-note { min-height: 1.6em; margin: 0 0 0.5rem; text-align: center; color: var(--color-terracotta); }
+.map-connected { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.875rem; margin: 0; }
+.map-connected .link-button { min-height: 44px; }
 
 @keyframes starAppear {
   from { opacity: 0; }
@@ -3366,7 +3391,8 @@
 
 .star-key li { display: flex; align-items: center; gap: 0.375rem; }
 
-.map-questions fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.map-questions fieldset,
+.map-grow-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
 
 .map-question {
   margin: 0.25rem 0 1rem;

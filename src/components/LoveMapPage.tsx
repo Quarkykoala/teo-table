@@ -1,12 +1,15 @@
 /** /map — make your Love Map, look at it, share it, and join the nightly drop (spec 009). */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { deleteLoveMap, errorMessage, getLoveMap, removeLoveNode, saveLoveMap, setMapLink } from '../api';
+import { SKY_MAX } from '../lovemap/layout';
 import { MIN_MAP_NODES } from '../lovemap/questions';
-import type { LoveMapView, WallUser } from '../types';
+import type { GrowResult, LoveMapView, WallUser } from '../types';
 import { DropPanel } from './DropPanel';
-import { CategoryKey, Constellation } from './MapDrawing';
+import { GrowMap } from './GrowMap';
+import { LivingMap } from './LivingMap';
+import { CategoryKey } from './MapDrawing';
 import { MapQuestions } from './MapQuestions';
 
 interface LoveMapPageProps {
@@ -73,16 +76,51 @@ function ShareLink({ token, act, busy }: { token: string | null; act: Act; busy:
   );
 }
 
-function MyMap({ map, act, busy, error, onRemake }: { map: LoveMapView; act: Act; busy: boolean; error: string | null; onRemake: () => void }) {
+const addedOn = (at: number): string => {
+  const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000 + 0.5);
+  if (days <= 0) return 'Added today';
+  if (days === 1) return 'Added yesterday';
+  if (days < 7) return `Added ${days} days ago`;
+  return `Added ${new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}`;
+};
+
+const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+function growthNote({ added, returned }: GrowResult): string {
+  const parts = [];
+  if (added.length > 0) parts.push(`${plural(added.length, 'new thing', 'new things')} on your map.`);
+  if (returned.length > 0) parts.push(`You came back to ${plural(returned.length, 'thing', 'things')} already there.`);
+  return parts.join(' ');
+}
+
+interface MyMapProps {
+  map: LoveMapView;
+  act: Act;
+  busy: boolean;
+  error: string | null;
+  note: string | null;
+  onRemake: () => void;
+}
+
+function MyMap({ map, act, busy, error, note, onRemake }: MyMapProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const node = map.nodes.find((item) => String(item.id) === selected) ?? null;
+  const stars = useMemo(() => map.nodes.map((item) => ({ ...item, id: String(item.id) })), [map]);
+  const links = useMemo(() => map.links.map(([a, b]): [string, string] => [String(a), String(b)]), [map]);
+  const connected = map.nodes.filter((item) =>
+    links.some(([a, b]) => (a === selected && b === String(item.id)) || (b === selected && a === String(item.id))),
+  );
   return (
     <section className="map-own" aria-label="Your map">
-      <Constellation
-        stars={map.nodes.map((item) => ({ ...item, id: String(item.id) }))}
+      <p className="help-text map-note" role="status">
+        {note}
+      </p>
+      <LivingMap
+        stars={stars}
+        links={links}
         title={`Your Love Map, ${map.nodes.length} things`}
-        selected={selected}
+        selected={node ? selected : null}
         onSelect={(id) => setSelected((current) => (current === id ? null : id))}
       />
       <CategoryKey />
@@ -90,6 +128,21 @@ function MyMap({ map, act, busy, error, onRemake }: { map: LoveMapView; act: Act
         {node ? (
           <>
             <p className="map-detail-said">{node.said ?? node.quote}</p>
+            <p className="meta">
+              {[node.addedAt === null ? null : addedOn(node.addedAt), node.mentions > 1 ? `Come up ${node.mentions} times` : null]
+                .filter(Boolean)
+                .join('. ')}
+            </p>
+            {connected.length > 0 ? (
+              <p className="map-connected">
+                <span className="meta">Connected to</span>
+                {connected.map((item) => (
+                  <button key={item.id} type="button" className="link-button" onClick={() => setSelected(String(item.id))}>
+                    “{item.quote}”
+                  </button>
+                ))}
+              </p>
+            ) : null}
             <div className="form-row">
               <span className="meta">
                 {node.others === 0
@@ -104,7 +157,11 @@ function MyMap({ map, act, busy, error, onRemake }: { map: LoveMapView; act: Act
             </div>
           </>
         ) : (
-          <p className="help-text">Tap anything to see the whole thought. Bigger marks are rarer.</p>
+          <p className="help-text">
+            {map.nodes.length > SKY_MAX
+              ? 'Your map wanders from thought to thought. Tap any light to stay with it.'
+              : 'Tap anything to see the whole thought and what it connects to. Bigger marks are rarer, or come up more often.'}
+          </p>
         )}
       </div>
       {error ? (
@@ -142,6 +199,8 @@ export default function LoveMapPage(props: LoveMapPageProps) {
   const { me, signedIn, onMeUpdated, onNavigateTable } = props;
   const [map, setMap] = useState<LoveMapView | null | undefined>(undefined);
   const [making, setMaking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const mapRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -165,6 +224,7 @@ export default function LoveMapPage(props: LoveMapPageProps) {
     busyRef.current = true;
     setBusy(true);
     setError(null);
+    setNote(null);
     try {
       setMap((await run()).map);
     } catch (err) {
@@ -227,7 +287,7 @@ export default function LoveMapPage(props: LoveMapPageProps) {
         <h1 className="page-title">{map ? 'Draw it again' : 'Make your Love Map'}</h1>
         <p className="page-subtitle">
           {map
-            ? 'Your current map stays until you finish this one.'
+            ? 'Your current map stays until you finish this one. Then this one replaces it, with everything you have added since.'
             : 'Three questions. Speak or type, and your own words become the map. We keep the short quotes, not your full answers.'}
         </p>
         {me?.needsAgreement ? (
@@ -240,6 +300,7 @@ export default function LoveMapPage(props: LoveMapPageProps) {
             onSubmit={async (answers) => {
               setMap((await saveLoveMap(answers)).map);
               setMaking(false);
+              setNote(null);
               window.scrollTo(0, 0);
             }}
           />
@@ -253,7 +314,19 @@ export default function LoveMapPage(props: LoveMapPageProps) {
       <h1 className="page-title">{me?.displayName ? `${me.displayName}’s Love Map` : 'Your Love Map'}</h1>
       <p className="page-subtitle">Only you can see the whole map.</p>
       <DropPanel onMeUpdated={onMeUpdated} onNavigateTable={onNavigateTable} />
-      <MyMap map={map} act={act} busy={busy} error={error} onRemake={() => setMaking(true)} />
+      <div ref={mapRef} className="map-anchor">
+        <MyMap map={map} act={act} busy={busy} error={error} note={note} onRemake={() => setMaking(true)} />
+      </div>
+      <GrowMap
+        key={map.growth.opensAt ?? 'open'}
+        growth={map.growth}
+        onDue={() => setAttempt((count) => count + 1)}
+        onGrown={(result) => {
+          setMap(result.map);
+          setNote(growthNote(result));
+          mapRef.current?.scrollIntoView({ block: 'start' });
+        }}
+      />
       <ShareLink key={map.shareToken ?? 'off'} token={map.shareToken} act={act} busy={busy} />
     </div>
   );
