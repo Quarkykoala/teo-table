@@ -152,7 +152,7 @@ function clearTableDrafts(store: TableDraftStore | undefined, tableId: string): 
 
 function selectTableById(db: DatabaseSync, tableId: string): TableRow | null {
   const row = db
-    .prepare('SELECT id, prompt, created_at, expires_at, revealed_at FROM tables WHERE id = ?')
+    .prepare("SELECT id, prompt, created_at, expires_at, revealed_at FROM tables WHERE id = ? AND kind = 'two'")
     .get(tableId) as unknown as TableRow | undefined;
   return row ?? null;
 }
@@ -174,7 +174,7 @@ function findActiveTableRow(db: DatabaseSync, userId: string, now: number): Tabl
       `SELECT t.id, t.prompt, t.created_at, t.expires_at, t.revealed_at
          FROM tables t
          JOIN table_seats s ON s.table_id = t.id
-        WHERE s.user_id = ? AND t.revealed_at IS NULL AND t.expires_at > ?
+        WHERE s.user_id = ? AND t.kind = 'two' AND t.revealed_at IS NULL AND t.expires_at > ?
         ORDER BY t.created_at DESC, t.id DESC
         LIMIT 1`,
     )
@@ -341,6 +341,7 @@ export function joinTable(
               SELECT 1 FROM table_seats s
                 JOIN tables t ON t.id = s.table_id
                WHERE s.user_id = q.user_id
+                 AND t.kind = 'two'
                  AND t.revealed_at IS NULL
                  AND t.expires_at > ?
             )
@@ -431,6 +432,7 @@ export function getCurrentTable(
          FROM tables t
          JOIN table_seats s ON s.table_id = t.id
         WHERE s.user_id = ?
+          AND t.kind = 'two'
           AND (
             (t.revealed_at IS NOT NULL AND t.revealed_at >= ?)
             OR (t.revealed_at IS NULL AND t.expires_at <= ? AND t.expires_at >= ?)

@@ -1,0 +1,272 @@
+/**
+ * Transcript in, categorised nodes out. Pure and deterministic: no model, no network, no clock.
+ * Each node has two layers: a verbatim quote people see, and a hidden concept used only for matching.
+ */
+
+import { LEXICON } from './lexicon.ts';
+import { checkSafety } from './safetyFilter.ts';
+import { slug, type Category, type LoveNode } from './types.ts';
+
+export const MIN_NODES = 8;
+export const MAX_NODES = 12;
+
+export interface SpokenAnswer {
+  text: string;
+  /** Where a phrase lands when no lexicon entry knows better. */
+  defaultCategory: Category;
+}
+
+const words = (list: string): Set<string> => new Set(list.split(/\s+/).filter(Boolean));
+
+/** Grammar and filler. These split a sentence into candidate phrases. */
+const BREAKERS = words(`
+  a an the and or but so because if then than that this these those there here it its it's i i'm i've i'd i'll me my
+  mine yours hers theirs ours whose myself yourself myself we we're our us you you're your he she him her his they they're them their who whom which what when
+  where why how is am are was were be been being do does did don't doesn't didn't done have has had having will would
+  won't can can't could couldn't should shouldn't might may must of in on at to from for with without about into onto
+  over under by as up down out off through between around after before during until while along across not no nor yes
+  yeah yep okay ok oh um uh erm hmm like just really very quite pretty actually basically literally honestly kind
+  kinda sort sorta maybe perhaps probably totally definitely absolutely also too again still even only ever never
+  always often sometimes usually finally anyway well right now today tomorrow yesterday lately recently currently
+  something anything everything nothing someone anyone everyone nobody thing things stuff way lot lots bit much many
+  more most less least few some any all both each every other another same such own let's that's there's what's he's
+  she's isn't aren't wasn't weren't one two three four five six seven eight nine ten first second last next am pm
+  every whole instead rather whatever whenever wherever though although however since else etc per via
+`);
+
+/** Real words, but useless as a node when left standing alone or at the edge of a phrase. */
+const WEAK = words(`
+  get gets getting got go goes going gone went come comes coming came make makes making made take takes taking took
+  want wants wanted need needs know knows think thinks thinking thought say says said tell tells see sees look looks
+  looking feel feels feeling find finds found keep keeps keeping kept put puts give gives let lets try trying tried
+  use uses using used start starts started stop stops call calls love loves loved like likes liked enjoy enjoying hate
+  hates prefer believe die dying hill weird happily ideal sunday sundays obligations obsessed obsession quietly
+  describe good great nice best better worse worst bad big small little new old long short whole full real different
+  favourite favorite important interesting strange amazing perfect people person guy guys everybody human humans
+  day days time times hour hours minute minutes week weeks month months year years morning mornings evening evenings
+  night nights place places home house world life work job spend spending wake waking sit sitting eat eating drink
+  drinking watch watching play playing goes ends end begins happen happens probably sure course example reason point
+  part idea question answer nobody belongs belong ready able enough late early almost completely sister brother
+  mother father mom mum dad friend stealing quiet city second alarm app apps finish finished learn learning learned build built taken argue arguing worth sleep sleeping
+  broken hidden secret empty alone loud quick slow fresh warm cold simple boring certain special
+  show showing turn turning run running talk talking read write writing listen listening collect collecting ideal nowhere
+`);
+
+/** Adverbs ("mostly", "suspiciously") split phrases too. */
+const isBreaker = (word: string): boolean =>
+  BREAKERS.has(word) || (word.length > 5 && word.endsWith('ly') && !['family', 'butterfly', 'dragonfly', 'jelly'].includes(word));
+
+const NEGATED = /\b(hate|hates|can'?t stand|cannot stand|don'?t (like|enjoy|care (for|about))|never liked|sick of|allergic to)\s+(\w+\s+){0,2}$/i;
+
+const PATTERNS = LEXICON.map(([label, category, theme, trigger]) => ({
+  label,
+  category,
+  theme,
+  regex: new RegExp(`(?<![\\w'])(?:${trigger})(?![\\w'])`, 'gi'),
+}));
+
+const clean = (text: string): string =>
+  text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' ').trim();
+
+/** The sentence around a match, cut on word edges, so tapping a node can show the person's own words. */
+function snippet(text: string, start: number, end: number): string {
+  let from = start;
+  let to = end;
+  while (from > 0 && !/[.!?]/.test(text[from - 1]) && start - from < 60) from -= 1;
+  while (to < text.length && !/[.!?]/.test(text[to]) && to - end < 60) to += 1;
+  if (from > 0 && /\w/.test(text[from - 1])) from += text.slice(from).search(/\s/) + 1;
+  if (to < text.length && /\w/.test(text[to])) to = Math.max(end, from + text.slice(from, to).lastIndexOf(' '));
+  return text.slice(from, to).trim();
+}
+
+interface Token {
+  text: string;
+  start: number;
+  end: number;
+  /** Punctuation, or something unquotable, sits between this word and the previous one. */
+  cut: boolean;
+}
+interface Span {
+  from: number;
+  to: number;
+}
+
+const MIN_QUOTE = 3;
+const MAX_QUOTE = 6;
+const JOINERS = words('and but because so then which or also plus');
+const BAD_START = words('and but or so because then which also like um uh erm okay ok just really well yeah of to for than is are was it that');
+const BAD_END = words(`
+  a an the of to with is are was were and or but my your his her their our its in on at for from by as than that which
+  any i he she we they it's i'm if when where while so very really be been am do does just like also because then who um uh
+`);
+const ARTICLES = words('a an the my your his her their our this');
+const SUBJECTS = words("i he she we they i'm he's she's we're they're it's");
+const FILLER = words('um uh erm hmm basically literally actually');
+/** Contact details must never reach a public card, even in part. */
+const UNQUOTABLE = /@|\d{4,}|\w\.\w{2,}/;
+
+function tokenize(text: string): Token[] {
+  const tokens: Token[] = [];
+  let cut = true;
+  let last = 0;
+  for (const match of text.matchAll(/[\p{L}\p{M}\p{N}'@]+(?:[-.][\p{L}\p{M}\p{N}'@]+)*/gu)) {
+    if (/[^\s'-]/.test(text.slice(last, match.index))) cut = true;
+    last = match.index + match[0].length;
+    if (UNQUOTABLE.test(match[0])) {
+      cut = true;
+      continue;
+    }
+    tokens.push({ text: match[0].toLowerCase(), start: match.index, end: last, cut });
+    cut = false;
+  }
+  return tokens;
+}
+
+const overlaps = (a: Span, b: Span): boolean => a.from <= b.to && b.from <= a.to;
+
+/** The best verbatim run of 3 to 6 words around a match, avoiding words other nodes already use. */
+function chooseQuote(text: string, tokens: Token[], match: Span, taken: Span[]): { quote: string; span: Span } | null {
+  let low = match.from;
+  let high = match.to;
+  while (low > 0 && !tokens[low].cut) low -= 1;
+  while (high + 1 < tokens.length && !tokens[high + 1].cut) high += 1;
+
+  let best: Span | null = null;
+  let bestScore = -Infinity;
+  for (let from = low; from <= match.from; from += 1) {
+    for (let to = match.to; to <= high; to += 1) {
+      const length = to - from + 1;
+      if (length > Math.max(MAX_QUOTE, match.to - match.from + 1)) break;
+      if (taken.some((span) => overlaps(span, { from, to }))) continue;
+      const run = tokens.slice(from, to + 1).map((token) => token.text);
+      const outside = run.filter((_, i) => from + i < match.from || from + i > match.to);
+      const score =
+        2 * run.filter((word) => !isBreaker(word)).length +
+        0.5 * Math.min(length, 5) -
+        (length < MIN_QUOTE ? 12 : 0) -
+        5 * Number(BAD_START.has(run[0])) -
+        5 * Number(BAD_END.has(run[length - 1]) || /'s?$|ly$/.test(run[length - 1])) -
+        // Stopping at "a broken" when "one" comes next leaves the thought hanging.
+        3 * Number(to < high && ARTICLES.has(run[length - 2])) -
+        Number(to < high && !isBreaker(tokens[to + 1].text)) +
+        1.5 * Number(/^(i|i'm|i've|my)$/.test(run[0])) -
+        9 * outside.filter((word) => JOINERS.has(word)).length -
+        // "...house she makes": a new speaker after a noun usually means a new thought.
+        4 * run.filter((word, i) => i > 0 && SUBJECTS.has(word) && !isBreaker(run[i - 1])).length -
+        2 * outside.filter((word) => FILLER.has(word)).length;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { from, to };
+      }
+    }
+  }
+  if (!best) return null;
+  const quote = text.slice(tokens[best.from].start, tokens[best.to].end);
+  const digitWords = quote.match(/\b(zero|one|two|three|four|five|six|seven|eight|nine|double)\b/gi) ?? [];
+  if (digitWords.length > 2 || !checkSafety(quote).ok) return null;
+  // Speech models sometimes leave "I" in lower case. That is spelling, not wording.
+  return { quote: quote.replace(/\bi(?=$|\s|')/g, 'I').replace(/'/g, '\u2019'), span: best };
+}
+
+interface Found {
+  node: LoveNode;
+  answer: number;
+  at: number;
+  /** Lexicon specifics first, then multi-word phrases, then broad entries, then lone words. */
+  rank: number;
+}
+
+export const BROAD: ReadonlySet<string> = new Set(['coffee', 'reading', 'music', 'movies', 'travel', 'food', 'long walks', 'cricket', 'football', 'friends']);
+
+function phrases(text: string): { words: string[]; at: number }[] {
+  const runs: { words: string[]; at: number }[] = [];
+  let run: string[] = [];
+  let at = 0;
+  const flush = () => {
+    while (run.length && WEAK.has(run[run.length - 1].toLowerCase())) run.pop();
+    while (run.length && WEAK.has(run[0].toLowerCase())) at += (run.shift() as string).length + 1;
+    if (run.length) runs.push({ words: run.slice(-3), at });
+    run = [];
+  };
+  for (const match of text.matchAll(/[\p{L}\p{M}\p{N}'@]+|[^\p{L}\p{M}\p{N}'@\s-]/gu)) {
+    const token = match[0].replace(/^'+|'+$|'s$/g, '');
+    // Digits and @ never become nodes: maps are shareable, so they must not carry contact details.
+    if (!/^[\p{L}\p{M}']+$/u.test(token) || isBreaker(token.toLowerCase())) {
+      flush();
+      continue;
+    }
+    if (!run.length) at = match.index;
+    run.push(token);
+  }
+  flush();
+  return runs;
+}
+
+export function extractNodes(input: string | readonly SpokenAnswer[]): LoveNode[] {
+  const answers: readonly SpokenAnswer[] =
+    typeof input === 'string' ? [{ text: input, defaultCategory: 'Quirks' }] : input;
+  const found = new Map<string, Found>();
+  const add = (item: Found) => {
+    if (item.node.id && !found.has(item.node.id)) found.set(item.node.id, item);
+  };
+
+  answers.forEach((answer, index) => {
+    const text = clean(answer.text);
+    const tokens = tokenize(text);
+    let rest = text;
+    const hits: { concept: Pick<LoveNode, 'id' | 'label' | 'category' | 'theme'>; start: number; end: number; rank: number; span: Span }[] = [];
+    const hit = (concept: (typeof hits)[number]['concept'], start: number, end: number, rank: number) => {
+      const from = tokens.findIndex((token) => token.end > start);
+      const to = tokens.filter((token) => token.start < end).length - 1;
+      if (from < 0 || to < from || found.has(concept.id) || hits.some((other) => other.concept.id === concept.id)) return;
+      hits.push({ concept, start, end, rank, span: { from, to } });
+    };
+    const quoted: Span[] = [];
+    const settle = (batch: typeof hits) => {
+      for (const item of batch) {
+        const others = batch.filter((other) => other !== item).map((other) => other.span);
+        const chosen = chooseQuote(text, tokens, item.span, [...quoted, ...others]);
+        if (!chosen) continue;
+        quoted.push(chosen.span);
+        add({
+          node: { ...item.concept, quote: chosen.quote, said: snippet(text, item.start, item.end) },
+          answer: index,
+          at: item.start,
+          rank: item.rank,
+        });
+      }
+    };
+
+    for (const { label, category, theme, regex } of PATTERNS) {
+      for (const match of rest.matchAll(regex)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        rest = `${rest.slice(0, start)}${'|'.repeat(end - start)}${rest.slice(end)}`;
+        if (NEGATED.test(text.slice(0, start))) continue;
+        hit({ id: slug(label), label, category, theme }, start, end, BROAD.has(label) ? 2 : 0);
+      }
+    }
+    settle([...hits].sort((a, b) => a.start - b.start));
+
+    // Whatever the lexicon doesn't know still gets a node, unless a quote already covers it.
+    hits.length = 0;
+    for (const phrase of phrases(rest)) {
+      const label = phrase.words.join(' ').toLowerCase();
+      if ((phrase.words.length === 1 && label.length < 5) || label.length > 30) continue;
+      const end = Math.min(text.length, phrase.at + label.length);
+      const covered = quoted.some((span) => tokens[span.from].start < end && phrase.at < tokens[span.to].end);
+      if (!covered) hit({ id: slug(label) || label, label, category: answer.defaultCategory }, phrase.at, end, phrase.words.length > 1 ? 1 : 3);
+    }
+    settle(hits);
+  });
+
+  // "suspension bridges" already says "bridges".
+  const long = [...found.values()].filter((item) => item.node.label.includes(' '));
+  return [...found.values()]
+    .filter((item) => item.rank !== 3 || !long.some((other) => other.node.label.toLowerCase().split(' ').includes(item.node.label)))
+    .sort((a, b) => a.rank - b.rank || a.answer - b.answer || a.at - b.at)
+    // Lone words are the weakest signal, so they only fill a map that is still short.
+    .filter((item, i) => i < (item.rank === 3 ? MIN_NODES : MAX_NODES))
+    .sort((a, b) => a.answer - b.answer || a.at - b.at)
+    .map((item) => item.node);
+}

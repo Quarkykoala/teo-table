@@ -3,7 +3,7 @@
 import type { MouseEvent } from 'react';
 import { InvitePopover } from './InvitePopover';
 
-export type WallRoute = 'wall' | 'me' | 'join' | 'prompt' | 'table' | 'privacy' | 'terms';
+export type WallRoute = 'wall' | 'me' | 'join' | 'prompt' | 'table' | 'map' | 'overlap' | 'privacy' | 'terms';
 
 interface HeaderProps {
   route: WallRoute;
@@ -17,6 +17,7 @@ interface HeaderProps {
   onSignIn: () => void;
   onNavigateWall: () => void;
   onNavigateTable: () => void;
+  onNavigateMap: () => void;
 }
 
 export function Header({
@@ -31,26 +32,22 @@ export function Header({
   onSignIn,
   onNavigateWall,
   onNavigateTable,
+  onNavigateMap,
 }: HeaderProps) {
   const onWall = route === 'wall';
   const onMe = route === 'me';
   const onTable = route === 'table';
 
-  const handleWallClick = (event: MouseEvent<HTMLAnchorElement>): void => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-      return;
-    }
-    event.preventDefault();
-    onNavigateWall();
-  };
-
-  const handleTableClick = (event: MouseEvent<HTMLAnchorElement>): void => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-      return;
-    }
-    event.preventDefault();
-    onNavigateTable();
-  };
+  const handleClick =
+    (navigate: () => void) =>
+    (event: MouseEvent<HTMLAnchorElement>): void => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      event.preventDefault();
+      navigate();
+    };
+  const handleWallClick = handleClick(onNavigateWall);
 
   return (
     <header className="wall-header">
@@ -84,9 +81,17 @@ export function Header({
                 className={onTable ? 'wall-nav-link is-active' : 'wall-nav-link'}
                 href="/table"
                 aria-current={onTable ? 'page' : undefined}
-                onClick={handleTableClick}
+                onClick={handleClick(onNavigateTable)}
               >
-                Table for two
+                Table<span className="nav-long"> for two</span>
+              </a>
+              <a
+                className={route === 'map' ? 'wall-nav-link is-active' : 'wall-nav-link'}
+                href="/map"
+                aria-current={route === 'map' ? 'page' : undefined}
+                onClick={handleClick(onNavigateMap)}
+              >
+                Love Map
               </a>
               <a
                 className={onMe ? 'wall-nav-link is-active' : 'wall-nav-link'}

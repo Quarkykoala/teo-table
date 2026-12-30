@@ -41,6 +41,8 @@ export interface RoomMessageView {
 
 export interface RoomView {
   id: string;
+  /** Where the two met: Table for two, or the nightly drop (spec 009). */
+  kind: 'two' | 'drop';
   prompt: string;
   partnerCountry: string;
   openedAt: number;
@@ -56,7 +58,7 @@ export type CurrentRoomResult =
   | { status: 'open'; room: RoomView }
   | { status: 'closed'; room: RoomView };
 
-interface SeatRow {
+export interface SeatRow {
   id: number;
   user_id: string;
   country: string;
@@ -74,7 +76,7 @@ interface RoomRow {
 
 const ROOM_COLUMNS = 'r.id, r.table_id, r.opened_at, r.expires_at, r.closed_at, r.closed_by, r.close_reason';
 
-function seatsFor(db: DatabaseSync, tableId: string, userId: string): { mine: SeatRow; partner: SeatRow } | null {
+export function seatsFor(db: DatabaseSync, tableId: string, userId: string): { mine: SeatRow; partner: SeatRow } | null {
   const seats = db
     .prepare('SELECT id, user_id, country FROM table_seats WHERE table_id = ? ORDER BY id ASC')
     .all(tableId) as unknown as SeatRow[];
@@ -90,7 +92,7 @@ function isBanned(db: DatabaseSync, userId: string): boolean {
   return !row || row.bannedAt !== null;
 }
 
-function canUseRooms(db: DatabaseSync, userId: string): boolean {
+export function canUseRooms(db: DatabaseSync, userId: string): boolean {
   return !isBanned(db, userId) && !isTableBlocked(db, userId);
 }
 
@@ -152,6 +154,37 @@ export function roomInviteFor(
     return { state: 'lapsed' };
   }
   return decision === 'yes' ? { state: 'waiting', expiresAt } : { state: 'open', expiresAt };
+}
+
+/**
+ * Opens the room for two people who both agreed, or returns null when safety rules or another open
+ * room prevent it. The caller checks the agreement and owns the transaction.
+ */
+export function openRoomBetween(
+  db: DatabaseSync,
+  tableId: string,
+  { mine, partner }: { mine: SeatRow; partner: SeatRow },
+  now: number,
+): string | null {
+  const allowed =
+    canUseRooms(db, mine.user_id) &&
+    canUseRooms(db, partner.user_id) &&
+    !hasReportedSeat(db, mine.user_id, partner.id) &&
+    !hasReportedSeat(db, partner.user_id, mine.id) &&
+    !isPairBlocked(db, mine.user_id, partner.user_id) &&
+    !hasOpenRoom(db, mine.user_id, now) &&
+    !hasOpenRoom(db, partner.user_id, now);
+  if (!allowed) {
+    return null;
+  }
+  const roomId = randomUUID();
+  db.prepare('INSERT INTO rooms (id, table_id, opened_at, expires_at) VALUES (?, ?, ?, ?)').run(
+    roomId,
+    tableId,
+    now,
+    now + ROOM_TTL_MS,
+  );
+  return roomId;
 }
 
 export type DecideRoomResult = { ok: true; invite: RoomInviteState } | RoomError;
@@ -216,21 +249,9 @@ export function decideRoom(
           return finish({ state: 'declined' });
         }
         const partnerId = seats.partner.user_id;
-        const canOpen =
-          decisionOf(db, table.id, partnerId) === 'yes' &&
-          canUseRooms(db, partnerId) &&
-          !hasReportedSeat(db, partnerId, seats.mine.id) &&
-          !isPairBlocked(db, input.userId, partnerId) &&
-          !hasOpenRoom(db, input.userId, now) &&
-          !hasOpenRoom(db, partnerId, now);
-        if (!canOpen) {
-          return finish({ state: 'waiting', expiresAt: invite.expiresAt });
-        }
-        const roomId = randomUUID();
-        db.prepare(
-          'INSERT INTO rooms (id, table_id, opened_at, expires_at) VALUES (?, ?, ?, ?)',
-        ).run(roomId, table.id, now, now + ROOM_TTL_MS);
-        return finish({ state: 'opened', roomId });
+        const roomId =
+          decisionOf(db, table.id, partnerId) === 'yes' ? openRoomBetween(db, table.id, seats, now) : null;
+        return finish(roomId ? { state: 'opened', roomId } : { state: 'waiting', expiresAt: invite.expiresAt });
       }
     }
   } catch (error) {
@@ -317,8 +338,8 @@ function buildRoomView(
   after: number | null,
 ): RoomView | null {
   const seats = seatsFor(db, room.table_id, userId);
-  const table = db.prepare('SELECT prompt FROM tables WHERE id = ?').get(room.table_id) as unknown as
-    | { prompt: string }
+  const table = db.prepare('SELECT prompt, kind FROM tables WHERE id = ?').get(room.table_id) as unknown as
+    | { prompt: string; kind: 'two' | 'drop' }
     | undefined;
   if (!seats || !table) {
     return null;
@@ -326,6 +347,7 @@ function buildRoomView(
   const reason = closedReason(room, userId, now);
   return {
     id: room.id,
+    kind: table.kind,
     prompt: table.prompt,
     partnerCountry: seats.partner.country,
     openedAt: Number(room.opened_at),

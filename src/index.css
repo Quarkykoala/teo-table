@@ -3308,3 +3308,154 @@
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
+
+/* --- the Love Map and the nightly drop (spec 009) -------------------------- */
+
+@media (max-width: 639px) {
+  .nav-long { display: none; }
+
+  .wall-header:has(.header-invites) .wall-nav {
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+    font-size: 13px;
+  }
+}
+
+.star-map,
+.overlap-map {
+  display: block;
+  width: 100%;
+  max-width: 30rem;
+  height: auto;
+  margin: 0 auto;
+  overflow: visible;
+  font-family: var(--font-serif);
+}
+
+.star-map text,
+.overlap-map text { fill: var(--color-ink); }
+.star-line { stroke: var(--color-ink-subtle); stroke-width: 0.8; opacity: 0.7; }
+.star-line.is-faint { stroke-dasharray: 2 5; opacity: 0.45; }
+.star-halo, .star-plate { fill: var(--color-paper); }
+.box .star-halo, .box .star-plate { fill: var(--color-paper-card); }
+.star-mark { fill: var(--color-ink); }
+.star { animation: starAppear 500ms ease-out both; }
+.star[role="button"] { cursor: pointer; }
+.star[role="button"]:hover .star-mark,
+.star.is-active .star-mark { fill: var(--color-terracotta); }
+.star.is-active .star-halo { stroke: var(--color-terracotta); stroke-width: 1; }
+.star:focus { outline: none; }
+.star:focus-visible .star-halo { stroke: var(--color-ink-blue); stroke-width: 2; }
+
+@keyframes starAppear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.star-key {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.375rem 1.25rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.star-key li { display: flex; align-items: center; gap: 0.375rem; }
+
+.map-questions fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+
+.map-question {
+  margin: 0.25rem 0 1rem;
+  font-size: clamp(1.6rem, 5vw, 2rem);
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--color-ink);
+}
+
+.map-question-actions { margin-top: 0.75rem; }
+.map-question-forward { display: flex; align-items: center; gap: 0.75rem; }
+
+.map-preview {
+  margin: 2rem 0;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--color-hairline);
+  text-align: center;
+}
+
+.map-preview .meta { margin: 0 0 1rem; }
+
+.map-own { margin: 2.5rem 0 2rem; }
+
+.map-detail {
+  min-height: 6.5rem;
+  margin-top: 1.25rem;
+  padding: 1rem 0;
+  border-block: 1px solid var(--color-hairline);
+}
+
+.map-detail > .help-text { text-align: center; }
+
+.map-detail-said {
+  margin: 0 0 0.5rem;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  line-height: 1.35;
+  color: var(--color-ink);
+}
+
+.map-own-actions .help-text { margin: 0 auto 0 0; }
+.map-link-actions { margin-top: 0.75rem; }
+.map-use-mine { margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--color-hairline); }
+.map-use-mine .help-text,
+.map-page .form-row .help-text { margin-bottom: 0; }
+
+.map-layout { display: grid; gap: 1.5rem; }
+
+@media (min-width: 720px) {
+  .map-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+}
+
+.overlap-map { max-width: 22rem; }
+.overlap-disc { fill: var(--color-paper-warm); opacity: 0.55; }
+.overlap-lens { fill: color-mix(in srgb, var(--color-sage) 16%, var(--color-paper-warm)); }
+.overlap-edge { fill: none; stroke: var(--color-ink-subtle); stroke-width: 0.8; opacity: 0.7; }
+.overlap-map .overlap-name { font-family: var(--font-sans); font-size: 13px; font-weight: 600; fill: var(--color-ink-muted); }
+.overlap-map .is-shared .star-mark { fill: var(--color-sage); }
+.overlap-map .is-mystery .star-mark,
+.overlap-map .is-mystery text { fill: var(--color-terracotta); }
+
+.overlap-list { margin: 0 0 1.25rem; }
+
+.overlap-list > div {
+  display: grid;
+  grid-template-columns: minmax(3rem, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.125rem 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.overlap-list dt { font-size: 13px; color: var(--color-ink-muted); }
+.overlap-list dd { margin: 0; font-family: var(--font-serif); font-size: 1.25rem; line-height: 1.3; color: var(--color-ink); }
+.overlap-list dd.is-theirs { color: var(--color-sage); }
+
+.mystery-line {
+  margin: 0 0 1rem;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  line-height: 1.3;
+  color: var(--color-ink);
+}
+
+.mystery-line q { color: var(--color-terracotta); }
+
+.drop-clock { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; margin: 0 0 0.75rem; }
+.drop-clock strong { font-family: var(--font-serif); font-size: 2.25rem; font-weight: 400; line-height: 1.1; color: var(--color-terracotta); }
+.drop-saved { margin: 0; font-size: 14px; color: var(--color-sage); }
+.drop-country-row { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.drop-country-row select { flex: 1 1 12rem; }

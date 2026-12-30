@@ -78,6 +78,11 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
           server and not saved. We store only the country you confirm. Your partner sees it as a flag.
         </li>
         <li>
+          <strong>Your Love Map, if you make one:</strong> short quotes from your answers, the sentence around each one,
+          and a hidden topic label we match on. We don’t keep your full answers. What you choose to put on a map can say
+          personal things about you, so leave out anything you wouldn’t want a stranger to read.
+        </li>
+        <li>
           <strong>Safety:</strong> reports you make or receive, and people you ask not to be paired with. We don’t tell
           someone who reported or blocked them.
         </li>
@@ -91,6 +96,19 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
       <p>
         Rooms are private from other members, but they are not end-to-end encrypted. If a room is reported, the people
         who run TwoTable can read its messages.
+      </p>
+
+      <h2>The Love Map and the nightly drop</h2>
+      <p>
+        If you save a seat, a program pairs you with whoever shares the rarest things on your map. It is a word list and
+        arithmetic, not AI. That person sees your country, up to three quotes you have in common and one thing only you
+        said. They don’t see your name or the rest of your map. You don’t have to talk to them, and you can take things
+        off your map or delete it at any time.
+      </p>
+      <p>
+        An overlap link is off until you make one. Anyone who has it sees your name and can compare their own answers
+        with your map, which shows them quotes from it. If you answer someone else’s link, your answers are compared once
+        and not saved.
       </p>
 
       <h2>If you join the waitlist</h2>
@@ -123,7 +141,8 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
       <ul>
         <li>Wall posts: until you delete them or your account.</li>
         <li>Room messages: 7 days after the room closes.</li>
-        <li>Table answers: 30 days.</li>
+        <li>Table answers, and what each of you was shown at a nightly drop: 30 days.</li>
+        <li>Your Love Map: until you change it, delete it or delete your account.</li>
         <li>Table answers and room messages that were reported: up to 180 days after the last report.</li>
         <li>
           Waitlist emails: 30 days after you join, unsubscribe or let an invite expire, or 12 months if you were never
@@ -180,7 +199,7 @@ function Terms({ operator }: { operator: OperatorInfo | null }) {
       <h2>Tables and rooms</h2>
       <p>
         You’ll be talking to someone you don’t know, and we don’t check who members are. A room opens only if you both say
-        yes, and either of you can leave at any time without giving a reason. Links and contact details are blocked in
+        yes, or both ask a question at the nightly drop, and either of you can leave at any time without giving a reason. Links and contact details are blocked in
         rooms. Think carefully before you share anything that identifies you, and never send money.
       </p>
       <p>The compatibility score is for fun. It isn’t advice about a person.</p>

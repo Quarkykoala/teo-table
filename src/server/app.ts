@@ -71,6 +71,20 @@ import {
   postRoomMessage,
   reportRoomPartner,
 } from './rooms.ts';
+import { askQuestion, getDrop, giveUpSeat, passTable, reportDropPartner, saveSeat } from './drop.ts';
+import { DEFAULT_DROP_SCHEDULE, type DropSchedule } from './dropSchedule.ts';
+import {
+  countNodes,
+  findSharedMap,
+  forgetLoveMap,
+  getLoveMap,
+  nodesFromAnswers,
+  nodesOf,
+  overlapWithShared,
+  removeLoveNode,
+  saveLoveMap,
+  setShareLink,
+} from './loveMap.ts';
 import { createIpCountryLookup, type IpCountryLookup } from './ipCountry.ts';
 import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.ts';
 import {
@@ -121,6 +135,8 @@ export interface RateLimitOptions {
 }
 
 export interface CreateAppOptions {
+  /** When the nightly drop happens (spec 009). */
+  dropSchedule?: DropSchedule;
   db: DatabaseSync;
   now?: () => number;
   rateLimit?: RateLimitOptions;
@@ -174,6 +190,8 @@ export const IP_WRITE_LIMIT_MAX = 40;
  * 10-per-minute posting budget (which froze the meter and could block Submit answer).
  */
 export const DRAFT_RATE_LIMIT_MAX = 120;
+/** Overlap links are open to anyone, so they are limited per network. */
+export const OVERLAP_LIMIT_MAX = 20;
 /** Reports from one network per hour. */
 export const IP_REPORT_LIMIT_MAX = 15;
 export const IP_REPORT_LIMIT_WINDOW_MS = 60 * 60_000;
@@ -305,6 +323,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     waitlistWebhookSecret = process.env.WAITLIST_WEBHOOK_SECRET,
     production = false,
     passkeys = simpleWebAuthnPasskeys,
+    dropSchedule = DEFAULT_DROP_SCHEDULE,
   } = options;
   const operator = {
     name: (options.operator?.name ?? process.env.OPERATOR_NAME ?? '').trim() || null,
@@ -318,6 +337,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     rateLimit?.windowMs ?? WRITE_RATE_LIMIT_WINDOW_MS,
     rateLimit?.maxEntries,
   );
+  const overlapLimiter = new SlidingWindowRateLimiter(OVERLAP_LIMIT_MAX, WRITE_RATE_LIMIT_WINDOW_MS);
   const draftLimiter = new SlidingWindowRateLimiter(DRAFT_RATE_LIMIT_MAX, WRITE_RATE_LIMIT_WINDOW_MS);
   const ipLimiter = new SlidingWindowRateLimiter(
     ipRateLimit?.max ?? IP_WRITE_LIMIT_MAX,
@@ -1659,6 +1679,147 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.json({ reported: true });
     },
   );
+
+  // ---------- the Love Map and the nightly drop (spec 009) ----------
+
+  app.get('/api/love-map', requireMember, (_req: Request, res: Response) => {
+    res.json({ map: getLoveMap(db, String(res.locals.userId)) });
+  });
+
+  app.post('/api/love-map', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const nodes = nodesFromAnswers(req.body);
+    if (!nodes.ok) {
+      res.status(400).json({ error: nodes.error });
+      return;
+    }
+    saveLoveMap(db, userId, nodes.value, now());
+    res.json({ map: getLoveMap(db, userId) });
+  });
+
+  app.delete('/api/love-map', requireMember, guardWrites, (_req: Request, res: Response) => {
+    forgetLoveMap(db, String(res.locals.userId));
+    res.json({ map: null });
+  });
+
+  app.delete('/api/love-map/nodes/:id', requireMember, guardWrites, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    const nodeId = validateItemId(req.params.id);
+    const result = nodeId.ok ? removeLoveNode(db, userId, nodeId.value) : 'missing';
+    if (result === 'missing') {
+      res.status(404).json({ error: 'That isn’t on your map.' });
+      return;
+    }
+    if (result === 'too-few') {
+      res.status(409).json({ error: 'A map needs at least 3 things. Make a new one, or delete it.' });
+      return;
+    }
+    res.json({ map: getLoveMap(db, userId) });
+  });
+
+  app.post('/api/love-map/link', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    setShareLink(db, userId, bodyOf(req).on === true);
+    res.json({ map: getLoveMap(db, userId) });
+  });
+
+  const guardOverlap = (req: Request, res: Response, next: NextFunction): void => {
+    const verdict = overlapLimiter.check(clientIp(req), now());
+    if (!verdict.allowed) {
+      tooMany(res, verdict.retryAfterSeconds, 'tries');
+      return;
+    }
+    next();
+  };
+
+  app.get('/api/overlap/:token', guardOverlap, (req: Request, res: Response) => {
+    const shared = findSharedMap(db, req.params.token);
+    if (!shared) {
+      res.status(404).json({ error: 'This link isn’t active any more.' });
+      return;
+    }
+    const userId = res.locals.userId;
+    const own = shared.userId === userId;
+    res.json({ name: shared.name, own, hasMap: typeof userId === 'string' && !own && countNodes(db, userId) > 0 });
+  });
+
+  // Open to visitors without an account. Their answers are used for this reply and not stored.
+  app.post('/api/overlap/:token', guardOverlap, (req: Request, res: Response) => {
+    const shared = findSharedMap(db, req.params.token);
+    if (!shared) {
+      res.status(404).json({ error: 'This link isn’t active any more.' });
+      return;
+    }
+    const userId = res.locals.userId;
+    if (bodyOf(req).useMyMap === true && typeof userId === 'string') {
+      res.json(overlapWithShared(db, shared.userId, nodesOf(db, userId)));
+      return;
+    }
+    const nodes = nodesFromAnswers(req.body);
+    if (!nodes.ok) {
+      res.status(400).json({ error: nodes.error });
+      return;
+    }
+    res.json(overlapWithShared(db, shared.userId, nodes.value));
+  });
+
+  const sendDrop = (res: Response): void => {
+    res.json(getDrop(db, String(res.locals.userId), now(), dropSchedule));
+  };
+
+  app.get('/api/drop', requireMember, (_req: Request, res: Response) => {
+    sendDrop(res);
+  });
+
+  app.post('/api/drop/seat', requireMember, requireAgreement, guardWrites, (_req: Request, res: Response) => {
+    const result = saveSeat(db, String(res.locals.userId), now(), dropSchedule);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    sendDrop(res);
+  });
+
+  app.delete('/api/drop/seat', requireMember, guardWrites, (_req: Request, res: Response) => {
+    giveUpSeat(db, String(res.locals.userId));
+    sendDrop(res);
+  });
+
+  app.post('/api/drop/tables/:id/question', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
+    const parsed = validatePost(req.body, 'question');
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    const result = askQuestion(
+      db,
+      { ...parsed.value, userId: String(res.locals.userId), tableId: String(req.params.id ?? '') },
+      now(),
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    sendDrop(res);
+  });
+
+  app.post('/api/drop/tables/:id/pass', requireMember, guardWrites, (req: Request, res: Response) => {
+    const result = passTable(db, String(res.locals.userId), String(req.params.id ?? ''), now());
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    sendDrop(res);
+  });
+
+  app.post('/api/drop/tables/:id/report', requireMember, guardWrites, guardReports, (req: Request, res: Response) => {
+    const result = reportDropPartner(db, String(res.locals.userId), String(req.params.id ?? ''), now());
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    sendDrop(res);
+  });
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Not found.' });

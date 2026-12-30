@@ -9,6 +9,8 @@ import { createIpCountryLookup } from './src/server/ipCountry.ts';
 import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
 import { renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
+import { startDropSchedule } from './src/server/drop.ts';
+import { parseDropSchedule } from './src/server/dropSchedule.ts';
 import { startRetentionSchedule } from './src/server/retention.ts';
 import { createShutdownHandler } from './src/server/shutdown.ts';
 import { isUriError, sendInvalidUrlResponse } from './src/server/uriErrors.ts';
@@ -45,7 +47,9 @@ async function startServer(): Promise<void> {
   if (encryptedCount > 0) {
     console.log(`Encrypted ${encryptedCount} waitlist address(es) stored before WAITLIST_ENCRYPTION_KEY was set.`);
   }
+  const dropSchedule = parseDropSchedule(process.env);
   const retention = startRetentionSchedule(db);
+  const drop = startDropSchedule(db);
 
   if (!IS_DEV && !process.env.APP_ORIGIN) {
     console.warn('APP_ORIGIN is not set: passkeys will bind to whatever domain each request uses. Set it to the public https address.');
@@ -145,6 +149,7 @@ async function startServer(): Promise<void> {
   const app = createApp({
     db,
     countryForIp,
+    dropSchedule,
     production: !IS_DEV,
     publicOrigin: process.env.PUBLIC_APP_ORIGIN,
     ogImagePath: IS_DEV ? path.resolve(__dirname, 'public', 'og-invite.png') : path.join(distPath, 'og-invite.png'),
@@ -220,6 +225,7 @@ async function startServer(): Promise<void> {
   const shutdown = (signal: string): void => {
     sessionPurge.stop();
     retention.stop();
+    drop.stop();
     if (dripTimer) {
       clearInterval(dripTimer);
       dripTimer = null;

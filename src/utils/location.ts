@@ -10,6 +10,8 @@ export interface WallLocation {
   promptId?: number | null;
   /** Optional answer id targeted via #answer-:answerId. */
   answerId?: number | null;
+  /** The shared map on /overlap/:token. */
+  mapToken?: string;
 }
 
 function parsePositiveInt(raw: string | undefined): number | null {
@@ -49,6 +51,13 @@ export function parseLocation(pathname: string, hash: string): WallLocation {
   }
   if (/^\/table\/?$/.test(pathname)) {
     return { route: 'table', inviteCode: null };
+  }
+  if (/^\/map\/?$/.test(pathname)) {
+    return { route: 'map', inviteCode: null };
+  }
+  const overlap = /^\/overlap\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
+  if (overlap) {
+    return { route: 'overlap', inviteCode: null, mapToken: overlap[1] };
   }
   const legal = /^\/(privacy|terms)\/?$/.exec(pathname);
   if (legal && !hash.startsWith('#/')) {

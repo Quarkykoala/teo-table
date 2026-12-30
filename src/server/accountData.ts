@@ -1,6 +1,7 @@
 /** A member's right to a copy of their data and to have it deleted (spec 008). */
 
 import type { DatabaseSync } from 'node:sqlite';
+import { exportLoveMap, forgetLoveMap } from './loveMap.ts';
 import { ROOM_SEAT_REPORT_ITEM_TYPE, TABLE_SEAT_REPORT_ITEM_TYPE } from './tableSafety.ts';
 import { decryptWaitlistEmail, scrubWaitlistEntriesOfUser } from './waitlist.ts';
 
@@ -52,10 +53,11 @@ export function exportAccount(
         WHERE a.user_id = ? ORDER BY a.id`,
     ).map((row) => ({ prompt: row.prompt_text, ...post(row) })),
     tables: rows(
-      `SELECT t.prompt, t.created_at, s.country, s.answer_body, s.compose_ms, s.submitted_at
+      `SELECT t.kind, t.prompt, t.created_at, s.country, s.answer_body, s.compose_ms, s.submitted_at
          FROM table_seats s JOIN tables t ON t.id = s.table_id
         WHERE s.user_id = ? ORDER BY t.created_at`,
     ).map((row) => ({
+      kind: row.kind === 'drop' ? 'nightly drop' : 'table for two',
       prompt: row.prompt,
       seatedAt: iso(row.created_at),
       myCountry: row.country,
@@ -63,6 +65,7 @@ export function exportAccount(
       writingTimeMs: Number(row.compose_ms),
       submittedAt: iso(row.submitted_at),
     })),
+    loveMap: exportLoveMap(db, userId),
     roomChoices: rows('SELECT decision, decided_at FROM room_invites WHERE user_id = ? ORDER BY decided_at').map(
       (row) => ({ decision: row.decision, decidedAt: iso(row.decided_at) }),
     ),
@@ -167,6 +170,13 @@ export function deleteAccount(db: DatabaseSync, userId: string, now: number): bo
       `UPDATE table_seats AS s SET answer_body = NULL, compose_ms = 0
         WHERE s.user_id = ? AND NOT ${SEAT_IS_REPORTED}`,
     );
+    // Both sides of a drop table hold this person's quotes.
+    run(
+      `UPDATE table_seats SET overlap_json = NULL
+        WHERE table_id IN (SELECT table_id FROM table_seats WHERE user_id = ?)
+          AND NOT EXISTS (SELECT 1 FROM table_seats s WHERE s.table_id = table_seats.table_id AND ${SEAT_IS_REPORTED})`,
+    );
+    forgetLoveMap(db, userId);
     db.prepare('DELETE FROM pair_blocks WHERE blocker_id = ? OR blocked_id = ?').run(userId, userId);
 
     // Invites that would still let someone in under this person's name.

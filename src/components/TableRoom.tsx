@@ -339,6 +339,7 @@ function RoomComposer({ roomId, disabled, onSent }: RoomComposerProps) {
     const input: TableAnswerInput = { body: trimmed, composeMs: stats.composeMs, keystrokes: stats.keystrokes };
     if (stats.spokenChars > 0) {
       input.spokenChars = stats.spokenChars;
+      input.spokenMs = stats.spokenMs;
     }
     try {
       const result = await sendRoomMessage(roomId, input);
@@ -515,7 +516,9 @@ export function RoomScreen({ initial, signedIn, onClosed }: RoomScreenProps) {
       </div>
       <div className="box-body">
         <p className="room-prompt">
-          <span className="table-answer-label">Your table’s question</span>
+          <span className="table-answer-label">
+            {initial.kind === 'drop' ? 'From the nightly drop' : 'Your table’s question'}
+          </span>
           {initial.prompt}
         </p>
         {error && !leaveOpen ? (

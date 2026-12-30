@@ -260,6 +260,7 @@ function TableAnswerComposer({
     };
     if (stats.spokenChars > 0) {
       input.spokenChars = stats.spokenChars;
+      input.spokenMs = stats.spokenMs;
     }
 
     try {

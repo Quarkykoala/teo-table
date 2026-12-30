@@ -1,6 +1,6 @@
 /** The Wall: one shared, reverse-chronological feed of human prompts and answers. */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage, getMe, getWall, onUnauthorized, signOut } from './api';
 import { executeSignOut } from './utils/signOut';
 import { AgreementCard } from './components/AgreementCard';
@@ -31,6 +31,10 @@ import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessi
 import { parseLocation, type WallLocation } from './utils/location';
 import { mergeNextBefore, mergeNextCursor, mergeWallPrompts } from './utils/wallMerge';
 import { applyPostedAnswer, parseWallSortParam } from './utils/wallState';
+
+// The map's word list is only downloaded by people who open these pages.
+const LoveMapPage = lazy(() => import('./components/LoveMapPage'));
+const OverlapPage = lazy(() => import('./components/OverlapPage'));
 
 const WALL_PAGE_SIZE = 20;
 const SIGN_OUT_STORAGE_KEY = 'twotable:signout';
@@ -446,6 +450,14 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
+  const navigateToMap = (): void => {
+    if (window.location.pathname !== '/map' || window.location.hash !== '') {
+      window.history.pushState(null, '', '/map');
+    }
+    setLocation({ route: 'map', inviteCode: null });
+    window.scrollTo(0, 0);
+  };
+
   const handleSignedIn = (user: WallUser): void => {
     writeSessionHint(user.signedIn === true);
     sessionRequestRef.current += 1;
@@ -585,16 +597,35 @@ export default function App() {
         onSignIn={() => void handleSignIn()}
         onNavigateWall={navigateToWall}
         onNavigateTable={navigateToTable}
+        onNavigateMap={navigateToMap}
       />
 
       <main className="wall-main">
-        {isAuthenticated && me?.needsAgreement && route !== 'join' && route !== 'privacy' && route !== 'terms' ? (
+        {isAuthenticated && me?.needsAgreement && route !== 'join' && route !== 'overlap' && route !== 'privacy' && route !== 'terms' ? (
           <div className="wall-column agreement-column">
             <AgreementCard onAgreed={handleMeUpdated} />
           </div>
         ) : null}
         {route === 'privacy' || route === 'terms' ? (
           <LegalPage page={route} />
+        ) : route === 'overlap' ? (
+          <Suspense fallback={<div className="state-note" role="status">Opening the map…</div>}>
+            <OverlapPage token={location.mapToken ?? ''} signedIn={isAuthenticated} onNavigateMap={navigateToMap} />
+          </Suspense>
+        ) : route === 'map' ? (
+          <Suspense fallback={<div className="state-note" role="status">Opening your map…</div>}>
+            <LoveMapPage
+              key={me?.needsAgreement ? 'reading' : 'member'}
+              me={me}
+              checking={sessionStatus === 'loading'}
+              signedIn={isAuthenticated}
+              signingIn={signingIn}
+              signInError={signInError ?? meError}
+              onSignIn={() => void handleSignIn()}
+              onMeUpdated={handleMeUpdated}
+              onNavigateTable={navigateToTable}
+            />
+          </Suspense>
         ) : route === 'join' ? (
           <JoinPage
             code={location.inviteCode}

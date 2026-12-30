@@ -1,0 +1,389 @@
+/** The Love Map and the nightly drop (spec 009), through the real HTTP routes. */
+
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import type { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { createRootInvites } from './accounts.ts';
+import { createApp } from './app.ts';
+import { createDatabase } from './db.ts';
+import { DROP_GRACE_MS, DROP_TABLE_TTL_MS, runDueDrops } from './drop.ts';
+import { nextDropAt, parseDropSchedule } from './dropSchedule.ts';
+import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
+import { runRetention } from './retention.ts';
+import { ROOM_TTL_MS } from './rooms.ts';
+import { addPairBlock } from './tableSafety.ts';
+
+const BASE = 1_800_000_000_000;
+const DAY = 24 * 60 * 60_000;
+
+type Reply = { status: number; body: any };
+interface Member {
+  id: string;
+  call: (method: string, path: string, body?: unknown) => Promise<Reply>;
+}
+interface Ctx {
+  db: DatabaseSync;
+  now: () => number;
+  set: (at: number) => void;
+  visitor: Member['call'];
+  member: (name: string, country?: string | null) => Promise<Member>;
+}
+
+async function withServer(run: (ctx: Ctx) => Promise<void>): Promise<void> {
+  let time = BASE;
+  const db = createDatabase(':memory:');
+  const many = { max: 100_000 };
+  const server = createApp({
+    db,
+    now: () => time,
+    passkeys: fakePasskeys(),
+    rateLimit: many,
+    ipRateLimit: many,
+    reportRateLimit: many,
+    authRateLimit: many,
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const caller =
+    (cookie: string | null): Member['call'] =>
+    async (method, path, body) => {
+      const headers: Record<string, string> = {};
+      if (cookie) headers.cookie = cookie;
+      if (body !== undefined) headers['content-type'] = 'application/json';
+      const init = { method, headers, body: body === undefined ? undefined : JSON.stringify(body) };
+      const response = await fetch(`${baseUrl}${path}`, init);
+      return { status: response.status, body: await response.json() };
+    };
+  try {
+    await run({
+      db,
+      now: () => time,
+      set: (at) => {
+        time = at;
+      },
+      visitor: caller(null),
+      member: async (name, country = 'IN') => {
+        const joined = await joinWithInvite(baseUrl, createRootInvites(db, 1, time)[0], name);
+        const row = db.prepare('SELECT user_id AS id FROM credentials WHERE id = ?').get(joined.credentialId) as {
+          id: string;
+        };
+        const member = { id: row.id, call: caller(joined.cookie) };
+        if (country) assert.equal((await member.call('POST', '/api/me', { country })).status, 200);
+        return member;
+      },
+    });
+  } finally {
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+    db.close();
+  }
+}
+
+const typed = (text: string) => ({ text, composeMs: 9_000, keystrokes: text.length, spokenMs: 0, spokenChars: 0 });
+const answers = (...texts: string[]) => ({
+  answers: texts.map((text, i) => ({ question: ['hill', 'sunday', 'obsession', 'tease', 'explain'][i], ...typed(text) })),
+});
+const TEA = answers(
+  'I think being honest matters more than being nice. I hate small talk.',
+  'I love long walks at night, making chai slowly, and reading old books in bed.',
+  'I am obsessed with vinyl records and fountain pens.',
+);
+const TEA_TOO = answers(
+  'Being on time is a form of respect. I hate small talk.',
+  'I love long walks at night, cooking dinner for friends, and reading old books.',
+  'I am obsessed with film cameras and birdwatching.',
+);
+
+async function map(member: Member, body = TEA): Promise<any> {
+  const saved = await member.call('POST', '/api/love-map', body);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  return saved.body.map;
+}
+
+/** Both make a map and save a seat, and the drop runs. */
+async function seatPair(ctx: Ctx, a: Member, b: Member): Promise<any> {
+  await map(a);
+  await map(b, TEA_TOO);
+  for (const member of [a, b]) assert.equal((await member.call('POST', '/api/drop/seat')).status, 200);
+  ctx.set((await a.call('GET', '/api/drop')).body.nextDropAt);
+  const { table } = (await a.call('GET', '/api/drop')).body;
+  assert.ok(table, 'seated at the drop');
+  return table;
+}
+
+const ask = (member: Member, id: string, text = 'What makes that yours?') =>
+  member.call('POST', `/api/drop/tables/${id}/question`, typed(text));
+
+test('the drop time follows its time zone, daylight saving included', () => {
+  const india = parseDropSchedule({});
+  assert.equal(new Date(nextDropAt(Date.UTC(2027, 0, 5, 15, 29), india)).toISOString(), '2027-01-05T15:30:00.000Z');
+  assert.equal(new Date(nextDropAt(Date.UTC(2027, 0, 5, 15, 30), india)).toISOString(), '2027-01-06T15:30:00.000Z');
+  const newYork = parseDropSchedule({ DROP_TIME: '19:00', DROP_TIME_ZONE: 'America/New_York' });
+  // Clocks go forward on 14 March 2027.
+  assert.equal(new Date(nextDropAt(Date.UTC(2027, 2, 13, 12), newYork)).toISOString(), '2027-03-14T00:00:00.000Z');
+  assert.equal(new Date(nextDropAt(Date.UTC(2027, 2, 14, 12), newYork)).toISOString(), '2027-03-14T23:00:00.000Z');
+  assert.throws(() => parseDropSchedule({ DROP_TIME: '25:00' }));
+  assert.throws(() => parseDropSchedule({ DROP_TIME_ZONE: 'Mars/Olympus' }));
+});
+
+test('a map holds only the member’s own words, and keeps the hidden concept off the wire', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    assert.equal((await a.call('GET', '/api/love-map')).body.map, null);
+    const saved = await map(a);
+    const spoken = TEA.answers.map((entry) => entry.text.toLowerCase()).join(' ');
+    assert.ok(saved.nodes.length >= 3);
+    for (const node of saved.nodes) {
+      assert.ok(spoken.includes(node.quote.toLowerCase()), node.quote);
+      assert.deepEqual(Object.keys(node).sort(), ['category', 'id', 'others', 'quote', 'rarity', 'said']);
+    }
+    assert.equal((await a.call('DELETE', `/api/love-map/nodes/${saved.nodes[0].id}`)).body.map.nodes.length, saved.nodes.length - 1);
+    const b = await ctx.member('Ben');
+    assert.equal((await b.call('DELETE', `/api/love-map/nodes/${saved.nodes[1].id}`)).status, 404);
+  });
+});
+
+test('pasted, thin and signed-out answers are refused', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const pasted = { answers: TEA.answers.map((entry) => ({ ...entry, keystrokes: 1 })) };
+    assert.equal((await a.call('POST', '/api/love-map', pasted)).status, 400);
+    assert.equal((await a.call('POST', '/api/love-map', answers('no', 'um', 'ok'))).status, 400);
+    assert.equal((await a.call('POST', '/api/love-map', { answers: [] })).status, 400);
+    assert.equal((await a.call('POST', '/api/love-map', { answers: [{ ...typed('I love tea'), question: 'x' }] })).status, 400);
+    assert.equal((await ctx.visitor('POST', '/api/love-map', TEA)).status, 401);
+    // Spoken words count when the person talked for long enough to say them.
+    const spoken = { answers: TEA.answers.map((entry) => ({ ...entry, keystrokes: 0, spokenChars: entry.text.length, spokenMs: 9_000 })) };
+    assert.equal((await a.call('POST', '/api/love-map', spoken)).status, 200);
+  });
+});
+
+test('contact details never become part of a map', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const body = answers(
+      'I love my blog at www.ashawrites.com and I hate small talk. Honesty matters to me.',
+      'I love long walks at night, reading old books, and calling 98765 43210.',
+      'I am obsessed with vinyl records. I love it when people write to asha@example.com or @ashawrites.',
+    );
+    const wire = JSON.stringify((await map(a, body)).nodes.map((node: any) => node.quote));
+    for (const leak of ['ashawrites', 'example.com', '43210']) assert.ok(!wire.includes(leak), wire);
+  });
+});
+
+test('dictated table answers and room messages are accepted with their speaking time', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha', 'IN');
+    const b = await ctx.member('Ben', 'JP');
+    await a.call('POST', '/api/tables/join');
+    const { table } = (await b.call('POST', '/api/tables/join')).body;
+    const body = 'I said every word of this out loud';
+    const spoken = { body, composeMs: 5_000, keystrokes: 0, spokenChars: body.length, spokenMs: 4_000 };
+    assert.equal((await a.call('POST', `/api/tables/${table.id}/answer`, { ...spoken, spokenMs: undefined })).status, 400);
+    assert.equal((await a.call('POST', `/api/tables/${table.id}/answer`, spoken)).status, 200);
+  });
+});
+
+test('a seat needs a map and a country, and can be given up', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha', null);
+    assert.equal((await a.call('POST', '/api/drop/seat')).status, 409);
+    await map(a);
+    assert.equal((await a.call('GET', '/api/drop')).body.problem, 'country');
+    assert.equal((await a.call('POST', '/api/drop/seat')).status, 409);
+    await a.call('POST', '/api/me', { country: 'IN' });
+    const seated = (await a.call('POST', '/api/drop/seat')).body;
+    assert.equal(seated.seated, true);
+    assert.equal(seated.waiting, 1);
+    assert.equal((await a.call('DELETE', '/api/drop/seat')).body.seated, false);
+  });
+});
+
+test('the drop pairs two people by shared words and shows neither the name nor the concept', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha', 'IN');
+    const b = await ctx.member('Ben', 'JP');
+    const table = await seatPair(ctx, a, b);
+    assert.equal(table.partnerCountry, 'JP');
+    assert.ok(table.shared.length >= 1);
+    assert.ok(table.theirMystery);
+    const wire = JSON.stringify(table);
+    assert.ok(!wire.includes('Ben') && !wire.includes(b.id));
+    for (const item of table.shared) assert.deepEqual(Object.keys(item).sort(), ['category', 'mine', 'theirs']);
+    // The other side sees the same table from its own chair.
+    const other = (await b.call('GET', '/api/drop')).body.table;
+    assert.equal(other.id, table.id);
+    assert.equal(other.myMystery, table.theirMystery);
+    // Running it again seats nobody twice.
+    assert.deepEqual(runDueDrops(ctx.db, ctx.now()), { tables: 0, unpaired: 0 });
+    // A drop table is invisible to Table for two.
+    assert.equal((await a.call('GET', '/api/tables/current')).body.status, 'none');
+  });
+});
+
+test('the room opens only when both have asked, and starts with both questions', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const b = await ctx.member('Ben');
+    const { id } = await seatPair(ctx, a, b);
+    assert.equal((await ask(a, id, 'Write to me at asha@example.com')).status, 400);
+    const waiting = (await ask(a, id, 'Who taught you that?')).body.table;
+    assert.equal(waiting.roomId, null);
+    assert.equal((await ask(a, id)).status, 409);
+    const theirs = (await b.call('GET', '/api/drop')).body.table;
+    assert.equal(theirs.myQuestion, null);
+    assert.ok(!JSON.stringify(theirs).includes('Who taught you that?'));
+    const opened = (await ask(b, id, 'When did it start?')).body.table;
+    assert.ok(opened.roomId);
+    const { room } = (await a.call('GET', '/api/rooms/current')).body;
+    assert.equal(room.kind, 'drop');
+    assert.deepEqual(room.messages.map((message: any) => [message.mine, message.body]), [
+      [true, 'Who taught you that?'],
+      [false, 'When did it start?'],
+    ]);
+  });
+});
+
+test('passing, reporting and silence look the same to the other person', async () => {
+  for (const action of ['pass', 'report', null]) {
+    await withServer(async (ctx) => {
+      const a = await ctx.member('Asha');
+      const b = await ctx.member('Ben');
+      const { id } = await seatPair(ctx, a, b);
+      if (action) assert.equal((await a.call('POST', `/api/drop/tables/${id}/${action}`)).status, 200);
+      const { table } = (await ask(b, id)).body;
+      assert.equal(table.roomId, null);
+      assert.equal(table.expired, false);
+      assert.equal((await b.call('GET', '/api/rooms/current')).body.status, 'none');
+      if (action) assert.equal((await a.call('GET', '/api/drop')).body.table, null);
+      ctx.set(ctx.now() + DROP_TABLE_TTL_MS);
+      assert.equal((await b.call('GET', '/api/drop')).body.table.expired, true);
+    });
+  }
+});
+
+test('strangers cannot act on someone else’s drop table, and nobody can ask late', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const b = await ctx.member('Ben');
+    const c = await ctx.member('Cleo');
+    const { id } = await seatPair(ctx, a, b);
+    for (const path of ['pass', 'report']) assert.equal((await c.call('POST', `/api/drop/tables/${id}/${path}`)).status, 404);
+    assert.equal((await ask(c, id)).status, 404);
+    ctx.set(ctx.now() + DROP_TABLE_TTL_MS);
+    assert.equal((await ask(a, id)).status, 409);
+  });
+});
+
+test('blocked pairs, banned members and people who have not agreed are never seated', async () => {
+  const cases: Array<(ctx: Ctx, a: Member, b: Member) => void> = [
+    (ctx, a, b) => addPairBlock(ctx.db, b.id, a.id, ctx.now()),
+    (ctx, _a, b) => ctx.db.prepare('UPDATE users SET banned_at = ? WHERE id = ?').run(ctx.now(), b.id),
+    (ctx, _a, b) => ctx.db.prepare('UPDATE users SET terms_version = NULL WHERE id = ?').run(b.id),
+  ];
+  for (const arrange of cases) {
+    await withServer(async (ctx) => {
+      const a = await ctx.member('Asha');
+      const b = await ctx.member('Ben');
+      await map(a);
+      await map(b, TEA_TOO);
+      for (const member of [a, b]) await member.call('POST', '/api/drop/seat');
+      arrange(ctx, a, b);
+      ctx.set((await a.call('GET', '/api/drop')).body.nextDropAt);
+      const state = (await a.call('GET', '/api/drop')).body;
+      assert.equal(state.table, null);
+      assert.equal(state.outcome, 'unmatched');
+      // They can simply sit down again for the next one.
+      assert.equal((await a.call('POST', '/api/drop/seat')).body.outcome, null);
+    });
+  }
+});
+
+test('people meet someone new before meeting the same person again', async () => {
+  await withServer(async (ctx) => {
+    const [a, b, c] = [await ctx.member('Asha'), await ctx.member('Ben'), await ctx.member('Cleo')];
+    await seatPair(ctx, a, b);
+    await map(c, answers('I hate small talk.', 'I love cooking dinner for friends and long walks at night.', 'I am obsessed with chess.'));
+    for (const member of [a, b, c]) await member.call('POST', '/api/drop/seat');
+    ctx.set((await a.call('GET', '/api/drop')).body.nextDropAt);
+    const tables = await Promise.all([a, b, c].map(async (m) => (await m.call('GET', '/api/drop')).body.table?.id));
+    assert.notEqual(tables[0] === tables[1] && tables[0] !== undefined && (await c.call('GET', '/api/drop')).body.table === null, true);
+    assert.ok((await c.call('GET', '/api/drop')).body.table, 'the newcomer is seated');
+  });
+});
+
+test('a drop the server slept through is called off', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    await map(a);
+    const { nextDropAt: at } = (await a.call('POST', '/api/drop/seat')).body;
+    ctx.set(at + DROP_GRACE_MS);
+    assert.equal((await a.call('GET', '/api/drop')).body.outcome, 'missed');
+  });
+});
+
+test('an overlap link is off until asked for, stores nothing, and dies when turned off', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const saved = await map(a);
+    assert.equal(saved.shareToken, null);
+    const token = (await a.call('POST', '/api/love-map/link', { on: true })).body.map.shareToken;
+    assert.deepEqual((await ctx.visitor('GET', `/api/overlap/${token}`)).body, { name: 'Asha', own: false, hasMap: false });
+    const before = ctx.db.prepare('SELECT COUNT(*) AS n FROM love_nodes').get();
+    const result = (await ctx.visitor('POST', `/api/overlap/${token}`, TEA_TOO)).body;
+    assert.ok(result.shared.length >= 1);
+    assert.ok(result.score > 0 && result.score <= 100);
+    assert.deepEqual(Object.keys(result).sort(), ['myMystery', 'score', 'shared', 'theirMystery']);
+    assert.deepEqual(ctx.db.prepare('SELECT COUNT(*) AS n FROM love_nodes').get(), before);
+    const b = await ctx.member('Ben');
+    await map(b, TEA_TOO);
+    assert.equal((await b.call('GET', `/api/overlap/${token}`)).body.hasMap, true);
+    assert.ok((await b.call('POST', `/api/overlap/${token}`, { useMyMap: true })).body.shared.length >= 1);
+    await a.call('POST', '/api/love-map/link', { on: false });
+    assert.equal((await ctx.visitor('GET', `/api/overlap/${token}`)).status, 404);
+    assert.notEqual((await a.call('POST', '/api/love-map/link', { on: true })).body.map.shareToken, token);
+  });
+});
+
+test('export includes the map, and deleting the account removes every trace of it', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const b = await ctx.member('Ben');
+    const { id } = await seatPair(ctx, a, b);
+    await a.call('POST', '/api/drop/seat');
+    const { deleteAccount, exportAccount } = await import('./accountData.ts');
+    const exported = JSON.parse(JSON.stringify(exportAccount(ctx.db, a.id, ctx.now(), {})));
+    assert.ok(exported.loveMap.things.length >= 3);
+    assert.equal(exported.tables[0].kind, 'nightly drop');
+    deleteAccount(ctx.db, a.id, ctx.now());
+    for (const table of ['love_maps', 'love_nodes', 'drop_seats']) {
+      const row = ctx.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).get(a.id) as { n: number };
+      assert.equal(Number(row.n), 0, table);
+    }
+    const kept = ctx.db.prepare('SELECT overlap_json AS o FROM table_seats WHERE table_id = ?').all(id) as Array<{ o: string | null }>;
+    assert.deepEqual(kept.map((row) => row.o), [null, null]);
+    assert.equal((await b.call('GET', '/api/drop')).body.table, null);
+  });
+});
+
+test('drop tables follow the 30-day rule, and an open room keeps people out of the next drop', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const b = await ctx.member('Ben');
+    const { id } = await seatPair(ctx, a, b);
+    ctx.set(ctx.now() + 60_000);
+    await ask(a, id);
+    await ask(b, id);
+    assert.equal((await a.call('GET', '/api/drop')).body.problem, 'room');
+    assert.equal((await a.call('POST', '/api/drop/seat')).status, 409);
+    ctx.set(ctx.now() + ROOM_TTL_MS);
+    assert.equal((await a.call('GET', '/api/drop')).body.problem, null);
+    ctx.set(ctx.now() + 31 * DAY);
+    runRetention(ctx.db, ctx.now());
+    assert.equal(Number((ctx.db.prepare('SELECT COUNT(*) AS n FROM tables').get() as { n: number }).n), 0);
+  });
+});
