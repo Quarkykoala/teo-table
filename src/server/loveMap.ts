@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { buildRarityIndex, computeOverlap, type Overlap, type RarityIndex } from '../lovemap/matchingEngine.ts';
-import { BROAD, extractNodes, repairQuotes, type SpokenAnswer } from '../lovemap/nodeExtractor.ts';
+import { BROAD, extractNodes, postNodes, repairQuotes, type SpokenAnswer } from '../lovemap/nodeExtractor.ts';
 import { linkNodes } from '../lovemap/layout.ts';
 import {
   GROW_EVERY_MS,
@@ -39,6 +39,7 @@ interface NodeRow {
   created_at: number | null;
   mentions: number;
   wall_answer_id: number | null;
+  wall_prompt_id: number | null;
 }
 
 const toNode = (row: NodeRow): LoveNode => ({
@@ -118,10 +119,10 @@ export function nodesFromAnswers(raw: unknown): Result<LoveNode[]> {
   return nodes.length < MIN_MAP_NODES ? { ok: false, error: TOO_LITTLE_ERROR } : { ok: true, value: nodes };
 }
 
-const INSERT_NODE = `INSERT INTO love_nodes (user_id, concept, label, category, theme, quote, said, created_at, wall_answer_id)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+const INSERT_NODE = `INSERT INTO love_nodes (user_id, concept, label, category, theme, quote, said, created_at, wall_answer_id, wall_prompt_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
-/** Replaces the whole map. `asked` is which questions it was made from, so growing starts with new ones. */
+/** Replaces the whole map, then adds what the member has posted on the wall under their name. `asked` is which questions it was made from, so growing starts with new ones. */
 export function saveLoveMap(
   db: DatabaseSync,
   userId: string,
@@ -140,8 +141,9 @@ export function saveLoveMap(
     db.prepare('DELETE FROM love_nodes WHERE user_id = ?').run(userId);
     const insert = db.prepare(INSERT_NODE);
     for (const node of nodes) {
-      insert.run(userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now, null);
+      insert.run(userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now, null, null);
     }
+    addEarlierPosts(db, userId);
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -194,7 +196,7 @@ function addThoughts(
   db: DatabaseSync,
   userId: string,
   thoughts: readonly Thought[],
-  { room, now, wallAnswerId = null }: { room: number; now: number; wallAnswerId?: number | null },
+  { room, now, wallAnswerId = null, wallPromptId = null }: { room: number; now: number; wallAnswerId?: number | null; wallPromptId?: number | null },
 ): { added: number[]; returned: number[] } {
   const added: number[] = [];
   const returned: number[] = [];
@@ -216,7 +218,7 @@ function addThoughts(
       }
     } else if (added.length < room) {
       const { lastInsertRowid } = insert.run(
-        userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now, wallAnswerId,
+        userId, node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, now, wallAnswerId, wallPromptId,
       );
       const id = Number(lastInsertRowid);
       added.push(id);
@@ -260,6 +262,83 @@ export function growLoveMap(
     db.exec('ROLLBACK');
     throw error;
   }
+}
+
+// ---------- the wall: what a member posts there under their name, with the word list alone ----------
+
+interface WallPost {
+  kind: 'answer' | 'prompt';
+  id: number;
+  userId: string;
+  text: string;
+  at: number;
+}
+
+const POSTS = `SELECT * FROM (
+    SELECT 'answer' AS kind, id, user_id AS userId, text, created_at AS at, anonymous, off_map FROM answers
+    UNION ALL
+    SELECT 'prompt', id, user_id, text, created_at, anonymous, off_map FROM prompts
+  ) p
+  WHERE anonymous = 0 AND off_map = 0
+    AND EXISTS (SELECT 1 FROM love_maps m WHERE m.user_id = p.userId)
+    AND (SELECT COUNT(*) FROM reports r WHERE r.item_type = p.kind AND r.item_id = p.id) < 3`;
+
+/** Runs inside the caller's transaction. */
+function addPost(db: DatabaseSync, post: WallPost): void {
+  const { userId } = post;
+  const known = db.prepare('SELECT quote FROM love_nodes WHERE user_id = ? AND concept = ?');
+  const thoughts = postNodes(post.text, post.kind).map((node): Thought => {
+    const other = BROAD.has(node.label) ? (known.get(userId, node.id) as { quote: string } | undefined) : undefined;
+    // Two different things said about films are two things, not one said twice.
+    const own = other && other.quote !== node.quote ? { ...node, id: slug(node.quote), label: node.quote.toLowerCase() } : node;
+    return { node: own, same: null, links: [] };
+  });
+  addThoughts(db, userId, thoughts, {
+    room: MAX_MAP_NODES - countNodes(db, userId),
+    now: Number(post.at),
+    wallAnswerId: post.kind === 'answer' ? Number(post.id) : null,
+    wallPromptId: post.kind === 'prompt' ? Number(post.id) : null,
+  });
+}
+
+function addEarlierPosts(db: DatabaseSync, userId: string): void {
+  const posts = db.prepare(`${POSTS} AND userId = ? ORDER BY at, id`).all(userId) as unknown as WallPost[];
+  for (const post of posts) addPost(db, post);
+}
+
+/** Lets the writer's map, if they have one, grow with something they just posted under their name. */
+export function growFromWall(db: DatabaseSync, kind: WallPost['kind'], id: number): void {
+  const post = db.prepare(`${POSTS} AND kind = ? AND id = ?`).get(kind, id) as unknown as WallPost | undefined;
+  if (!post) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    addPost(db, post);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+/** Runs once per database: maps made before the wall counted get what their owners had already posted. */
+export function addWallToSavedMaps(db: DatabaseSync): number {
+  const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  if (Number(version) >= 2) return 0;
+  let grown = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const { userId } of db.prepare('SELECT user_id AS userId FROM love_maps').all() as Array<{ userId: string }>) {
+      const before = countNodes(db, userId);
+      addEarlierPosts(db, userId);
+      if (countNodes(db, userId) > before) grown += 1;
+    }
+    db.exec('PRAGMA user_version = 2');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return grown;
 }
 
 // ---------- the map reader: only for members who turned it on ----------
@@ -374,7 +453,7 @@ export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveM
       others: Number((others.get(row.concept, userId) as { n: number }).n),
       addedAt: row.created_at === null ? null : Number(row.created_at),
       mentions: Number(row.mentions),
-      fromWall: row.wall_answer_id !== null,
+      fromWall: row.wall_answer_id !== null ? 'answer' : row.wall_prompt_id !== null ? 'prompt' : null,
     })),
   };
 }
@@ -414,12 +493,17 @@ export function countNodes(db: DatabaseSync, userId: string): number {
 }
 
 export function removeLoveNode(db: DatabaseSync, userId: string, nodeId: number): 'removed' | 'missing' | 'too-few' {
-  if (!db.prepare('SELECT 1 FROM love_nodes WHERE id = ? AND user_id = ?').get(nodeId, userId)) {
+  const node = db.prepare('SELECT * FROM love_nodes WHERE id = ? AND user_id = ?').get(nodeId, userId) as unknown as
+    | NodeRow
+    | undefined;
+  if (!node) {
     return 'missing';
   }
   if (countNodes(db, userId) <= MIN_MAP_NODES) {
     return 'too-few';
   }
+  db.prepare('UPDATE answers SET off_map = 1 WHERE id = ?').run(node.wall_answer_id);
+  db.prepare('UPDATE prompts SET off_map = 1 WHERE id = ?').run(node.wall_prompt_id);
   db.prepare('DELETE FROM love_nodes WHERE id = ? AND user_id = ?').run(nodeId, userId);
   return 'removed';
 }
@@ -499,7 +583,7 @@ export function exportLoveMap(db: DatabaseSync, userId: string): Record<string, 
       theme: row.theme,
       addedAt: row.created_at === null ? null : new Date(Number(row.created_at)).toISOString(),
       timesMentioned: Number(row.mentions),
-      fromTheWall: row.wall_answer_id !== null,
+      fromTheWall: row.wall_answer_id !== null || row.wall_prompt_id !== null,
     })),
   };
 }

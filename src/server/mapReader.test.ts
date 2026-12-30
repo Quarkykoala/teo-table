@@ -153,13 +153,13 @@ test('a named wall answer joins the map, and leaves with the answer', async () =
   const gemini = standIn({ ...PICKS, [quote]: 2.4 }, [['make pancakes with my sister', quote, 1.3]]);
   await withMember(gemini.decide, async ({ call, idle }) => {
     const first = (await call('POST', '/api/love-map', { answers: ANSWERS, reading: true })).body.map;
-    const prompt = (await call('POST', '/api/prompts', { ...typed('What is the secret prompt text?'), anonymous: false })).body.prompt;
+    const prompt = (await call('POST', '/api/prompts', { ...typed('What is the secret prompt text?'), anonymous: true })).body.prompt;
     const { answer } = (await call('POST', `/api/prompts/${prompt.id}/answers`, { ...typed(quote), anonymous: false })).body;
     await idle();
     const { map } = (await call('GET', '/api/love-map')).body;
     const added = map.nodes.at(-1);
     assert.equal(added.quote, quote);
-    assert.equal(added.fromWall, true);
+    assert.equal(added.fromWall, 'answer');
     assert.equal(added.category, 'Rituals');
     assert.ok(map.links.some(([a, b]: number[]) => a === first.nodes[1].id && b === added.id));
     assert.ok(!gemini.sent.join('\n').includes('secret prompt text'), 'other people’s questions are not sent');

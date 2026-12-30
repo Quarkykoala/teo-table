@@ -57,8 +57,13 @@ export function linkNodes<Id>(nodes: ReadonlyArray<{ id: Id; category: Category;
 }
 
 /** A quote as it stands on the map: no marks around it, a capital to start, and lines of even length. */
+const LABEL_MAX = 60;
+/** A long sentence is shortened on the map only. Tapping it shows all of it. */
+const shorten = (text: string): string =>
+  text.length <= LABEL_MAX ? text : `${text.slice(0, text.lastIndexOf(' ', LABEL_MAX - 1)).replace(/[,;:]$/, '')}…`;
+
 export function mapLabel(quote: string): string[] {
-  const text = quote.charAt(0).toUpperCase() + quote.slice(1);
+  const text = shorten(quote.charAt(0).toUpperCase() + quote.slice(1));
   const lines = wrapLabel(text);
   for (let max = 6; max < 15; max += 1) {
     const even = wrapLabel(text, max);
@@ -68,7 +73,7 @@ export function mapLabel(quote: string): string[] {
 }
 
 /** Wraps a quote and puts it in quotation marks. */
-export const wrapQuote = (quote: string, max?: number): string[] => wrapLabel(`“${quote.replace(/“/g, '‘').replace(/”/g, '’')}”`, max);
+export const wrapQuote = (quote: string, max?: number): string[] => wrapLabel(`“${shorten(quote).replace(/“/g, '‘').replace(/”/g, '’')}”`, max);
 
 function wrapLabel(label: string, max = 15): string[] {
   const lines: string[] = [];

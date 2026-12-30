@@ -84,6 +84,7 @@ import {
   growLoveMap,
   isReading,
   knownThings,
+  growFromWall,
   learnFromWall,
   nodesFromAnswers,
   nodesOf,
@@ -1405,6 +1406,15 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   // ---------- the wall ----------
 
+  /** The post is already saved, so trouble with the map must not make it look as if it failed. */
+  const growMap = (kind: 'answer' | 'prompt', id: number): void => {
+    try {
+      growFromWall(db, kind, id);
+    } catch (error) {
+      console.error(`Could not add a wall post to a map: ${error instanceof Error ? error.message : 'unknown'}`);
+    }
+  };
+
   app.get('/api/wall', (req: Request, res: Response) => {
     const sort = parseSort(req.query.sort);
     if (!sort.ok) {
@@ -1452,6 +1462,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     const prompt: WallPrompt = createPrompt(db, { userId, ...parsed.value }, now());
+    growMap('prompt', prompt.id);
     res.status(201).json({ prompt });
   });
 
@@ -1476,8 +1487,10 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(404).json({ error: 'Prompt not found.' });
       return;
     }
-    if (mapReader && !parsed.value.anonymous) {
+    if (mapReader && isReading(db, userId)) {
       mapQueue.add(() => learnFromWall(db, mapReader, answer.id, now));
+    } else {
+      growMap('answer', answer.id);
     }
     res.status(201).json({ answer });
   });

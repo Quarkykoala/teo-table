@@ -238,8 +238,8 @@ export interface LoveNodeView {
   addedAt: number | null;
   /** How many answers it has come up in. */
   mentions: number;
-  /** It came from an answer on the wall. */
-  fromWall: boolean;
+  /** The kind of wall post it came from, if it did. */
+  fromWall: 'answer' | 'prompt' | null;
 }
 
 export interface LoveMapView {

@@ -101,6 +101,12 @@ export function GrowMap({ growth, onDue, onGrown }: GrowMapProps) {
             </fieldset>
           </form>
         )}
+        {full ? null : (
+          <p className="help-text">
+            Questions and answers you post on the wall under your name join your map too. Anonymous posts, tables and chats
+            never do.
+          </p>
+        )}
       </div>
     </section>
   );

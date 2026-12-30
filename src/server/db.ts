@@ -346,6 +346,10 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['love_maps', 'next_question', 'TEXT'],
   // Set when a thing came from the wall, so deleting that answer takes it off the map too.
   ['love_nodes', 'wall_answer_id', 'INTEGER REFERENCES answers(id) ON DELETE CASCADE'],
+  ['love_nodes', 'wall_prompt_id', 'INTEGER REFERENCES prompts(id) ON DELETE CASCADE'],
+  // Set when the writer takes what came from a post off their map, so making a new map does not bring it back.
+  ['answers', 'off_map', 'INTEGER NOT NULL DEFAULT 0'],
+  ['prompts', 'off_map', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 export function migrate(db: DatabaseSync): void {

@@ -135,7 +135,7 @@ function tokenize(text: string): Token[] {
 
 const overlaps = (a: Span, b: Span): boolean => a.from <= b.to && b.from <= a.to;
 
-const LEAD_IN = words('and but so because or then also plus um uh erm okay ok well yeah like honestly actually basically maybe');
+const LEAD_IN = words('mostly and but so because or then also plus um uh erm okay ok well yeah like honestly actually basically maybe');
 const TAIL = words('right now too also though really um uh and but so because or then');
 
 /** Whether a new statement begins at this word: after punctuation, or at "and I", "but" or "because". */
@@ -145,7 +145,7 @@ const startsNew = (tokens: Token[], i: number): boolean =>
   (/^(and|so|then)$/.test(tokens[i].text) && i + 1 < tokens.length && (SUBJECTS.has(tokens[i + 1].text) || /^i'/.test(tokens[i + 1].text)));
 
 /** The complete statement around a match. */
-function wholeThought(tokens: Token[], match: Span): Span | null {
+function wholeThought(tokens: Token[], match: Span, longest = MAX_WHOLE): Span | null {
   let from = match.from;
   let to = match.to;
   while (from > 0 && !startsNew(tokens, from)) from -= 1;
@@ -153,7 +153,7 @@ function wholeThought(tokens: Token[], match: Span): Span | null {
   while (from < match.from && LEAD_IN.has(tokens[from].text)) from += 1;
   while (to > match.to && TAIL.has(tokens[to].text)) to -= 1;
   const length = to - from + 1;
-  if (length < MIN_QUOTE || length > MAX_WHOLE) return null;
+  if (length < MIN_QUOTE || length > longest) return null;
   if (from < match.from && BAD_START.has(tokens[from].text)) return null;
   if (to > match.to && hangs(tokens.slice(from, to + 1).map((token) => token.text))) return null;
   return { from, to };
@@ -292,6 +292,46 @@ export function repairQuotes<T extends LoveNode & { mentions: number }>(nodes: r
     }
   }
   return kept;
+}
+
+/** Replies that say nothing about the person. */
+const REPLY = /\b(agreed?|same here|me too|so true|no idea|idk|dunno|haha\w*|lol|thanks?|thank you)\b/i;
+const POST_NODES = 3;
+/** A clause cut from a long sentence may run a little longer than on a map answer. */
+const POST_CLAUSE = 14;
+const LONGEST_QUESTION = 20;
+
+/**
+ * What a wall post puts on its writer's map: whole sentences, or a whole clause of a long one. Never a clipped piece,
+ * because nobody chose these words for a map. A question keeps its question mark.
+ */
+export function postNodes(input: string, kind: 'answer' | 'prompt'): LoveNode[] {
+  const found: LoveNode[] = [];
+  for (const [part] of input.matchAll(/[^.!?\n]+(?:[.](?=\S)[^.!?\n]*)*[?]?/g)) {
+    const text = clean(part);
+    let tokens = tokenize(text);
+    if (found.length >= POST_NODES || REPLY.test(text) || UNQUOTABLE.test(text)) continue;
+    const long = tokens.length > (kind === 'prompt' ? LONGEST_QUESTION : MAX_WHOLE);
+    // "That mint chocolate is great": answering "What do you believe?" often starts this way.
+    const lead = tokens.findIndex(({ text: word }) => !LEAD_IN.has(word) && !(long && word === 'that'));
+    tokens = tokens.slice(Math.max(0, lead)).map((token, i) => (i === 0 ? { ...token, cut: true } : token));
+    const content = (at: Span): number =>
+      tokens.slice(at.from, at.to + 1).filter(({ text: word }) => word.length > 1 && !isBreaker(word) && !WEAK.has(word)).length;
+    let span: Span = { from: 0, to: tokens.length - 1 };
+    if (long) {
+      const clauses = tokens.flatMap(({ text: word }, i) => (LEAD_IN.has(word) ? null : wholeThought(tokens, { from: i, to: i }, POST_CLAUSE)) ?? []);
+      const best = clauses.find((clause) => content(clause) > 1) ?? clauses.find((clause) => content(clause) > 0);
+      if (!best) continue;
+      span = best;
+    }
+    if (span.to <= span.from || content(span) === 0) continue;
+    const words = toQuote(text, tokens, span);
+    if (!words) continue;
+    const quote = span.to === tokens.length - 1 && text.endsWith('?') ? `${words}?` : words;
+    const concept = conceptFor(words, 'Quirks');
+    if (!found.some((node) => node.id === concept.id)) found.push({ ...concept, quote, said: text });
+  }
+  return found;
 }
 
 /** What a chosen quote is matched on: the most specific thing the word list finds in it, else the quote itself. */
