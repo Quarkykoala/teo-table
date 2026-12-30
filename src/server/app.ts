@@ -99,6 +99,7 @@ import {
 import { WAITING_MS, type Decide, type DecisionFeature, type Decisions } from './decide.ts';
 import { createMapQueue, type MapReader } from './mapReader.ts';
 import { learnMeanings, loadMeaning } from './meaning.ts';
+import { scoreTable } from './tableScore.ts';
 import { createWallOrder } from './wallOrder.ts';
 import { flagPost } from './wallReview.ts';
 import { MAX_NODES } from '../lovemap/nodeExtractor.ts';
@@ -1668,6 +1669,12 @@ export function createApp(options: CreateAppOptions): express.Express {
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
+    }
+    const decide = deciderFor('table-score');
+    if (decide && result.table.revealed) {
+      await withinWait('table score', scoreTable(db, decide, result.table.id));
+      const again = getCurrentTable(db, String(res.locals.userId), now(), tableDrafts);
+      if (again.status === 'seated' && again.table.id === result.table.id) result.table.meter = again.table.meter;
     }
     res.json({ table: result.table });
   }));

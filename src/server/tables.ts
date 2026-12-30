@@ -68,6 +68,8 @@ interface TableRow {
   created_at: number;
   expires_at: number;
   revealed_at: number | null;
+  /** What a model made of the finished answers (spec 010). Null: the word meter. */
+  meter: number | null;
 }
 
 interface SeatRow {
@@ -152,7 +154,7 @@ function clearTableDrafts(store: TableDraftStore | undefined, tableId: string): 
 
 function selectTableById(db: DatabaseSync, tableId: string): TableRow | null {
   const row = db
-    .prepare("SELECT id, prompt, created_at, expires_at, revealed_at FROM tables WHERE id = ? AND kind = 'two'")
+    .prepare("SELECT id, prompt, created_at, expires_at, revealed_at, meter FROM tables WHERE id = ? AND kind = 'two'")
     .get(tableId) as unknown as TableRow | undefined;
   return row ?? null;
 }
@@ -171,7 +173,7 @@ function selectSeats(db: DatabaseSync, tableId: string): SeatRow[] {
 function findActiveTableRow(db: DatabaseSync, userId: string, now: number): TableRow | null {
   const row = db
     .prepare(
-      `SELECT t.id, t.prompt, t.created_at, t.expires_at, t.revealed_at
+      `SELECT t.id, t.prompt, t.created_at, t.expires_at, t.revealed_at, t.meter
          FROM tables t
          JOIN table_seats s ON s.table_id = t.id
         WHERE s.user_id = ? AND t.kind = 'two' AND t.revealed_at IS NULL AND t.expires_at > ?
@@ -250,7 +252,7 @@ function buildTableView(
     : '';
   const myText = mySeat.answer_body ?? myDraft;
   const partnerText = partnerSeat.answer_body ?? partnerDraft;
-  const meter = tableMeter(myText, partnerText);
+  const meter = table.meter === null ? tableMeter(myText, partnerText) : Number(table.meter);
 
   const mySubmitted = mySeat.submitted_at !== null;
   const partnerSubmitted = partnerSeat.submitted_at !== null;
@@ -428,7 +430,7 @@ export function getCurrentTable(
 
   const recent = db
     .prepare(
-      `SELECT t.id, t.prompt, t.created_at, t.expires_at, t.revealed_at
+      `SELECT t.id, t.prompt, t.created_at, t.expires_at, t.revealed_at, t.meter
          FROM tables t
          JOIN table_seats s ON s.table_id = t.id
         WHERE s.user_id = ?

@@ -160,6 +160,37 @@ test('suggested questions follow the map, leave out what is answered or their ow
   });
 });
 
+test('a finished table is scored by meaning; drafts and unfinished tables are never read', async () => {
+  const model = standIn(() => 3.1);
+  await withServer(model.decide, ['table-score'], async ({ member }) => {
+    const [asha, ben] = [await member('Asha'), await member('Ben')];
+    await asha.call('POST', '/api/tables/join');
+    const { table } = (await ben.call('POST', '/api/tables/join')).body;
+    const answer = (text: string) => ({ body: text, composeMs: 9_000, keystrokes: text.length, spokenMs: 0, spokenChars: 0 });
+    await ben.call('POST', `/api/tables/${table.id}/draft`, { text: 'SECRET draft that is long enough to count' });
+    await asha.call('POST', `/api/tables/${table.id}/answer`, answer('The smell of rain on a hot road'));
+    assert.deepEqual(model.sent, []);
+    const done = (await ben.call('POST', `/api/tables/${table.id}/answer`, answer('When the first storm of summer arrives'))).body.table;
+    assert.equal(done.meter, 80);
+    assert.equal((await asha.call('GET', '/api/tables/current')).body.table.meter, 80);
+    assert.ok(!model.sent.join('\n').includes('SECRET'));
+  });
+});
+
+test('when the model is down, a finished table keeps the word meter', async () => {
+  const model = standIn(() => 4);
+  model.state.down = true;
+  await withServer(model.decide, ['table-score'], async ({ db, member }) => {
+    const [asha, ben] = [await member('Asha'), await member('Ben')];
+    await asha.call('POST', '/api/tables/join');
+    const { table } = (await ben.call('POST', '/api/tables/join')).body;
+    const body = { body: 'alpha, bravo, charlie, delta', composeMs: 9_000, keystrokes: 28, spokenMs: 0, spokenChars: 0 };
+    await asha.call('POST', `/api/tables/${table.id}/answer`, body);
+    assert.equal((await ben.call('POST', `/api/tables/${table.id}/answer`, body)).body.table.meter, 100);
+    assert.equal(db.prepare('SELECT meter FROM tables').get()!.meter, null);
+  });
+});
+
 test('every feature is off by default', async () => {
   const model = standIn(() => 4);
   await withServer(model.decide, [], async ({ db, member, reviewed }) => {

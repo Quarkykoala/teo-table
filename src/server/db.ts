@@ -368,6 +368,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   // Set when a thing came from the wall, so deleting that answer takes it off the map too.
   ['love_nodes', 'wall_answer_id', 'INTEGER REFERENCES answers(id) ON DELETE CASCADE'],
   ['love_nodes', 'wall_prompt_id', 'INTEGER REFERENCES prompts(id) ON DELETE CASCADE'],
+  // How well two finished table answers go together, when a model judged them (spec 010).
+  ['tables', 'meter', 'INTEGER'],
   // The subjects a thing belongs to, as a JSON list. NULL until a model has sorted it (spec 010).
   ['love_nodes', 'subjects', 'TEXT'],
   // Set when the writer takes what came from a post off their map, so making a new map does not bring it back.
