@@ -6,12 +6,7 @@
 import { candidateQuotes, conceptFor, type SpokenAnswer } from '../lovemap/nodeExtractor.ts';
 import { GROW_QUESTIONS } from '../lovemap/questions.ts';
 import type { Category, LoveNode } from '../lovemap/types.ts';
-
-type Question =
-  | { type: 'score'; instructions: string; criteria: string[] }
-  | { type: 'choice'; instructions: string; criteria: Record<string, string> };
-type Reply = Record<string, { score?: number; choice?: string }>;
-export type Decide = (input: string, questions: Record<string, Question>, timeoutMs: number) => Promise<Reply>;
+import { BACKGROUND_MS, openRouterDecide, ReaderBusyError, WAITING_MS, type Decide, type Question } from './decide.ts';
 
 /** Something already on the map. */
 export interface Known {
@@ -59,9 +54,6 @@ const BOND_LEVELS = [
 ];
 const CONNECTED = 0.9;
 const SAME = 1.6;
-
-const WAITING_MS = 4_000;
-const BACKGROUND_MS = 20_000;
 
 const KINDS: Record<Category, string> = {
   Rituals: 'Something they do, or a moment they return to',
@@ -202,35 +194,6 @@ export function createMapReader(decide: Decide): MapReader {
       const choice = reply.next?.choice;
       return open.some((question) => question.id === choice) ? (choice as string) : null;
     },
-  };
-}
-
-export class ReaderBusyError extends Error {}
-
-/**
- * Gemini Decision 2 through OpenRouter. It scores and chooses; it has no way to write text. Only Google's own
- * servers may answer, and only while they do not collect what is sent. Errors never carry what was sent.
- */
-export function openRouterDecide(apiKey: string): Decide {
-  return async (state, questions, timeoutMs) => {
-    const response = await fetch('https://openrouter.ai/api/alpha/decisions', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: 'google/gemini-decision-2',
-        state,
-        questions,
-        provider: { only: ['google-vertex'], data_collection: 'deny' },
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) {
-      const message = `OpenRouter answered ${response.status}`;
-      throw response.status === 429 || response.status >= 500 ? new ReaderBusyError(message) : new Error(message);
-    }
-    const { answers } = (await response.json()) as { answers?: Reply };
-    if (!answers) throw new Error('OpenRouter sent no answers');
-    return answers;
   };
 }
 

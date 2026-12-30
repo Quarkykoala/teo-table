@@ -234,6 +234,15 @@ CREATE TABLE IF NOT EXISTS love_links (
   PRIMARY KEY (earlier_id, later_id)
 );
 
+-- What two members' things have in common, 0 to 2 (spec 010). Never shown to anyone; goes when either thing does.
+CREATE TABLE IF NOT EXISTS love_bonds (
+  a_id INTEGER NOT NULL REFERENCES love_nodes(id) ON DELETE CASCADE,
+  b_id INTEGER NOT NULL REFERENCES love_nodes(id) ON DELETE CASCADE,
+  score REAL NOT NULL,
+  PRIMARY KEY (a_id, b_id)
+);
+CREATE INDEX IF NOT EXISTS idx_love_bonds_b ON love_bonds(b_id);
+
 -- A seat for the next nightly drop. outcome stays NULL until the drop has run; a paired seat is deleted.
 CREATE TABLE IF NOT EXISTS drop_seats (
   user_id TEXT PRIMARY KEY,
@@ -347,6 +356,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   // Set when a thing came from the wall, so deleting that answer takes it off the map too.
   ['love_nodes', 'wall_answer_id', 'INTEGER REFERENCES answers(id) ON DELETE CASCADE'],
   ['love_nodes', 'wall_prompt_id', 'INTEGER REFERENCES prompts(id) ON DELETE CASCADE'],
+  // The subjects a thing belongs to, as a JSON list. NULL until a model has sorted it (spec 010).
+  ['love_nodes', 'subjects', 'TEXT'],
   // Set when the writer takes what came from a post off their map, so making a new map does not bring it back.
   ['answers', 'off_map', 'INTEGER NOT NULL DEFAULT 0'],
   ['prompts', 'off_map', 'INTEGER NOT NULL DEFAULT 0'],

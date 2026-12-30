@@ -2,7 +2,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { buildRarityIndex, computeOverlap, type Overlap, type RarityIndex } from '../lovemap/matchingEngine.ts';
+import { buildRarityIndex, computeOverlap, type Meaning, type Overlap, type RarityIndex } from '../lovemap/matchingEngine.ts';
 import { BROAD, extractNodes, postNodes, repairQuotes, type SpokenAnswer } from '../lovemap/nodeExtractor.ts';
 import { linkNodes } from '../lovemap/layout.ts';
 import {
@@ -40,6 +40,7 @@ interface NodeRow {
   mentions: number;
   wall_answer_id: number | null;
   wall_prompt_id: number | null;
+  subjects: string | null;
 }
 
 const toNode = (row: NodeRow): LoveNode => ({
@@ -48,6 +49,7 @@ const toNode = (row: NodeRow): LoveNode => ({
   category: row.category,
   theme: row.theme ?? undefined,
   quote: row.quote,
+  row: Number(row.id),
 });
 
 /** Every live map. Small enough to read whole; the drop needs all of them for rarity anyway. */
@@ -349,6 +351,13 @@ export function isReading(db: DatabaseSync, userId: string): boolean {
 
 export function setReading(db: DatabaseSync, userId: string, on: boolean): void {
   db.prepare('UPDATE love_maps SET reading = ? WHERE user_id = ?').run(on ? 1 : 0, userId);
+  if (on) return;
+  // What a model worked out for matching goes too (spec 010).
+  db.prepare('UPDATE love_nodes SET subjects = NULL WHERE user_id = ?').run(userId);
+  db.prepare(
+    `DELETE FROM love_bonds WHERE a_id IN (SELECT id FROM love_nodes WHERE user_id = ?)
+                               OR b_id IN (SELECT id FROM love_nodes WHERE user_id = ?)`,
+  ).run(userId, userId);
 }
 
 export function knownThings(db: DatabaseSync, userId: string): Known[] {
@@ -545,10 +554,10 @@ export function findSharedMap(db: DatabaseSync, token: unknown): { userId: strin
 }
 
 /** Lays a visitor's nodes over a shared map. Stores nothing. */
-export function overlapWithShared(db: DatabaseSync, ownerId: string, visitor: readonly LoveNode[]): OverlapResult {
+export function overlapWithShared(db: DatabaseSync, ownerId: string, visitor: readonly LoveNode[], meaning?: Meaning): OverlapResult {
   const profiles = loadProfiles(db);
   const owner = profiles.get(ownerId) ?? { id: ownerId, nodes: [] };
-  const overlap = computeOverlap({ id: 'visitor', nodes: [...visitor] }, owner, rarityIndexFor(profiles.values()));
+  const overlap = computeOverlap({ id: 'visitor', nodes: [...visitor] }, owner, rarityIndexFor(profiles.values()), meaning);
   return { ...toOverlapView(overlap), score: overlap.score };
 }
 
@@ -581,6 +590,7 @@ export function exportLoveMap(db: DatabaseSync, userId: string): Record<string, 
       category: row.category,
       matchedAs: row.label,
       theme: row.theme,
+      subjects: row.subjects === null ? null : (JSON.parse(row.subjects) as string[]),
       addedAt: row.created_at === null ? null : new Date(Number(row.created_at)).toISOString(),
       timesMentioned: Number(row.mentions),
       fromTheWall: row.wall_answer_id !== null || row.wall_prompt_id !== null,

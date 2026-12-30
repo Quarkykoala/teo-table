@@ -96,7 +96,9 @@ import {
   setShareLink,
   TOO_LITTLE_ERROR,
 } from './loveMap.ts';
+import { WAITING_MS, type Decide, type DecisionFeature, type Decisions } from './decide.ts';
 import { createMapQueue, type MapReader } from './mapReader.ts';
+import { learnMeanings, loadMeaning } from './meaning.ts';
 import { MAX_NODES } from '../lovemap/nodeExtractor.ts';
 import { GROW_NODES, MIN_MAP_NODES } from '../lovemap/questions.ts';
 import { createIpCountryLookup, type IpCountryLookup } from './ipCountry.ts';
@@ -153,6 +155,8 @@ export interface CreateAppOptions {
   dropSchedule?: DropSchedule;
   /** Reads prompt answers for members who asked for it (spec 009). None: the word list does everything. */
   mapReader?: MapReader | null;
+  /** Decision models for the features that are switched on (spec 010). None: today's rules do everything. */
+  decisions?: Decisions | null;
   db: DatabaseSync;
   now?: () => number;
   rateLimit?: RateLimitOptions;
@@ -341,7 +345,9 @@ export function createApp(options: CreateAppOptions): express.Express {
     passkeys = simpleWebAuthnPasskeys,
     dropSchedule = DEFAULT_DROP_SCHEDULE,
     mapReader = null,
+    decisions = null,
   } = options;
+  const deciderFor = (feature: DecisionFeature): Decide | null => (decisions?.features.has(feature) ? decisions.decide : null);
   const operator = {
     name: (options.operator?.name ?? process.env.OPERATOR_NAME ?? '').trim() || null,
     contactEmail: (options.operator?.contactEmail ?? process.env.PRIVACY_CONTACT_EMAIL ?? '').trim() || null,
@@ -1732,6 +1738,19 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
   };
 
+  /** Gives a model a moment while someone waits. True when it finished; otherwise it goes on by itself, for next time. */
+  const withinWait = async (what: string, work: Promise<unknown>): Promise<boolean> => {
+    const done = work.then(() => true, (error: unknown) => {
+      console.warn(`[decisions] ${what} without a model: ${error instanceof Error ? error.name : 'unknown'}`);
+      return false;
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), WAITING_MS);
+    });
+    return Promise.race([done, late]).finally(() => clearTimeout(timer));
+  };
+
   /** Express 4 does not catch a rejected handler by itself. */
   const settled =
     (run: (req: Request, res: Response) => Promise<void>) =>
@@ -1837,7 +1856,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   });
 
   // Open to visitors without an account. Their answers are used for this reply and not stored.
-  app.post('/api/overlap/:token', guardOverlap, (req: Request, res: Response) => {
+  app.post('/api/overlap/:token', guardOverlap, settled(async (req, res) => {
     const shared = findSharedMap(db, req.params.token);
     if (!shared) {
       res.status(404).json({ error: 'This link isn’t active any more.' });
@@ -1845,7 +1864,14 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
     const userId = res.locals.userId;
     if (bodyOf(req).useMyMap === true && typeof userId === 'string') {
-      res.json(overlapWithShared(db, shared.userId, nodesOf(db, userId)));
+      const decide = deciderFor('matching');
+      if (decide) await withinWait('overlap', learnMeanings(db, decide, [shared.userId, userId]));
+      // The link may have been turned off, or the map deleted, while we waited.
+      if (!findSharedMap(db, req.params.token)) {
+        res.status(404).json({ error: 'This link isn’t active any more.' });
+        return;
+      }
+      res.json(overlapWithShared(db, shared.userId, nodesOf(db, userId), decide ? loadMeaning(db) : undefined));
       return;
     }
     const nodes = nodesFromAnswers(req.body);
@@ -1854,10 +1880,10 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     res.json(overlapWithShared(db, shared.userId, nodes.value));
-  });
+  }));
 
   const sendDrop = (res: Response): void => {
-    res.json(getDrop(db, String(res.locals.userId), now(), dropSchedule));
+    res.json(getDrop(db, String(res.locals.userId), now(), dropSchedule, deciderFor('matching') !== null));
   };
 
   app.get('/api/drop', requireMember, (_req: Request, res: Response) => {

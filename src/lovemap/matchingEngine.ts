@@ -5,6 +5,16 @@ import type { LoveNode, Profile } from './types.ts';
 /** Two nodes from the same family ("vintage cameras", "street photography") count, but far less. */
 const NEAR_FACTOR = 0.35;
 
+/** What a decision model found two things to have in common, from 0 to 2 (spec 010). */
+export const NEAR = 0.9;
+export const SAME = 1.5;
+export interface Meaning {
+  /** Null when these two were never compared. The word list decides then. */
+  score: (a: LoveNode, b: LoveNode) => number | null;
+  /** How many people have this, in whatever words, counting the one who said it. */
+  holders: (node: LoveNode) => number;
+}
+
 export interface RarityIndex {
   usersWith: (id: string) => number;
   weight: (id: string) => number;
@@ -55,30 +65,41 @@ function rarest(nodes: readonly LoveNode[], used: ReadonlySet<string>, index: Ra
   return best;
 }
 
-export function computeOverlap(me: Profile, them: Profile, index: RarityIndex): Overlap {
+type Closeness = 'same' | 'near' | null;
+
+function closeness(mine: LoveNode, theirs: LoveNode, meaning?: Meaning): Closeness {
+  const score = meaning?.score(mine, theirs) ?? null;
+  if (score !== null) return score >= SAME ? 'same' : score >= NEAR ? 'near' : null;
+  if (mine.id === theirs.id) return 'same';
+  return mine.theme && mine.theme === theirs.theme ? 'near' : null;
+}
+
+export function computeOverlap(me: Profile, them: Profile, index: RarityIndex, meaning?: Meaning): Overlap {
   const shared: Anchor[] = [];
   const mineUsed = new Set<string>();
   const theirsUsed = new Set<string>();
-  const claim = (mine: LoveNode, theirs: LoveNode, exact: boolean, weight: number) => {
-    shared.push({ mine, theirs, exact, weight });
-    mineUsed.add(mine.id);
-    theirsUsed.add(theirs.id);
-  };
-
-  for (const mine of me.nodes) {
-    const theirs = them.nodes.find((node) => node.id === mine.id);
-    if (theirs && !mineUsed.has(mine.id)) claim(mine, theirs, true, index.weight(mine.id));
-  }
-  const near = me.nodes
-    .flatMap((mine) => them.nodes.map((theirs) => ({ mine, theirs })))
-    .filter(({ mine, theirs }) => mine.theme && mine.theme === theirs.theme && mine.id !== theirs.id)
-    .map((pair) => ({
-      ...pair,
-      weight: NEAR_FACTOR * Math.min(index.weight(pair.mine.id), index.weight(pair.theirs.id)),
+  // As rare as the more common of the two, however people put it.
+  const rarity = (mine: LoveNode, theirs: LoveNode): number =>
+    Math.min(
+      index.weight(mine.id),
+      index.weight(theirs.id),
+      meaning ? rarityWeight(Math.max(meaning.holders(mine), meaning.holders(theirs))) : Infinity,
+    );
+  const found = me.nodes
+    .flatMap((mine) => them.nodes.map((theirs) => ({ mine, theirs, how: closeness(mine, theirs, meaning) })))
+    .filter(({ how }) => how !== null)
+    .map(({ mine, theirs, how }) => ({
+      mine,
+      theirs,
+      exact: how === 'same',
+      weight: (how === 'same' ? 1 : NEAR_FACTOR) * rarity(mine, theirs),
     }))
-    .sort((a, b) => b.weight - a.weight);
-  for (const { mine, theirs, weight } of near) {
-    if (!mineUsed.has(mine.id) && !theirsUsed.has(theirs.id)) claim(mine, theirs, false, weight);
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || b.weight - a.weight);
+  for (const anchor of found) {
+    if (mineUsed.has(anchor.mine.id) || theirsUsed.has(anchor.theirs.id)) continue;
+    shared.push(anchor);
+    mineUsed.add(anchor.mine.id);
+    theirsUsed.add(anchor.theirs.id);
   }
 
   shared.sort((a, b) => b.weight - a.weight);
@@ -106,12 +127,12 @@ export interface PairRules {
 }
 
 /** Greedy pairing: new pairs before old ones, strongest overlap first, each person seated once, never with zero overlap. */
-export function pairDrop(pool: readonly Profile[], index: RarityIndex, rules: PairRules = {}): DropResult {
+export function pairDrop(pool: readonly Profile[], index: RarityIndex, rules: PairRules = {}, meaning?: Meaning): DropResult {
   const candidates: (DropResult['pairs'][number] & { again: number })[] = [];
   pool.forEach((a, i) => {
     for (const b of pool.slice(i + 1)) {
       if (rules.allowed && !rules.allowed(a.id, b.id)) continue;
-      const { raw } = computeOverlap(a, b, index);
+      const { raw } = computeOverlap(a, b, index, meaning);
       if (raw > 0) candidates.push({ a, b, raw, again: Number(rules.met?.(a.id, b.id) ?? false) });
     }
   });

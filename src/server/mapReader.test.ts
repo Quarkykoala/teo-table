@@ -11,7 +11,8 @@ import { createApp } from './app.ts';
 import { createDatabase } from './db.ts';
 import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
 import { learnFromWall } from './loveMap.ts';
-import { createMapQueue, createMapReader, ReaderBusyError, type Decide } from './mapReader.ts';
+import { ReaderBusyError, type Decide } from './decide.ts';
+import { createMapQueue, createMapReader } from './mapReader.ts';
 
 const BASE = 1_800_000_000_000;
 const typed = (text: string) => ({ text, composeMs: 9_000, keystrokes: text.length, spokenMs: 0, spokenChars: 0 });
