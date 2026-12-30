@@ -35,6 +35,8 @@ import {
   type InviteLookup,
   type SessionInfo,
 } from './accounts.ts';
+import { deleteAccount, exportAccount } from './accountData.ts';
+import { AGREEMENT_ERROR, hasBothConsents, needsAgreement, recordAgreement } from './agreement.ts';
 import { parseCookies, serializeCookie, type CookieOptions } from './cookies.ts';
 import {
   OG_IMAGE_PATH,
@@ -53,6 +55,7 @@ import { SEED_AUTHOR_ID } from './seed.ts';
 import { getCountry, setCountry, setDisplayName } from './users.ts';
 import {
   createTableDraftStore,
+  forgetUserDrafts,
   getCurrentTable,
   joinTable,
   leaveQueue,
@@ -159,6 +162,8 @@ export interface CreateAppOptions {
    * Defaults to the on-server dataset; tests inject a stub. Never stored or logged.
    */
   countryForIp?: IpCountryLookup;
+  /** Who runs the site, shown on /privacy and /terms. Default OPERATOR_NAME / PRIVACY_CONTACT_EMAIL. */
+  operator?: { name?: string; contactEmail?: string };
 }
 
 /** Writes from one network per minute. Generous, because families and offices share an IP. */
@@ -195,8 +200,8 @@ const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval' blob:",
   "worker-src 'self' blob:",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
   "connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co blob: data:",
@@ -301,6 +306,10 @@ export function createApp(options: CreateAppOptions): express.Express {
     production = false,
     passkeys = simpleWebAuthnPasskeys,
   } = options;
+  const operator = {
+    name: (options.operator?.name ?? process.env.OPERATOR_NAME ?? '').trim() || null,
+    contactEmail: (options.operator?.contactEmail ?? process.env.PRIVACY_CONTACT_EMAIL ?? '').trim() || null,
+  };
   const fixedRelyingParty = parseOrigin(options.origin ?? process.env.APP_ORIGIN);
   const wwwAliasHost = wwwAliasFor(fixedRelyingParty);
 
@@ -407,8 +416,8 @@ export function createApp(options: CreateAppOptions): express.Express {
   }
 
   app.use((_req: Request, res: Response, next: NextFunction) => {
-    // Voice engine threads need cross-origin isolation; `credentialless` keeps Google Fonts and
-    // Hugging Face working, and Safari ignores it so iOS stays single-threaded on purpose.
+    // Voice engine threads need cross-origin isolation; `credentialless` keeps Hugging Face
+    // working, and Safari ignores it so iOS stays single-threaded on purpose.
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -504,6 +513,15 @@ export function createApp(options: CreateAppOptions): express.Express {
     next();
   };
 
+  /** Posting, tables, rooms and invites wait for the 18+ and terms ticks. Leaving and reporting never do. */
+  const requireAgreement = (_req: Request, res: Response, next: NextFunction): void => {
+    if (needsAgreement(db, String(res.locals.userId))) {
+      res.status(403).json({ error: AGREEMENT_ERROR, code: 'AGREEMENT_REQUIRED' });
+      return;
+    }
+    next();
+  };
+
   const guardWrites = (req: Request, res: Response, next: NextFunction): void => {
     const verdict = limiter.check(String(res.locals.userId), now());
     if (!verdict.allowed) {
@@ -577,7 +595,12 @@ export function createApp(options: CreateAppOptions): express.Express {
     if (!account) {
       return { signedIn: false, displayName: null, invitesLeft: 0 };
     }
-    return { signedIn: true, displayName: account.displayName, invitesLeft: account.invitesLeft };
+    return {
+      signedIn: true,
+      displayName: account.displayName,
+      invitesLeft: account.invitesLeft,
+      needsAgreement: needsAgreement(db, account.id),
+    };
   };
 
   const meView = (userId: unknown): MeView => {
@@ -660,6 +683,45 @@ export function createApp(options: CreateAppOptions): express.Express {
       }
     }
     res.json(meView(userId));
+  });
+
+  // ---------- terms, privacy and your data (spec 008) ----------
+
+  app.get('/api/legal', (_req: Request, res: Response) => {
+    res.json(operator);
+  });
+
+  app.post('/api/me/agreement', requireMember, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    if (!hasBothConsents(bodyOf(req))) {
+      res.status(400).json({ error: AGREEMENT_ERROR });
+      return;
+    }
+    recordAgreement(db, userId, now());
+    res.json(meView(userId));
+  });
+
+  app.get('/api/me/export', requireMember, guardAuth, (_req: Request, res: Response) => {
+    if (!requireRecentReauth(res, 'Confirm your passkey to download your data.')) {
+      return;
+    }
+    const data = exportAccount(db, String(res.locals.userId), now(), { encryptionKey: waitlistEncryptionKey });
+    if (!data) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    res.json(data);
+  });
+
+  app.delete('/api/me', requireMember, guardAuth, (_req: Request, res: Response) => {
+    if (!requireRecentReauth(res, 'Confirm your passkey to delete your account.')) {
+      return;
+    }
+    const userId = String(res.locals.userId);
+    deleteAccount(db, userId, now());
+    forgetUserDrafts(tableDrafts, userId);
+    res.setHeader('Set-Cookie', sessionCookie('', 0));
+    res.json({ deleted: true });
   });
 
   // ---------- invites ----------
@@ -812,7 +874,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json({ invites: listInvites(db, userId), invitesLeft: accountView(userId).invitesLeft });
   });
 
-  app.post('/api/invites', requireMember, guardWrites, (_req: Request, res: Response) => {
+  app.post('/api/invites', requireMember, requireAgreement, guardWrites, (_req: Request, res: Response) => {
     const userId = String(res.locals.userId);
     const code = createMemberInvite(db, userId, now());
     if (!code) {
@@ -835,6 +897,12 @@ export function createApp(options: CreateAppOptions): express.Express {
       const displayName = validateDisplayName(body.displayName);
       if (!displayName.ok) {
         res.status(400).json({ error: displayName.error });
+        return;
+      }
+      // Checked before the passkey prompt. A ceremony only exists once both are ticked, so
+      // finishing one is proof of agreement.
+      if (!hasBothConsents(body)) {
+        res.status(400).json({ error: AGREEMENT_ERROR });
         return;
       }
 
@@ -893,6 +961,7 @@ export function createApp(options: CreateAppOptions): express.Express {
           inviteCode: ceremony.inviteCode,
           credential,
           label: inferDeviceLabel(req.get('user-agent')),
+          agreed: true,
         },
         now(),
       );
@@ -1336,7 +1405,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json({ prompt });
   });
 
-  app.post('/api/prompts', requireMember, guardWrites, (req: Request, res: Response) => {
+  app.post('/api/prompts', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
     const userId = String(res.locals.userId);
     const parsed = validatePost(bodyOf(req), 'prompt');
     if (!parsed.ok) {
@@ -1347,7 +1416,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.status(201).json({ prompt });
   });
 
-  app.post('/api/prompts/:id/answers', requireMember, guardWrites, (req: Request, res: Response) => {
+  app.post('/api/prompts/:id/answers', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
     const userId = String(res.locals.userId);
     const promptId = validatePromptId(req.params.id);
     if (!promptId.ok) {
@@ -1432,7 +1501,7 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   // ---------- table for two ----------
 
-  app.post('/api/tables/join', requireMember, guardWrites, (_req: Request, res: Response) => {
+  app.post('/api/tables/join', requireMember, requireAgreement, guardWrites, (_req: Request, res: Response) => {
     const result = joinTable(db, String(res.locals.userId), now(), tableDrafts);
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
@@ -1453,7 +1522,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json(getCurrentTable(db, String(res.locals.userId), now(), tableDrafts));
   });
 
-  app.post('/api/tables/:id/draft', requireMember, guardDrafts, (req: Request, res: Response) => {
+  app.post('/api/tables/:id/draft', requireMember, requireAgreement, guardDrafts, (req: Request, res: Response) => {
     const body = bodyOf(req);
     const result = submitDraft(
       db,
@@ -1468,7 +1537,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json({ meter: result.meter });
   });
 
-  app.post('/api/tables/:id/answer', requireMember, guardWrites, (req: Request, res: Response) => {
+  app.post('/api/tables/:id/answer', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
     const raw = bodyOf(req);
     const parsed = validatePost(
       { ...raw, text: raw.body !== undefined ? raw.body : raw.text },
@@ -1512,7 +1581,7 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   // ---------- rooms after a table (spec 007) ----------
 
-  app.post('/api/tables/:id/room', requireMember, guardWrites, (req: Request, res: Response) => {
+  app.post('/api/tables/:id/room', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
     const result = decideRoom(
       db,
       {
@@ -1533,7 +1602,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.json(getCurrentRoom(db, String(res.locals.userId), now(), parseAfter(req.query.after)));
   });
 
-  app.post('/api/rooms/:id/messages', requireMember, guardWrites, (req: Request, res: Response) => {
+  app.post('/api/rooms/:id/messages', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
     const raw = bodyOf(req);
     const parsed = validatePost(
       { ...raw, text: raw.body !== undefined ? raw.body : raw.text },

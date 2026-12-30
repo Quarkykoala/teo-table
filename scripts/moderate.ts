@@ -15,6 +15,8 @@
  *   npm run moderate -- user <userId>       a member: name, inviter, invitees, posts
  *   npm run moderate -- ban <userId> [--branch]   ban someone (and everyone they invited)
  *   npm run moderate -- unban <userId>
+ *   npm run moderate -- export <userId>     print a member's data as JSON, for someone who cannot sign in
+ *   npm run moderate -- erase <userId> --yes  permanently delete a member's account and data
  *   npm run moderate -- waitlist            show waitlist queue counts by state
  *   npm run moderate -- stats [days]        growth metrics (members, invites, activation, viral coefficient)
  *   npm run moderate -- drip [count]        dispatch a batch of waitlist drip invites now
@@ -40,6 +42,7 @@ import {
   revokeGroupInvite,
   unbanUser,
 } from '../src/server/accounts.ts';
+import { deleteAccount, exportAccount } from '../src/server/accountData.ts';
 import { createDatabase } from '../src/server/db.ts';
 import { createEmailSenderFromEnv } from '../src/server/email.ts';
 import { growthStats } from '../src/server/growthStats.ts';
@@ -465,6 +468,27 @@ function stats(): void {
   );
 }
 
+function exportMember(): void {
+  const row = requireUser();
+  const data = exportAccount(db, row.id, Date.now(), { encryptionKey: process.env.WAITLIST_ENCRYPTION_KEY });
+  if (!data) {
+    console.error(`${row.id} has already been deleted.`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(JSON.stringify(data, null, 2));
+}
+
+function eraseMember(): void {
+  const row = requireUser();
+  if (!args.includes('--yes')) {
+    console.log(`This permanently deletes ${describe(row)} and everything they wrote, including answers under their prompts.`);
+    console.log(`To go ahead: npm run moderate -- erase ${row.id} --yes`);
+    return;
+  }
+  console.log(deleteAccount(db, row.id, Date.now()) ? `Deleted ${row.id}.` : `${row.id} was already deleted.`);
+}
+
 function waitlistStatus(): void {
   const summary = getWaitlistSummary(db);
   console.log(
@@ -543,6 +567,12 @@ async function main(): Promise<void> {
     case 'unban':
       unban();
       break;
+    case 'export':
+      exportMember();
+      break;
+    case 'erase':
+      eraseMember();
+      break;
     case 'waitlist':
       waitlistStatus();
       break;
@@ -567,6 +597,7 @@ async function main(): Promise<void> {
           'Usage: npm run moderate -- reported | recent [count] | remove <prompt|answer> <id> | restore <prompt|answer> <id>',
           '                          invite [count] | group <label> [maxUses] [hours] | groups | revoke-group <code> | ban-group <code>',
           '                          who <prompt|answer> <id> | user <userId> | ban <userId> [--branch] | unban <userId>',
+          '                          export <userId> | erase <userId> --yes',
           '                          waitlist | stats [days] | drip [count] | suppress <email> [reason] | table-reports | room-reports',
         ].join('\n'),
       );

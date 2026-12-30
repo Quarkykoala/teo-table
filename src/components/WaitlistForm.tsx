@@ -144,7 +144,11 @@ export function WaitlistForm({
             </div>
 
             <div className="waitlist-meta-row">
-              <p className="waitlist-hint">We send a few invites each week. No spam, no newsletters.</p>
+              <p className="waitlist-hint">We send a few invites each week. No spam, no newsletters. For adults (18+).{' '}
+                <a className="text-link" href="/privacy">
+                  How we use your email
+                </a>
+              </p>
               {!showNote ? (
                 <button
                   type="button"

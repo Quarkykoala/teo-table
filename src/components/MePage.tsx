@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { deleteMyAnswer, deleteMyPrompt, errorMessage, getMyPosts } from '../api';
 import type { MePosts } from '../types';
 import { formatCraft, formatFullTime, formatRelativeTime } from '../utils/time';
+import { AccountDataPanel } from './AccountDataPanel';
 import { InvitesPanel } from './InvitesPanel';
 import { PasskeysPanel } from './PasskeysPanel';
 import { answerCountLabel } from './PromptCard';
@@ -81,9 +82,10 @@ interface MePageProps {
   signingOut: boolean;
   signOutError: string | null;
   onSignOut: () => void;
+  onAccountDeleted: () => void;
 }
 
-export function MePage({ displayName = null, signingOut, signOutError, onSignOut }: MePageProps) {
+export function MePage({ displayName = null, signingOut, signOutError, onSignOut, onAccountDeleted }: MePageProps) {
   const [posts, setPosts] = useState<MePosts>({ prompts: [], answers: [] });
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -261,6 +263,8 @@ export function MePage({ displayName = null, signingOut, signOutError, onSignOut
           ))}
         </>
       ) : null}
+      <AccountDataPanel onDeleted={onAccountDeleted} />
+
       <div className="signout-row">
         <button
           type="button"

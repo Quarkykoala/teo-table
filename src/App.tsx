@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage, getMe, getWall, onUnauthorized, signOut } from './api';
 import { executeSignOut } from './utils/signOut';
+import { AgreementCard } from './components/AgreementCard';
 import { CodeEntry } from './components/CodeEntry';
 import { Composer } from './components/Composer';
 import { Header, type WallRoute } from './components/Header';
 import { JoinPage } from './components/JoinPage';
+import { LegalPage } from './components/LegalPage';
 import { MePage } from './components/MePage';
 import { NamePrompt } from './components/NamePrompt';
 import { PromptCard } from './components/PromptCard';
@@ -520,6 +522,32 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
+  const finishSignedOut = (user: WallUser): void => {
+    handleDismissWelcome();
+    setInvitesOpen(false);
+    writeSessionHint(user.signedIn === true);
+    sessionRequestRef.current += 1;
+    wasSignedInRef.current = false;
+    setSessionExpired(false);
+    setMe(user);
+    setMeError(null);
+    setSessionStatus('ready');
+    try {
+      window.localStorage.setItem(SIGN_OUT_STORAGE_KEY, String(Date.now()));
+    } catch {
+      // Ignore storage errors in restricted browsing contexts.
+    }
+    goToWall();
+    setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
+  };
+
+  const handleAccountDeleted = (): void => {
+    finishSignedOut({ signedIn: false, displayName: null, invitesLeft: 0 });
+    // Their posts are gone; don't keep showing the copy this page already loaded.
+    void loadWall(true);
+    window.scrollTo(0, 0);
+  };
+
   const handleSignOut = async (): Promise<void> => {
     if (signingOut) {
       return;
@@ -529,22 +557,7 @@ export default function App() {
     try {
       const outcome = await executeSignOut({ signOut, getMe });
       if (outcome.signedOut) {
-        handleDismissWelcome();
-        setInvitesOpen(false);
-        writeSessionHint(outcome.user.signedIn === true);
-        sessionRequestRef.current += 1;
-        wasSignedInRef.current = false;
-        setSessionExpired(false);
-        setMe(outcome.user);
-        setMeError(null);
-        setSessionStatus('ready');
-        try {
-          window.localStorage.setItem(SIGN_OUT_STORAGE_KEY, String(Date.now()));
-        } catch {
-          // Ignore storage errors in restricted browsing contexts.
-        }
-        goToWall();
-        setLocation({ route: 'wall', inviteCode: null, promptId: null, answerId: null });
+        finishSignedOut(outcome.user);
       } else {
         setSignOutError(outcome.error);
       }
@@ -575,7 +588,14 @@ export default function App() {
       />
 
       <main className="wall-main">
-        {route === 'join' ? (
+        {isAuthenticated && me?.needsAgreement && route !== 'join' && route !== 'privacy' && route !== 'terms' ? (
+          <div className="wall-column agreement-column">
+            <AgreementCard onAgreed={handleMeUpdated} />
+          </div>
+        ) : null}
+        {route === 'privacy' || route === 'terms' ? (
+          <LegalPage page={route} />
+        ) : route === 'join' ? (
           <JoinPage
             code={location.inviteCode}
             me={me}
@@ -634,6 +654,7 @@ export default function App() {
                 signingOut={signingOut}
                 signOutError={signOutError}
                 onSignOut={() => void handleSignOut()}
+                onAccountDeleted={handleAccountDeleted}
               />
             </>
           ) : sessionStatus === 'error' || (sessionStatus === 'loading' && meError !== null) ? (
@@ -948,6 +969,10 @@ export default function App() {
 
       <footer className="wall-footer">
         TwoTable — written by people, read by people. No likes. No algorithms. No AI.
+        <nav className="wall-footer-links" aria-label="Legal">
+          <a href="/terms">Terms</a>
+          <a href="/privacy">Privacy</a>
+        </nav>
       </footer>
     </div>
   );

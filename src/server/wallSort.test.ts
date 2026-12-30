@@ -200,7 +200,7 @@ describe('activity sorting and composite cursor pagination', () => {
       const startRes = await fetch(`${baseUrl}/api/auth/register/options`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ inviteCode, displayName: 'Camus' }),
+        body: JSON.stringify({ inviteCode, displayName: 'Camus', adult: true, acceptTerms: true }),
       });
       const started = (await startRes.json()) as { ceremonyId: string; options: unknown };
       const verifyRes = await fetch(`${baseUrl}/api/auth/register/verify`, {

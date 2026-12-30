@@ -1,5 +1,11 @@
 @import "tailwindcss";
 @import "./assets/fonts/fonts.css";
+@import "@fontsource/plus-jakarta-sans/400.css";
+@import "@fontsource/plus-jakarta-sans/500.css";
+@import "@fontsource/plus-jakarta-sans/600.css";
+@import "@fontsource/plus-jakarta-sans/700.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
 
 /* ---------------------------------------------------------------------------
    TwoTable design system: After Hours.
@@ -3212,4 +3218,93 @@
 .country-guess-note {
   margin: 0.5rem 0 0;
   font-size: 13px;
+}
+
+/* --- 18+ and terms ticks, legal pages, footer links (spec 008) ------------ */
+
+.agreement-fields {
+  margin-top: 0.5rem;
+}
+
+.agreement-label {
+  display: flex;
+  align-items: flex-start;
+  padding: 0.625rem 0;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.agreement-label input[type="checkbox"] {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-top: 0.125rem;
+}
+
+.agreement-label input:focus-visible {
+  outline: 2px solid var(--color-ink-blue);
+  outline-offset: 2px;
+}
+
+.agreement-column {
+  padding-bottom: 0;
+}
+
+.agreement-leave {
+  margin: 0.75rem 0 0;
+}
+
+.text-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.legal-page {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--color-ink-muted);
+}
+
+.legal-page h2 {
+  margin: 2rem 0 0.5rem;
+  font-family: var(--font-serif);
+  font-size: 1.375rem;
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.legal-page p {
+  margin: 0 0 0.75rem;
+}
+
+.legal-page ul {
+  margin: 0 0 0.75rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
+.legal-page li {
+  margin-bottom: 0.5rem;
+}
+
+.legal-page strong {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.wall-footer-links {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+}
+
+.wall-footer-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
 }

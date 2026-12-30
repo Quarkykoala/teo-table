@@ -144,7 +144,7 @@ test('the existing register flow joins a whole group and only one wins the last 
       const response = await fetch(`${baseUrl}/api/auth/register/options`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ inviteCode: code, displayName }),
+        body: JSON.stringify({ inviteCode: code, displayName, adult: true, acceptTerms: true }),
       });
       assert.equal(response.status, 200);
       return (await response.json()) as { ceremonyId: string; options: unknown };

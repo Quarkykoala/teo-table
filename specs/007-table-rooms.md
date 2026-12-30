@@ -3,7 +3,7 @@
 After a table reveals, the two people may move to a private room and keep talking. Nobody is ever sent there. Each person chooses in a pop-up, the room opens only if both say yes, and either can leave at any moment. Builds on spec 006 (Table for two). No AI anywhere: same human-writing rules as the wall and the table.
 
 ## Principles
-- **Opt-in only.** Never move anyone into a room automatically. A high score (80%+) only makes the offer appear; both people still choose.
+- **Opt-in only.** Never move anyone into a room automatically. Every revealed table gets the offer, whatever the compatibility meter says; both people still choose.
 - **Private choice.** Nobody learns that the other person said no. A "no" and "didn't answer in time" look the same.
 - **Leave any time.** One tap leaves, from anywhere in the room, with no reason asked.
 - **Same anonymity as the table.** The partner is still only a country flag. Never a name, id or handle.
@@ -11,7 +11,6 @@ After a table reveals, the two people may move to a private room and keep talkin
 ## Invitation (pop-up)
 - Shown once per table, as a modal dialog over the revealed table, only when:
   - the table is revealed (both submitted, not expired),
-  - the final compatibility meter is at least 80% (`ROOM_MIN_COMPATIBILITY`; the meter moves in steps of 10). Below that, the reveal shows "A private room is offered when two answers reach 80% compatibility." and no room can be opened, even by calling the API,
   - neither person has reported the other at this table,
   - neither person is table-blocked (spec 006 report rule) or has blocked the other (see Leaving).
 - Copy (draft): "Keep talking with 🇯🇵? You can open a private room together. They only find out if you both say yes. You can leave whenever you like."
@@ -46,8 +45,8 @@ After a table reveals, the two people may move to a private room and keep talkin
 - Room reports count toward the spec 006 rule: 3 distinct reporters across a user's table seats and rooms block that user from tables and rooms.
 
 ## Retention
-- Messages are deleted 7 days after the room closes, unless the room was reported. Reported rooms keep their messages until a moderator deletes them (there is no resolve command yet).
-- Expiry and purging run lazily whenever someone checks `GET /api/rooms/current`; there is no background job.
+- Messages are deleted 7 days after the room closes, unless the room was reported. Reported rooms keep their messages for 180 days after the last report (spec 008).
+- Expiry and purging run whenever someone checks `GET /api/rooms/current`, and in the hourly retention sweep.
 - Invitations and pair blocks keep no message content.
 
 ## Data (SQLite, added to `src/server/db.ts`)
@@ -139,7 +138,7 @@ interface RoomMessage { id: number; mine: boolean; body: string; createdAt: numb
 
 ## Open questions (still open after the first build)
 1. **Dating or friendship?** Affects invite copy, whether contact sharing is ever allowed, and safety rules.
-2. **Age gate.** One-to-one rooms with strangers need at least an 18+ declaration at sign-up or before the first room.
+2. ~~**Age gate.**~~ Done in spec 008: an 18+ declaration when joining, and before existing members take part.
 3. **Notifications.** Accounts have no email or phone. Without web push or optional email, people won't know their partner replied during the 24 hours.
 4. **Pairing rule.** Keep "different countries" as a hard rule, or make it a preference (Anywhere / Another country / Near me)?
 5. **Compatibility.** Whether a "common ground" score (values taps, see the planned prompt redesign) is shown in the invitation as a nudge. It never decides who gets a room.

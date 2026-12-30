@@ -9,10 +9,12 @@ import { createIpCountryLookup } from './src/server/ipCountry.ts';
 import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
 import { renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
+import { startRetentionSchedule } from './src/server/retention.ts';
 import { createShutdownHandler } from './src/server/shutdown.ts';
 import { isUriError, sendInvalidUrlResponse } from './src/server/uriErrors.ts';
 import {
   dispatchWaitlistDrip,
+  encryptPlainWaitlistEntries,
   estimatedWaitHours,
   parseDripBatchSize,
   parseDripDailyCap,
@@ -39,6 +41,11 @@ async function startServer(): Promise<void> {
   const db = createDatabase(DATABASE_PATH);
   const sessionPurge = startSessionPurgeSchedule(db);
   seedIfEmpty(db);
+  const encryptedCount = encryptPlainWaitlistEntries(db, process.env.WAITLIST_ENCRYPTION_KEY);
+  if (encryptedCount > 0) {
+    console.log(`Encrypted ${encryptedCount} waitlist address(es) stored before WAITLIST_ENCRYPTION_KEY was set.`);
+  }
+  const retention = startRetentionSchedule(db);
 
   if (!IS_DEV && !process.env.APP_ORIGIN) {
     console.warn('APP_ORIGIN is not set: passkeys will bind to whatever domain each request uses. Set it to the public https address.');
@@ -71,6 +78,10 @@ async function startServer(): Promise<void> {
 
   if (!IS_DEV && !process.env.WAITLIST_ENCRYPTION_KEY) {
     console.warn('WAITLIST_ENCRYPTION_KEY is not set: waitlist emails will not be encrypted at rest.');
+  }
+
+  if (!IS_DEV && !process.env.PRIVACY_CONTACT_EMAIL) {
+    console.warn('PRIVACY_CONTACT_EMAIL is not set: /privacy and /terms cannot tell people how to reach you.');
   }
 
   const dripEnabled = /^(1|true|yes)$/i.test((process.env.WAITLIST_DRIP_ENABLED || '').trim());
@@ -208,6 +219,7 @@ async function startServer(): Promise<void> {
   const shutdownHandler = createShutdownHandler({ server, db });
   const shutdown = (signal: string): void => {
     sessionPurge.stop();
+    retention.stop();
     if (dripTimer) {
       clearInterval(dripTimer);
       dripTimer = null;

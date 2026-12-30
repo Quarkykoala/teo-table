@@ -27,6 +27,10 @@ function publicOriginHtmlPlugin(): Plugin {
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss(), publicOriginHtmlPlugin()],
+    build: {
+      // The Content-Security-Policy allows fonts from our own origin only, not data: URLs.
+      assetsInlineLimit: (file: string) => (/\.woff2?$/.test(file) ? false : undefined),
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

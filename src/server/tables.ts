@@ -113,6 +113,17 @@ function draftKey(tableId: string, userId: string): string {
   return `${tableId}:${userId}`;
 }
 
+/** Drops every unsent draft of someone who deleted their account. */
+export function forgetUserDrafts(store: TableDraftStore, userId: string): void {
+  for (const map of [store.drafts, store.recent]) {
+    for (const key of [...map.keys()]) {
+      if (key.endsWith(`:${userId}`)) {
+        map.delete(key);
+      }
+    }
+  }
+}
+
 function clearUserDraft(store: TableDraftStore | undefined, tableId: string, userId: string): void {
   if (!store) {
     return;

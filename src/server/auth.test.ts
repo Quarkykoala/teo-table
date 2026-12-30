@@ -98,10 +98,10 @@ test('an invite gets exactly one person in, even when two race for it', async ()
     assert.equal((await call(ctx, 'GET', `/api/invites/${loose}`)).body.valid, true);
 
     const first = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/register/options', {
-      body: { inviteCode: code, displayName: 'First' },
+      body: { inviteCode: code, displayName: 'First', adult: true, acceptTerms: true },
     });
     const second = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/register/options', {
-      body: { inviteCode: code, displayName: 'Second' },
+      body: { inviteCode: code, displayName: 'Second', adult: true, acceptTerms: true },
     });
     assert.equal(first.status, 200);
     assert.equal(second.status, 200);
@@ -110,7 +110,7 @@ test('an invite gets exactly one person in, even when two race for it', async ()
       body: { ceremonyId: first.body.ceremonyId, response: fakeResponse('race-1', first.body.options) },
     });
     assert.equal(firstDone.status, 201);
-    assert.deepEqual(firstDone.body, { signedIn: true, displayName: 'First', invitesLeft: 5 });
+    assert.deepEqual(firstDone.body, { signedIn: true, displayName: 'First', invitesLeft: 5, needsAgreement: false });
 
     const secondDone = await call<{ error: string }>(ctx, 'POST', '/api/auth/register/verify', {
       body: { ceremonyId: second.body.ceremonyId, response: fakeResponse('race-2', second.body.options) },
@@ -119,7 +119,7 @@ test('an invite gets exactly one person in, even when two race for it', async ()
 
     assert.equal((await call(ctx, 'GET', `/api/invites/${code}`)).body.valid, false);
     const again = await call<{ error: string }>(ctx, 'POST', '/api/auth/register/options', {
-      body: { inviteCode: code, displayName: 'Third' },
+      body: { inviteCode: code, displayName: 'Third', adult: true, acceptTerms: true },
     });
     assert.equal(again.status, 400);
     assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM credentials').get()?.n, 1);
@@ -130,16 +130,16 @@ test('joining needs a real invite, a name, and a passkey answering this challeng
   await withServer(async (ctx) => {
     for (const inviteCode of [undefined, '', 'nope', 'ABCDEFGHJK', 12345]) {
       const response = await call(ctx, 'POST', '/api/auth/register/options', {
-        body: { inviteCode, displayName: 'Someone' },
+        body: { inviteCode, displayName: 'Someone', adult: true, acceptTerms: true },
       });
       assert.equal(response.status, 400, String(inviteCode));
     }
     const code = rootInvite(ctx);
-    const noName = await call(ctx, 'POST', '/api/auth/register/options', { body: { inviteCode: code, displayName: ' ' } });
+    const noName = await call(ctx, 'POST', '/api/auth/register/options', { body: { inviteCode: code, displayName: ' ', adult: true, acceptTerms: true } });
     assert.equal(noName.status, 400);
 
     const started = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/register/options', {
-      body: { inviteCode: code, displayName: 'Careful' },
+      body: { inviteCode: code, displayName: 'Careful', adult: true, acceptTerms: true },
     });
     const forged = await call(ctx, 'POST', '/api/auth/register/verify', {
       body: { ceremonyId: started.body.ceremonyId, response: { id: 'x', challenge: 'not-the-challenge' } },
@@ -219,7 +219,7 @@ test('signing out, then back in with the passkey', async () => {
       body: { ceremonyId: fresh.body.ceremonyId, response: fakeResponse(ada.credentialId, fresh.body.options) },
     });
     assert.equal(signedIn.status, 200);
-    assert.deepEqual(signedIn.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5 });
+    assert.deepEqual(signedIn.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5, needsAgreement: false });
     const cookie = (signedIn.setCookie ?? '').split(';')[0];
     const posted = await call(ctx, 'POST', '/api/prompts', { cookie, body: typedPost('Back again, who missed me?') });
     assert.equal(posted.status, 201);
@@ -293,14 +293,14 @@ test('one passkey cannot be registered twice', async () => {
   await withServer(async (ctx) => {
     const code = rootInvite(ctx);
     const started = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/register/options', {
-      body: { inviteCode: code, displayName: 'Once' },
+      body: { inviteCode: code, displayName: 'Once', adult: true, acceptTerms: true },
     });
     await call(ctx, 'POST', '/api/auth/register/verify', {
       body: { ceremonyId: started.body.ceremonyId, response: fakeResponse('same-key', started.body.options) },
     });
     const code2 = rootInvite(ctx);
     const again = await call<{ ceremonyId: string; options: unknown }>(ctx, 'POST', '/api/auth/register/options', {
-      body: { inviteCode: code2, displayName: 'Twice' },
+      body: { inviteCode: code2, displayName: 'Twice', adult: true, acceptTerms: true },
     });
     const dup = await call(ctx, 'POST', '/api/auth/register/verify', {
       body: { ceremonyId: again.body.ceremonyId, response: fakeResponse('same-key', again.body.options) },

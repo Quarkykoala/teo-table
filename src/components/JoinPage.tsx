@@ -11,6 +11,7 @@ import {
   passkeysSupported,
 } from '../passkey';
 import type { InviteLookup, WallUser } from '../types';
+import { AGREEMENT_MISSING, AgreementFields } from './AgreementFields';
 import { FormField, focusFirstInvalidField } from './FormField';
 import { displayInviteCode, inviteLink } from './InvitesPanel';
 import { parseTypedCode } from './inviteCodeInput';
@@ -46,6 +47,9 @@ export function JoinPage({
   const [status, setStatus] = useState<Status>(code ? 'checking' : 'invalid');
   const [invite, setInvite] = useState<InviteLookup | null>(null);
   const [name, setName] = useState('');
+  const [adult, setAdult] = useState(false);
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [agreementError, setAgreementError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryInput, setRetryInput] = useState('');
@@ -146,11 +150,18 @@ export function JoinPage({
       focusFirstInvalidField(event.currentTarget, nameInputRef.current);
       return;
     }
+    if (!adult || !acceptTerms) {
+      setAgreementError(AGREEMENT_MISSING);
+      setError(null);
+      setNotice(null);
+      document.getElementById(adult ? 'join-terms' : 'join-adult')?.focus();
+      return;
+    }
     setJoining(true);
     setError(null);
     setNotice(null);
     try {
-      const user = await joinWithPasskey(code, trimmed);
+      const user = await joinWithPasskey(code, trimmed, { adult, acceptTerms });
       try {
         const generated = await regenerateRecoveryCodes();
         setJoinedUser(user);
@@ -427,6 +438,21 @@ export function JoinPage({
                 if (notice) {
                   setNotice(null);
                 }
+              }}
+            />
+            <AgreementFields
+              idPrefix="join"
+              adult={adult}
+              acceptTerms={acceptTerms}
+              disabled={joining}
+              error={agreementError}
+              onAdultChange={(value) => {
+                setAdult(value);
+                setAgreementError(null);
+              }}
+              onAcceptTermsChange={(value) => {
+                setAcceptTerms(value);
+                setAgreementError(null);
               }}
             />
             <div className="form-row form-row-end join-actions">
