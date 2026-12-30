@@ -3,7 +3,7 @@
 import type { MouseEvent } from 'react';
 import { InvitePopover } from './InvitePopover';
 
-export type WallRoute = 'wall' | 'me' | 'join' | 'prompt' | 'table';
+export type WallRoute = 'wall' | 'me' | 'join' | 'prompt' | 'table' | 'privacy' | 'terms';
 
 interface HeaderProps {
   route: WallRoute;

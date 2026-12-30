@@ -20,8 +20,10 @@ with **passkey** sign-in. Post under your name or anonymously.
   `tt_session` cookie, and only a hash of the token is stored. Anyone who posted before
   invites existed (with the old `wall_uid` cookie) keeps their posts when they join from that
   browser.
-- **Anonymity.** Anonymous posts keep the real user id in the database, for future profiles and
-  for moderation. The API never sends that id or the display name to other people.
+- **Adults only.** Joining needs an 18+ tick and agreement to `/terms` and `/privacy`. Members who
+  joined earlier are asked before they can post, take a table or invite anyone. My posts has
+  **Download my data** and **Delete my account**. See `specs/008-compliance.md`.
+- **Anonymity.** Anonymous posts keep the real user id in the database, for moderation. The API never sends that id or the display name to other people.
 - **Human-made, by friction rather than detection.** Paste and drag-and-drop are blocked in
   text boxes. The client counts typed characters (from `input` events) and dictated characters.
   The server rejects a post unless typed plus credited spoken characters reach 50% of its length.
@@ -80,6 +82,9 @@ Set these as environment variables (see `.env.example`):
 | `SQLITE_BUSY_TIMEOUT_MS` | `5000` | How long SQLite waits (in ms) for write locks during concurrent traffic, moderation, or backups |
 | `TRUST_PROXY` | `1` | Proxy hops to trust for client IPs. Use `0` if there is no proxy in front |
 | `APP_ORIGIN` | request origin | **Set in production**, e.g. `https://curiousdates.com`. Passkeys are bound to this domain |
+| `OPERATOR_NAME` | none | Who runs the site, shown on `/privacy` and `/terms` |
+| `PRIVACY_CONTACT_EMAIL` | none | **Set in production.** Public address for privacy requests and complaints, shown on the same pages |
+| `WAITLIST_ENCRYPTION_KEY` | none | **Set in production.** Encrypts waitlist emails; existing ones are encrypted at the next start. Back it up: addresses can't be read without it, so never change it |
 | `INITIAL_INVITES` | `0` | For hosts without a shell. Until anyone has joined, the server keeps this many root invites (0–100) and prints their links on startup |
 
 ### Waitlist drip
@@ -171,6 +176,27 @@ npm run moderate -- unban <userId>
 
 A ban leaves the person's posts up; remove those with `remove`.
 
+### Checking reports
+
+Reports don't alert anyone, so someone has to look. Decide who, and do it at least once a day:
+
+1. `npm run moderate -- reported`, `table-reports` and `room-reports`.
+2. Remove what breaks the rules on `/terms`, and `ban` the person if needed. `restore` a post that was
+   reported unfairly.
+3. Someone appears to be under 18: `ban` them, then `erase` their account.
+4. Threats to life or sexual content involving a child: don't delete it. Contact the authorities first.
+5. Reported table answers and room messages are deleted 180 days after the last report.
+
+### Data requests
+
+Members export and delete their own data on My posts. For someone who can't sign in, first make sure
+the account is theirs, then:
+
+```bash
+npm run moderate -- export <userId>        # their data as JSON
+npm run moderate -- erase <userId> --yes   # permanent
+```
+
 ## Back up
 
 The whole wall is one SQLite file. To take a consistent copy while the app runs (using the shared
@@ -181,6 +207,8 @@ npm run backup                      # writes a timestamped backup next to DATABA
 npm run backup -- /data/backup.db   # or write to a specific path
 ```
 
+Backups keep data that members have since deleted, so delete backup files older than about 30 days.
+
 ## API
 
 JSON under `/api`:
@@ -190,9 +218,13 @@ JSON under `/api`:
 | GET | `/api/health` | Database readiness check (`200 { ok: true }` or `503 { ok: false }`) |
 | GET | `/api/me` | `{ signedIn, displayName, invitesLeft }` |
 | POST | `/api/me` | Set your display name `{ displayName }` (members) |
+| POST | `/api/me/agreement` | `{ adult: true, acceptTerms: true }`: confirm 18+ and accept the current terms |
+| GET | `/api/me/export` | Your data as JSON (needs a passkey check in the last 15 minutes) |
+| DELETE | `/api/me` | Delete your account (same passkey check) |
+| GET | `/api/legal` | Who runs the site: `{ name, contactEmail }` |
 | GET | `/api/invites/:code` | Is this invite usable, and who sent it: `{ valid, inviterName }` |
 | GET / POST | `/api/invites` | Your invites and who joined / make a new one (members) |
-| POST | `/api/auth/register/options`, `/verify` | Join: `{ inviteCode, displayName }`, then the passkey response |
+| POST | `/api/auth/register/options`, `/verify` | Join: `{ inviteCode, displayName, adult: true, acceptTerms: true }`, then the passkey response |
 | POST | `/api/auth/signin/options`, `/verify` | Sign in with a passkey |
 | POST | `/api/auth/signout` | End this browser's session |
 | GET | `/api/wall` | Prompts with nested answers, newest first (`?before=<id>&limit=20`) |

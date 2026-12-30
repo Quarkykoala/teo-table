@@ -65,7 +65,7 @@ export function growthStats(db: DatabaseSync, opts: GrowthStatsOptions = {}): Gr
   const postGateParams: number[] = windowStart !== null ? [windowStart] : [];
 
   const membersParams: Array<string | number> = [SEED_AUTHOR_ID];
-  let membersSql = 'SELECT COUNT(*) AS n FROM users u WHERE u.id != ? AND u.banned_at IS NULL';
+  let membersSql = 'SELECT COUNT(*) AS n FROM users u WHERE u.id != ? AND u.banned_at IS NULL AND u.deleted_at IS NULL';
   if (windowStart !== null) {
     membersSql += ' AND u.created_at >= ?';
     membersParams.push(windowStart);

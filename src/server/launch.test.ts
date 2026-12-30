@@ -97,7 +97,7 @@ function rawRequest(
 test('production sends a Secure session cookie and security headers', async () => {
   await withServer({ production: true }, async (baseUrl, db) => {
     const [code] = createRootInvites(db, 1, Date.now());
-    const started = await post(baseUrl, '/api/auth/register/options', { inviteCode: code, displayName: 'Pat' });
+    const started = await post(baseUrl, '/api/auth/register/options', { inviteCode: code, displayName: 'Pat', adult: true, acceptTerms: true });
     const { ceremonyId, options } = (await started.json()) as { ceremonyId: string; options: { challenge: string } };
     const joined = await post(baseUrl, '/api/auth/register/verify', {
       ceremonyId,
@@ -123,7 +123,7 @@ test('development cookies are not Secure, so http://localhost works', async () =
     const cookieHeader = await member(baseUrl, db, 'Dev');
     assert.match(cookieHeader, /^tt_session=/);
     const [code] = createRootInvites(db, 1, Date.now());
-    const started = await post(baseUrl, '/api/auth/register/options', { inviteCode: code, displayName: 'Lo' });
+    const started = await post(baseUrl, '/api/auth/register/options', { inviteCode: code, displayName: 'Lo', adult: true, acceptTerms: true });
     const { ceremonyId, options } = (await started.json()) as { ceremonyId: string; options: { challenge: string } };
     const joined = await post(baseUrl, '/api/auth/register/verify', {
       ceremonyId,

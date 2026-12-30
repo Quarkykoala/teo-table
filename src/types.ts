@@ -7,6 +7,14 @@ export interface WallUser {
   invitesLeft: number;
   /** ISO 3166-1 alpha-2 code the member picked for Table for two, or null while unset. */
   country?: string | null;
+  /** True when this member still has to confirm they are 18+ and accept the current terms. */
+  needsAgreement?: boolean;
+}
+
+/** Who runs the site, for /privacy and /terms. Null while the operator has not set it. */
+export interface OperatorInfo {
+  name: string | null;
+  contactEmail: string | null;
 }
 
 export interface InviteView {

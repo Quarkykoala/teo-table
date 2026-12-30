@@ -289,6 +289,11 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   // Country chosen by the member for Table for two (ISO 3166-1 alpha-2, nullable).
   ['users', 'country', 'TEXT'],
   ['tables', 'revealed_at', 'INTEGER'],
+  // 18+ confirmation, accepted terms, and deleted accounts (spec 008).
+  ['users', 'age_confirmed_at', 'INTEGER'],
+  ['users', 'terms_version', 'TEXT'],
+  ['users', 'terms_accepted_at', 'INTEGER'],
+  ['users', 'deleted_at', 'INTEGER'],
 ];
 
 export function migrate(db: DatabaseSync): void {

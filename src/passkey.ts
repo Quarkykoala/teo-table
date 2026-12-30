@@ -17,6 +17,7 @@ import {
   finishReauth,
   finishRecovery,
   finishSignIn,
+  type JoinConsents,
 } from './api';
 import type { PasskeyView, WallUser } from './types';
 
@@ -56,8 +57,12 @@ export const PASSKEY_CREATE_CANCELLED_NOTE =
 export const PASSKEY_SIGNIN_CANCELLED_NOTE =
   'The passkey prompt was closed. Your face, fingerprint, or screen lock stays on your device—TwoTable never sees it. Tap “Sign in with passkey” to try again.';
 
-export async function joinWithPasskey(inviteCode: string, displayName: string): Promise<WallUser> {
-  const { ceremonyId, options } = await beginJoin(inviteCode, displayName);
+export async function joinWithPasskey(
+  inviteCode: string,
+  displayName: string,
+  consents: JoinConsents,
+): Promise<WallUser> {
+  const { ceremonyId, options } = await beginJoin(inviteCode, displayName, consents);
   let response: unknown;
   try {
     response = await startRegistration({ optionsJSON: options as PublicKeyCredentialCreationOptionsJSON });

@@ -78,7 +78,7 @@ export async function joinWithInvite(
   const started = await fetch(`${baseUrl}/api/auth/register/options`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ inviteCode, displayName }),
+    body: JSON.stringify({ inviteCode, displayName, adult: true, acceptTerms: true }),
   });
   if (started.status !== 200) {
     throw new Error(`register/options ${started.status}: ${await started.text()}`);

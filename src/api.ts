@@ -5,6 +5,7 @@ import type {
   InviteLookup,
   InviteView,
   MePosts,
+  OperatorInfo,
   PasskeyView,
   PostInput,
   RecoveryCodesStatus,
@@ -212,6 +213,28 @@ export function updateMe(input: MeUpdate): Promise<WallUser> {
   });
 }
 
+/** Confirms 18+ and the current terms, for members who joined before them. */
+export function acceptAgreement(): Promise<WallUser> {
+  return request<WallUser>('/api/me/agreement', {
+    method: 'POST',
+    body: JSON.stringify({ adult: true, acceptTerms: true }),
+  });
+}
+
+/** Everything stored about you. Needs a recent passkey check. */
+export function exportMyData(): Promise<unknown> {
+  return request<unknown>('/api/me/export');
+}
+
+/** Permanently deletes your account. Needs a recent passkey check. */
+export function deleteMyAccount(): Promise<{ deleted: true }> {
+  return request<{ deleted: true }>('/api/me', { method: 'DELETE' });
+}
+
+export function getOperator(): Promise<OperatorInfo> {
+  return request<OperatorInfo>('/api/legal');
+}
+
 export function updateDisplayName(displayName: string): Promise<WallUser> {
   return updateMe({ displayName });
 }
@@ -333,10 +356,20 @@ export function createInvite(): Promise<{ code: string; invitesLeft: number }> {
 }
 
 /** The start and finish of one passkey ceremony; the browser part lives in passkey.ts. */
-export function beginJoin(inviteCode: string, displayName: string): Promise<{ ceremonyId: string; options: unknown }> {
+/** The two ticks on the join form. The server refuses to start without both. */
+export interface JoinConsents {
+  adult: boolean;
+  acceptTerms: boolean;
+}
+
+export function beginJoin(
+  inviteCode: string,
+  displayName: string,
+  consents: JoinConsents,
+): Promise<{ ceremonyId: string; options: unknown }> {
   return request('/api/auth/register/options', {
     method: 'POST',
-    body: JSON.stringify({ inviteCode, displayName }),
+    body: JSON.stringify({ inviteCode, displayName, ...consents }),
   });
 }
 

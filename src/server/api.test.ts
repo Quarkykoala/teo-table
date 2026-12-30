@@ -117,7 +117,7 @@ async function createNamedUser(server: TestServer, displayName: string): Promise
   const [inviteCode] = createRootInvites(server.db, 1, Date.now());
   const started = await client.postJson<{ ceremonyId: string; options: unknown }>(
     '/api/auth/register/options',
-    { inviteCode, displayName },
+    { inviteCode, displayName, adult: true, acceptTerms: true },
   );
   assert.equal(started.status, 200);
   memberCount += 1;
@@ -151,7 +151,7 @@ test('GET /api/me says signed out until you join, then carries your name', async
 
     const client = await createNamedUser(server, 'Ada');
     const me = await client.getJson<WallUser>('/api/me');
-    assert.deepEqual(me.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5, country: null });
+    assert.deepEqual(me.body, { signedIn: true, displayName: 'Ada', invitesLeft: 5, needsAgreement: false, country: null });
     assert.ok(!JSON.stringify(me.body).includes(String(client.userId)), 'the API never hands out user ids');
 
     const renamed = await client.postJson<WallUser>('/api/me', { displayName: '  Ada L.  ' });

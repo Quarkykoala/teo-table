@@ -9,6 +9,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { GeneratedRecoveryCodes, PasskeyView } from '../types.ts';
+import { recordAgreement } from './agreement.ts';
 
 export const SESSION_TTL_MS = 180 * 24 * 60 * 60_000;
 export const REAUTH_WINDOW_MS = 15 * 60_000;
@@ -344,7 +345,7 @@ export function getAccount(db: DatabaseSync, userId: string): Account | null {
 
 /**
  * A pre-launch cookie identity may become a passkey account, keeping its posts — but only if
- * it is a plain cookie user: no passkey yet, not banned, not the seed author.
+ * it is a plain cookie user: no passkey yet, not banned or deleted, not the seed author.
  */
 export function canClaimLegacyUser(db: DatabaseSync, userId: string, seedAuthorId: string): boolean {
   if (userId === seedAuthorId) {
@@ -353,7 +354,7 @@ export function canClaimLegacyUser(db: DatabaseSync, userId: string, seedAuthorI
   const row = db
     .prepare(
       `SELECT u.banned_at AS banned, (SELECT COUNT(*) FROM credentials c WHERE c.user_id = u.id) AS creds
-         FROM users u WHERE u.id = ?`,
+         FROM users u WHERE u.id = ? AND u.deleted_at IS NULL`,
     )
     .get(userId) as { banned: number | null; creds: number } | undefined;
   return row !== undefined && row.banned === null && Number(row.creds) === 0;
@@ -365,6 +366,8 @@ export interface RegisterInput {
   inviteCode: string;
   credential: Omit<StoredCredential, 'userId'>;
   label?: string;
+  /** True when they ticked both the 18+ and the terms box. Without it they are asked before posting. */
+  agreed?: boolean;
 }
 
 /**
@@ -454,6 +457,9 @@ export function registerAccount(db: DatabaseSync, input: RegisterInput, now: num
       input.label ?? 'Passkey',
       now,
     );
+    if (input.agreed) {
+      recordAgreement(db, input.userId, now);
+    }
 
     db.exec('COMMIT');
     return true;

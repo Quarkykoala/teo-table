@@ -136,7 +136,8 @@ export function enqueueWaitlist(
   const normalized = normalizeWaitlistEmail(input.email);
   const emailHash = hashWaitlistEmail(normalized, options.encryptionKey);
 
-  if (isWaitlistEmailSuppressed(db, emailHash)) {
+  // Suppressions made before an encryption key was set are stored under the unkeyed hash.
+  if (isWaitlistEmailSuppressed(db, emailHash) || isWaitlistEmailSuppressed(db, hashWaitlistEmail(normalized))) {
     return { inserted: false, suppressed: true };
   }
 
@@ -206,6 +207,80 @@ export function suppressWaitlistByToken(db: DatabaseSync, token: string, now = D
   }
   suppressWaitlistHash(db, row.emailHash, 'unsubscribe', now);
   return true;
+}
+
+/** Entries are blanked, not deleted, so the queue counts stay right. */
+const SCRUB_ENTRY = "email_hash = 'erased:' || id, email_encrypted = '', note = NULL";
+export const WAITLIST_DONE_RETENTION_MS = 30 * MS_PER_DAY;
+export const WAITLIST_PENDING_RETENTION_MS = 365 * MS_PER_DAY;
+
+/** Forgets the address and note of a member who is deleting their account. */
+export function scrubWaitlistEntriesOfUser(db: DatabaseSync, userId: string, now: number): void {
+  db.prepare(
+    `UPDATE waitlist_entries SET ${SCRUB_ENTRY}, joined_user_id = NULL, updated_at = ? WHERE joined_user_id = ?`,
+  ).run(now, userId);
+}
+
+/**
+ * Forgets addresses that are no longer needed: 30 days after someone joined, let their invite
+ * expire or unsubscribed, and after 12 months for everyone else. Unsubscribed addresses stay
+ * suppressed through the one-way hash in waitlist_suppressions.
+ */
+export function scrubOldWaitlistEntries(db: DatabaseSync, now: number): number {
+  expireStaleWaitlistInvites(db, now);
+  const done = now - WAITLIST_DONE_RETENTION_MS;
+  const old = now - WAITLIST_PENDING_RETENTION_MS;
+  const removed = db.prepare("DELETE FROM waitlist_entries WHERE status = 'pending' AND created_at <= ?").run(old);
+  const scrubbed = db
+    .prepare(
+      `UPDATE waitlist_entries SET ${SCRUB_ENTRY}, updated_at = ?
+        WHERE email_encrypted <> ''
+          AND (joined_at <= ? OR expired_at <= ? OR suppressed_at <= ? OR created_at <= ?)`,
+    )
+    .run(now, done, done, done, old);
+  return Number(removed.changes) + Number(scrubbed.changes);
+}
+
+/**
+ * Encrypts addresses stored before WAITLIST_ENCRYPTION_KEY was set, and moves their hashes to the
+ * keyed form so duplicates and unsubscribes still match. Safe to run on every start.
+ */
+export function encryptPlainWaitlistEntries(db: DatabaseSync, encryptionKey: string | undefined): number {
+  if (!encryptionKey) {
+    return 0;
+  }
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const rows = db
+      .prepare(
+        "SELECT id, email_hash AS hash, email_encrypted AS stored FROM waitlist_entries WHERE email_encrypted LIKE 'plain:%'",
+      )
+      .all() as Array<{ id: number; hash: string; stored: string }>;
+    for (const row of rows) {
+      const email = decryptWaitlistEmail(row.stored);
+      const hash = hashWaitlistEmail(email, encryptionKey);
+      db.prepare(
+        `INSERT OR IGNORE INTO waitlist_suppressions (email_hash, reason, created_at)
+         SELECT ?, reason, created_at FROM waitlist_suppressions WHERE email_hash = ?`,
+      ).run(hash, row.hash);
+      db.prepare('DELETE FROM waitlist_suppressions WHERE email_hash = ?').run(row.hash);
+      if (db.prepare('SELECT 1 FROM waitlist_entries WHERE email_hash = ?').get(hash)) {
+        // The same person signed up again after the key was set; keep that entry only.
+        db.prepare(`UPDATE waitlist_entries SET ${SCRUB_ENTRY}, status = 'expired' WHERE id = ?`).run(row.id);
+        continue;
+      }
+      db.prepare('UPDATE waitlist_entries SET email_hash = ?, email_encrypted = ? WHERE id = ?').run(
+        hash,
+        encryptWaitlistEmail(email, encryptionKey),
+        row.id,
+      );
+    }
+    db.exec('COMMIT');
+    return rows.length;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 /**

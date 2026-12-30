@@ -34,8 +34,6 @@ const DRAFT_INTERVAL_MS = 1_000;
 const MIN_ANSWER_LENGTH = 2;
 const MAX_ANSWER_LENGTH = 2_000;
 const DISMISSED_ROOM_KEY = 'tt-room-dismissed';
-/** Mirrors ROOM_MIN_COMPATIBILITY in src/server/rooms.ts; the server decides. */
-const ROOM_MIN_COMPATIBILITY = 80;
 
 function readDismissedRoom(): string | null {
   try {
@@ -1105,11 +1103,6 @@ export function TablePage({
               </article>
             )}
           </div>
-          {!active.roomInvite && !reported && active.meter !== null && active.meter < ROOM_MIN_COMPATIBILITY ? (
-            <p className="room-invite-note">
-              A private room is offered when two answers reach {ROOM_MIN_COMPATIBILITY}% compatibility.
-            </p>
-          ) : null}
           {active.roomInvite ? (
             <RoomInviteNote
               invite={active.roomInvite}

@@ -50,6 +50,10 @@ export function parseLocation(pathname: string, hash: string): WallLocation {
   if (/^\/table\/?$/.test(pathname)) {
     return { route: 'table', inviteCode: null };
   }
+  const legal = /^\/(privacy|terms)\/?$/.exec(pathname);
+  if (legal && !hash.startsWith('#/')) {
+    return { route: legal[1] as 'privacy' | 'terms', inviteCode: null };
+  }
   const path = hash.replace(/^#/, '').replace(/\/+$/, '');
   if (path === '/me') {
     return { route: 'me', inviteCode: null };

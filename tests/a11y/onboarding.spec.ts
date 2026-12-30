@@ -369,5 +369,31 @@ for (const viewport of VIEWPORTS) {
 
       await expectNoAxeViolations(page);
     });
+
+    test('/terms and /privacy have one heading, no overflow and no axe violations', async ({ page }) => {
+      for (const [path, title] of [['/terms', 'Terms'], ['/privacy', 'Privacy notice']]) {
+        await page.goto(path);
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+        await expect(page.getByText('A contact address hasn’t been added yet.')).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await expectNoAxeViolations(page);
+      }
+    });
+
+    test('members who have not agreed are asked for both ticks', async ({ page }) => {
+      const me = { signedIn: true, displayName: 'Ada', invitesLeft: 5, country: null };
+      await page.route('**/api/me', (route) => route.fulfill({ json: { ...me, needsAgreement: true } }));
+      await page.route('**/api/me/agreement', (route) => route.fulfill({ json: { ...me, needsAgreement: false } }));
+      await page.goto('/');
+      const card = page.getByRole('region', { name: 'Before you carry on' });
+      await card.getByLabel('I am 18 or older.').check();
+      await card.getByRole('button', { name: 'Confirm' }).click();
+      await expect(card.getByRole('alert')).toHaveText('Tick both boxes to continue.');
+      await expect(card.locator('#member-terms')).toBeFocused();
+      await expectNoAxeViolations(page);
+      await card.locator('#member-terms').check();
+      await card.getByRole('button', { name: 'Confirm' }).click();
+      await expect(card).toBeHidden();
+    });
   });
 }
