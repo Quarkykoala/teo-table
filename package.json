@@ -18,7 +18,6 @@
     "backup": "node scripts/backup.ts"
   },
   "dependencies": {
-    "@huggingface/transformers": "^4.3.2",
     "@ip-location-db/geo-whois-asn-country": "2.3.2026061719",
     "@simplewebauthn/browser": "^13.3.0",
     "@simplewebauthn/server": "^13.3.3",

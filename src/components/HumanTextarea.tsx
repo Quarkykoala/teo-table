@@ -1,11 +1,18 @@
 /** A textarea that refuses pasted text, counts real typing, and accepts on-device dictation. */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent, DragEvent, Ref } from 'react';
 import { MicButton } from './MicButton';
 import type { ComposeStatsTracker } from './useComposeStats';
 
 export const PASTE_BLOCKED_NOTE = 'Type it yourself — this wall is for human words.';
+
+/** Text being dictated: what the box held before, and what has been counted so far. */
+interface LiveDictation {
+  before: string;
+  creditedChars: number;
+  creditedMs: number;
+}
 
 interface HumanTextareaProps {
   id: string;
@@ -39,6 +46,9 @@ export function HumanTextarea({
   textareaRef,
 }: HumanTextareaProps) {
   const [pasteBlocked, setPasteBlocked] = useState(false);
+  const [dictating, setDictating] = useState(false);
+  const [micKey, setMicKey] = useState(0);
+  const liveRef = useRef<LiveDictation | null>(null);
   const noteId = `${id}-paste-note`;
 
   const handleChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
@@ -48,14 +58,49 @@ export function HumanTextarea({
     onChange(event.target.value);
   };
 
-  const handleTranscript = (transcript: string, spokenMs: number): void => {
-    const separator = value.length > 0 && !/\s$/.test(value) ? ' ' : '';
-    const room = Math.max(0, maxLength - value.length - separator.length);
-    const inserted = transcript.slice(0, room);
-    if (!inserted) return;
-    tracker.addSpoken(inserted.length, spokenMs);
-    onChange(value + separator + inserted);
+  const handleDictationStart = (): void => {
+    liveRef.current = { before: value, creditedChars: 0, creditedMs: 0 };
+    setDictating(true);
   };
+
+  // Each call carries all text heard so far, so it replaces the last one. Only growth is
+  // counted as spoken, which keeps the counts right if the person posts while still talking.
+  const handleDictationText = (heard: string, spokenMs: number): void => {
+    const live = liveRef.current;
+    if (!live) return;
+    const separator = live.before.length > 0 && !/\s$/.test(live.before) ? ' ' : '';
+    const room = Math.max(0, maxLength - live.before.length - separator.length);
+    const inserted = heard.slice(0, room);
+    if (!inserted) return;
+    tracker.addSpoken(inserted.length - live.creditedChars, spokenMs - live.creditedMs);
+    live.creditedChars = Math.max(live.creditedChars, inserted.length);
+    live.creditedMs = Math.max(live.creditedMs, spokenMs);
+    onChange(live.before + separator + inserted);
+  };
+
+  const handleDictationEnd = (): void => {
+    liveRef.current = null;
+    setDictating(false);
+  };
+
+  // The box is read-only while dictating, so if its text disappears it was posted or reset.
+  // Turn the microphone off (a new key unmounts the button) so late words don't refill it.
+  useEffect(() => {
+    const live = liveRef.current;
+    if (!live) return;
+    if (disabled || value === '' || !value.startsWith(live.before)) {
+      liveRef.current = null;
+      setDictating(false);
+      setMicKey((key) => key + 1);
+    }
+  }, [value, disabled]);
+
+  // Keep the newest dictated words in view.
+  useEffect(() => {
+    if (!dictating) return;
+    const box = document.getElementById(id);
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [dictating, id, value]);
 
   const handlePaste = (
     event: ClipboardEvent<HTMLTextAreaElement> | DragEvent<HTMLTextAreaElement>,
@@ -81,6 +126,7 @@ export function HumanTextarea({
         maxLength={maxLength}
         placeholder={placeholder}
         disabled={disabled}
+        readOnly={dictating}
         onChange={handleChange}
         onPaste={handlePaste}
         onDrop={handlePaste}
@@ -88,7 +134,13 @@ export function HumanTextarea({
         aria-describedby={pasteBlocked ? noteId : undefined}
       />
       <div className="field-foot">
-        <MicButton disabled={disabled} onTranscript={handleTranscript} />
+        <MicButton
+          key={micKey}
+          disabled={disabled}
+          onStart={handleDictationStart}
+          onText={handleDictationText}
+          onEnd={handleDictationEnd}
+        />
         <span className="field-meta">
           <span className="char-count">
             {value.length}/{maxLength}

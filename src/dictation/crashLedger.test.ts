@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  BASE_MODEL_APPROX_MB,
-  BASE_MODEL_ID,
   BUSY_MARKER_KEY,
-  chooseModelForCrashes,
   CRASH_COUNT_KEY,
   CRASH_TIMESTAMP_KEY,
   CRASH_TTL_MS,
   createCrashLedger,
-  TINY_MODEL_APPROX_MB,
-  TINY_MODEL_ID,
   type StorageLike,
 } from './crashLedger.ts';
 
@@ -56,17 +51,16 @@ test('init without marker leaves crash count unchanged', () => {
   assert.equal(local.getItem(CRASH_COUNT_KEY), null);
 });
 
-test('model choice steps down from base to tiny to disabled across 0 / 1 / 2 crashes', () => {
-  assert.deepEqual(chooseModelForCrashes(0), {
-    modelId: BASE_MODEL_ID,
-    approxMb: BASE_MODEL_APPROX_MB,
-  });
-  assert.deepEqual(chooseModelForCrashes(1), {
-    modelId: TINY_MODEL_ID,
-    approxMb: TINY_MODEL_APPROX_MB,
-  });
-  assert.equal(chooseModelForCrashes(2), null);
-  assert.equal(chooseModelForCrashes(5), null);
+test('voice typing is switched off from the second crash', () => {
+  const session = new MemoryStorage();
+  const local = new MemoryStorage();
+  const disabledAfterCrash = (): boolean => {
+    session.setItem(BUSY_MARKER_KEY, '1');
+    return createCrashLedger({ session, local }).disabled();
+  };
+  assert.equal(createCrashLedger({ session, local }).disabled(), false);
+  assert.equal(disabledAfterCrash(), false);
+  assert.equal(disabledAfterCrash(), true);
 });
 
 test('markBusy and clearBusy manage the session marker for normal completions', () => {
@@ -93,7 +87,7 @@ test('recordSuccess resets crash count to 0 and clears storage keys', () => {
   const ledger = createCrashLedger({ session, local }, () => now);
   assert.equal(ledger.crashes(), 1);
   assert.equal(local.getItem(CRASH_TIMESTAMP_KEY), String(now));
-  assert.equal(ledger.modelChoice()?.modelId, TINY_MODEL_ID);
+  assert.equal(ledger.disabled(), false);
 
   ledger.markBusy();
   ledger.recordSuccess();
@@ -101,7 +95,7 @@ test('recordSuccess resets crash count to 0 and clears storage keys', () => {
   assert.equal(local.getItem(CRASH_COUNT_KEY), null);
   assert.equal(local.getItem(CRASH_TIMESTAMP_KEY), null);
   assert.equal(session.getItem(BUSY_MARKER_KEY), null);
-  assert.equal(ledger.modelChoice()?.modelId, BASE_MODEL_ID);
+  assert.equal(ledger.disabled(), false);
 });
 
 test('crash count expires after 24 hours and stays active before 24 hours', () => {
@@ -114,24 +108,24 @@ test('crash count expires after 24 hours and stays active before 24 hours', () =
   session.setItem(BUSY_MARKER_KEY, '1');
   const locked = createCrashLedger({ session, local }, () => now);
   assert.equal(locked.crashes(), 2);
-  assert.equal(locked.modelChoice(), null);
+  assert.equal(locked.disabled(), true);
 
   // Just before 24 hours: still locked out.
   now += CRASH_TTL_MS - 1;
   const stillLocked = createCrashLedger({ session, local }, () => now);
   assert.equal(stillLocked.crashes(), 2);
-  assert.equal(stillLocked.modelChoice(), null);
+  assert.equal(stillLocked.disabled(), true);
 
   // At 24 hours: expires automatically (both on open ledger and new ledger).
   now += 1;
   assert.equal(stillLocked.crashes(), 0);
-  assert.equal(stillLocked.modelChoice()?.modelId, BASE_MODEL_ID);
+  assert.equal(stillLocked.disabled(), false);
   assert.equal(local.getItem(CRASH_COUNT_KEY), null);
   assert.equal(local.getItem(CRASH_TIMESTAMP_KEY), null);
 
   const fresh = createCrashLedger({ session, local }, () => now);
   assert.equal(fresh.crashes(), 0);
-  assert.equal(fresh.modelChoice()?.modelId, BASE_MODEL_ID);
+  assert.equal(fresh.disabled(), false);
 });
 
 test('legacy crash lockout without timestamp is treated as expired', () => {
@@ -141,7 +135,7 @@ test('legacy crash lockout without timestamp is treated as expired', () => {
 
   const ledger = createCrashLedger({ session, local }, () => 1_700_000_000_000);
   assert.equal(ledger.crashes(), 0);
-  assert.equal(ledger.modelChoice()?.modelId, BASE_MODEL_ID);
+  assert.equal(ledger.disabled(), false);
   assert.equal(local.getItem(CRASH_COUNT_KEY), null);
   assert.equal(local.getItem(CRASH_TIMESTAMP_KEY), null);
 });
@@ -155,12 +149,12 @@ test('resetCrashes clears lockout state and all storage keys', () => {
 
   const ledger = createCrashLedger({ session, local }, () => now);
   assert.equal(ledger.crashes(), 2);
-  assert.equal(ledger.modelChoice(), null);
+  assert.equal(ledger.disabled(), true);
 
   ledger.markBusy();
   ledger.resetCrashes();
   assert.equal(ledger.crashes(), 0);
-  assert.equal(ledger.modelChoice()?.modelId, BASE_MODEL_ID);
+  assert.equal(ledger.disabled(), false);
   assert.equal(local.getItem(CRASH_COUNT_KEY), null);
   assert.equal(local.getItem(CRASH_TIMESTAMP_KEY), null);
   assert.equal(session.getItem(BUSY_MARKER_KEY), null);
@@ -181,7 +175,7 @@ test('storage errors are ignored safely', () => {
 
   const ledger = createCrashLedger({ session: broken, local: broken });
   assert.equal(ledger.crashes(), 0);
-  assert.equal(ledger.modelChoice()?.modelId, BASE_MODEL_ID);
+  assert.equal(ledger.disabled(), false);
   ledger.markBusy();
   ledger.clearBusy();
   ledger.recordSuccess();

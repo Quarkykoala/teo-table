@@ -74,73 +74,78 @@ afterEach(() => {
   }
 });
 
-test('keyed worker load error transitions modelStatus to error, rejects all pending chunks, and allows retry', async () => {
-  globalThis.Worker = FakeWorker as unknown as typeof Worker;
+const quiet = { onPartial: () => {}, onError: () => {} };
 
+test('a session streams audio, shows live text and resolves with the final text', async () => {
+  globalThis.Worker = FakeWorker as unknown as typeof Worker;
+  preloadModel();
+  const worker = FakeWorker.instances[0];
+  worker.emitMessage({ type: 'ready', loadMs: 100 });
+
+  const partials: string[] = [];
+  const session = createTranscriptionSession({ ...quiet, onPartial: (text) => partials.push(text) });
+  session.push(makeNonSilentAudio(1));
+  session.push(makeNonSilentAudio(1));
+  const start = worker.posted.find((req) => req.type === 'start');
+  assert.ok(start);
+  assert.deepEqual(worker.posted.map((req) => req.type), ['load', 'start', 'audio', 'audio']);
+
+  worker.emitMessage({ type: 'partial', id: start.id, text: 'hello' });
+  worker.emitMessage({ type: 'partial', id: start.id + 100, text: 'someone else' });
+  const finished = session.finish();
+  assert.equal(worker.posted.at(-1)?.type, 'stop');
+  worker.emitMessage({ type: 'result', id: start.id, text: 'hello world', processMs: 150 });
+  assert.equal(await finished, 'hello world');
+  assert.deepEqual(partials, ['hello']);
+  assert.equal(getDebugInfo().lastAudioSeconds, 2);
+});
+
+test('a cancelled session tells the worker and ignores late text', async () => {
+  globalThis.Worker = FakeWorker as unknown as typeof Worker;
+  preloadModel();
+  const worker = FakeWorker.instances[0];
+  const partials: string[] = [];
+  const session = createTranscriptionSession({ ...quiet, onPartial: (text) => partials.push(text) });
+  session.push(makeNonSilentAudio(1));
+  session.cancel();
+  const cancel = worker.posted.at(-1);
+  assert.ok(cancel?.type === 'cancel');
+  worker.emitMessage({ type: 'partial', id: cancel.id, text: 'late' });
+  assert.deepEqual(partials, []);
+  assert.equal(await session.finish(), '');
+});
+
+test('a session with no audio finishes empty without starting the worker', async () => {
+  globalThis.Worker = FakeWorker as unknown as typeof Worker;
+  assert.equal(await createTranscriptionSession(quiet).finish(), '');
+  assert.equal(FakeWorker.instances.length, 0);
+});
+
+test('a load error ends live sessions, reports it, and allows a retry', async () => {
+  globalThis.Worker = FakeWorker as unknown as typeof Worker;
   preloadModel();
   assert.equal(getModelStatus().state, 'downloading');
-  assert.equal(FakeWorker.instances.length, 1);
   const worker = FakeWorker.instances[0];
-  assert.equal(worker.posted.length, 1);
-  assert.equal(worker.posted[0].type, 'load');
 
-  const sessionA = createTranscriptionSession();
-  const sessionB = createTranscriptionSession();
-  sessionA.enqueue(makeNonSilentAudio(1));
-  sessionB.enqueue(makeNonSilentAudio(1));
+  let errors = 0;
+  const talking = createTranscriptionSession({ ...quiet, onError: () => { errors += 1; } });
+  talking.push(makeNonSilentAudio(1));
+  const finishing = createTranscriptionSession(quiet);
+  finishing.push(makeNonSilentAudio(1));
+  const finished = finishing.finish();
 
-  // Let queued promises post their transcribe requests to the worker.
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const transcribeRequests = worker.posted.filter((req) => req.type === 'transcribe');
-  assert.equal(transcribeRequests.length, 2);
+  worker.emitMessage({ type: 'error', stage: 'load', message: 'Failed to fetch model' });
 
-  // Worker fails loadModel() during the first transcribe request (keyed load error).
-  worker.emitMessage({
-    type: 'error',
-    id: transcribeRequests[0].id,
-    stage: 'load',
-    message: 'Failed to fetch model',
-  });
-
-  // Model status must transition to 'error' (not stay stuck in 'downloading').
-  assert.deepEqual(getModelStatus(), {
-    state: 'error',
-    message: 'Failed to fetch model',
-  });
+  const isDownloadError = (err: unknown) => err instanceof DictationError && err.kind === 'download';
+  assert.equal(errors, 1);
+  await assert.rejects(finished, isDownloadError);
+  await assert.rejects(() => talking.finish(), isDownloadError);
+  assert.deepEqual(getModelStatus(), { state: 'error', message: 'Failed to fetch model' });
   assert.equal(getDebugInfo().lastErrorKind, 'download');
 
-  // Both sessions must reject cleanly with DictationError('download') instead of hanging.
-  await assert.rejects(
-    () => sessionA.finish(),
-    (err: unknown) => err instanceof DictationError && err.kind === 'download',
-  );
-  await assert.rejects(
-    () => sessionB.finish(),
-    (err: unknown) => err instanceof DictationError && err.kind === 'download',
-  );
-
-  // preloadModel() must now retry loading the model.
   preloadModel();
   assert.equal(getModelStatus().state, 'downloading');
-  const loadRequests = worker.posted.filter((req) => req.type === 'load');
-  assert.equal(loadRequests.length, 2);
-
-  // Subsequent ready + transcribe succeeds.
-  worker.emitMessage({ type: 'ready', loadMs: 1200 });
-  assert.deepEqual(getModelStatus(), { state: 'ready' });
-
-  const sessionC = createTranscriptionSession();
-  sessionC.enqueue(makeNonSilentAudio(1));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const retryReq = worker.posted.filter((req) => req.type === 'transcribe')[2];
-  assert.ok(retryReq);
-  worker.emitMessage({
-    type: 'result',
-    id: retryReq.id,
-    text: 'hello world',
-    processMs: 150,
-  });
-  assert.equal(await sessionC.finish(), 'hello world');
+  assert.equal(worker.posted.filter((req) => req.type === 'load').length, 2);
 });
 
 test('resetDictationCrashes clears lastErrorKind and resets error status to idle', () => {

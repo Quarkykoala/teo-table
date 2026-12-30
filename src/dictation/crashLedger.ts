@@ -2,7 +2,7 @@
  * Tracks page-kill crashes (e.g. iOS out-of-memory reloads) across reloads.
  * A sessionStorage marker is set right before transcription and cleared when it
  * finishes or fails normally; if the marker survives into the next page load,
- * the previous run killed the tab, so we step down to a smaller model or stop.
+ * the previous run killed the tab. After two of those, voice typing is switched off for a day.
  */
 
 export const BUSY_MARKER_KEY = 'tt-dictation-busy';
@@ -10,10 +10,8 @@ export const CRASH_COUNT_KEY = 'tt-dictation-crashes';
 export const CRASH_TIMESTAMP_KEY = 'tt-dictation-crashes-at';
 export const CRASH_TTL_MS = 24 * 60 * 60 * 1000;
 
-export const BASE_MODEL_ID = 'onnx-community/moonshine-base-ONNX';
-export const TINY_MODEL_ID = 'onnx-community/moonshine-tiny-ONNX';
-export const BASE_MODEL_APPROX_MB = 64;
-export const TINY_MODEL_APPROX_MB = 28;
+/** Crashes before voice typing is switched off. */
+export const MAX_CRASHES = 2;
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -26,14 +24,9 @@ export interface CrashLedgerStorage {
   local: StorageLike | null;
 }
 
-export interface DictationModelChoice {
-  modelId: string;
-  approxMb: number;
-}
-
 export interface CrashLedger {
   crashes(): number;
-  modelChoice(): DictationModelChoice | null;
+  disabled(): boolean;
   markBusy(): void;
   clearBusy(): void;
   recordSuccess(): void;
@@ -98,12 +91,6 @@ function browserStorage(): CrashLedgerStorage {
   return { session, local };
 }
 
-export function chooseModelForCrashes(crashes: number): DictationModelChoice | null {
-  if (crashes >= 2) return null;
-  if (crashes >= 1) return { modelId: TINY_MODEL_ID, approxMb: TINY_MODEL_APPROX_MB };
-  return { modelId: BASE_MODEL_ID, approxMb: BASE_MODEL_APPROX_MB };
-}
-
 export function createCrashLedger(
   storage: CrashLedgerStorage = browserStorage(),
   now: () => number = Date.now,
@@ -146,9 +133,9 @@ export function createCrashLedger(
       expireIfStale();
       return crashCount;
     },
-    modelChoice: () => {
+    disabled: () => {
       expireIfStale();
-      return chooseModelForCrashes(crashCount);
+      return crashCount >= MAX_CRASHES;
     },
     markBusy: () => safeSet(storage.session, BUSY_MARKER_KEY, '1'),
     clearBusy: () => safeRemove(storage.session, BUSY_MARKER_KEY),
