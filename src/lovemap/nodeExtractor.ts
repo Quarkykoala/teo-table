@@ -243,6 +243,57 @@ export function candidateQuotes(input: string): Candidate[] {
     });
 }
 
+/** How far the saved sentence reaches on each side of a quote (see `snippet`). Near that, its edge may not be the real one. */
+const SNIPPET_EDGE = 50;
+
+/**
+ * Makes older quotes whole again from the sentence saved with each one, the way new maps are made. Quotes that turn
+ * out to be the same thought become one, and leftovers ("apart from that") give way to what the sentence does say.
+ */
+export function repairQuotes<T extends LoveNode & { mentions: number }>(nodes: readonly T[]): T[] {
+  const same = (quote: string): string => ` ${tokenize(clean(quote)).map((token) => token.text).join(' ')} `;
+  const leftovers: T[] = [];
+  const whole = nodes.flatMap((node): T[] => {
+    const own = tokenize(clean(node.quote)).map((token) => token.text);
+    if (own.length > 1 && own.every(isBreaker)) {
+      leftovers.push(node);
+      return [];
+    }
+    const text = clean(node.said ?? '');
+    const tokens = tokenize(text);
+    const from = tokens.findIndex((_, i) => own.length > 0 && own.every((word, j) => tokens[i + j]?.text === word));
+    if (from < 0) return [node];
+    const match = { from, to: from + own.length - 1 };
+    const thought = wholeThought(tokens, match);
+    const cutOff =
+      thought &&
+      ((thought.from === 0 && tokens[from].start > SNIPPET_EDGE) ||
+        (thought.to === tokens.length - 1 && text.length - tokens[match.to].end > SNIPPET_EDGE));
+    const quote = thought && !cutOff ? toQuote(text, tokens, thought) : null;
+    return [quote ? { ...node, quote } : node];
+  });
+  for (const node of leftovers) {
+    const covered = whole.map((other) => same(other.quote));
+    const better = extractNodes([{ text: node.said ?? '', defaultCategory: node.category }], { min: 1, max: MAX_NODES }).find(
+      (found) =>
+        found.quote.includes(' ') &&
+        !nodes.some((other) => other.id === found.id) &&
+        !covered.some((quote) => quote.includes(same(found.quote)) || same(found.quote).includes(quote)),
+    );
+    if (better) whole.push({ ...node, theme: undefined, ...better });
+  }
+  const kept: T[] = [];
+  for (const node of whole) {
+    const at = kept.findIndex((other) => same(other.quote).includes(same(node.quote)) || same(node.quote).includes(same(other.quote)));
+    if (at < 0) kept.push(node);
+    else {
+      const longer = same(node.quote).length > same(kept[at].quote).length ? node : kept[at];
+      kept[at] = { ...longer, mentions: Math.max(node.mentions, kept[at].mentions) };
+    }
+  }
+  return kept;
+}
+
 /** What a chosen quote is matched on: the most specific thing the word list finds in it, else the quote itself. */
 export function conceptFor(quote: string, category: Category): Pick<LoveNode, 'id' | 'label' | 'category' | 'theme'> {
   const found = extractNodes([{ text: quote, defaultCategory: category }], { min: 1, max: MAX_NODES });

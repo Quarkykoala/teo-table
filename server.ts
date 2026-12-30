@@ -10,6 +10,7 @@ import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
 import { renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
 import { startDropSchedule } from './src/server/drop.ts';
+import { repairSavedMaps } from './src/server/loveMap.ts';
 import { createMapReaderFromEnv } from './src/server/mapReader.ts';
 import { parseDropSchedule } from './src/server/dropSchedule.ts';
 import { startRetentionSchedule } from './src/server/retention.ts';
@@ -44,6 +45,10 @@ async function startServer(): Promise<void> {
   const db = createDatabase(DATABASE_PATH);
   const sessionPurge = startSessionPurgeSchedule(db);
   seedIfEmpty(db);
+  const repairedMaps = repairSavedMaps(db);
+  if (repairedMaps > 0) {
+    console.log(`Made the quotes whole on ${repairedMaps} Identity Map(s) saved before they were kept whole.`);
+  }
   const encryptedCount = encryptPlainWaitlistEntries(db, process.env.WAITLIST_ENCRYPTION_KEY);
   if (encryptedCount > 0) {
     console.log(`Encrypted ${encryptedCount} waitlist address(es) stored before WAITLIST_ENCRYPTION_KEY was set.`);

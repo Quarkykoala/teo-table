@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { buildRarityIndex, computeOverlap, type Overlap, type RarityIndex } from '../lovemap/matchingEngine.ts';
-import { BROAD, extractNodes, type SpokenAnswer } from '../lovemap/nodeExtractor.ts';
+import { BROAD, extractNodes, repairQuotes, type SpokenAnswer } from '../lovemap/nodeExtractor.ts';
 import { linkNodes } from '../lovemap/layout.ts';
 import {
   GROW_EVERY_MS,
@@ -377,6 +377,36 @@ export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveM
       fromWall: row.wall_answer_id !== null,
     })),
   };
+}
+
+/** Runs once per database: maps saved before quotes were kept whole get theirs repaired. Returns how many changed. */
+export function repairSavedMaps(db: DatabaseSync): number {
+  const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  if (Number(version) >= 1) return 0;
+  let changed = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const update = db.prepare('UPDATE love_nodes SET concept = ?, label = ?, category = ?, theme = ?, quote = ?, said = ?, mentions = ? WHERE id = ?');
+    const remove = db.prepare('DELETE FROM love_nodes WHERE id = ?');
+    for (const { userId } of db.prepare('SELECT user_id AS userId FROM love_maps').all() as Array<{ userId: string }>) {
+      const rows = db.prepare('SELECT * FROM love_nodes WHERE user_id = ? ORDER BY id').all(userId) as unknown as NodeRow[];
+      const before = rows.map((row) => ({ ...toNode(row), said: row.said ?? undefined, mentions: Number(row.mentions), row: Number(row.id) }));
+      const after = repairQuotes(before);
+      const same = after.length === before.length && after.every((node, i) => node.quote === before[i].quote);
+      if (same || after.length < MIN_MAP_NODES) continue;
+      for (const { row } of before) if (!after.some((node) => node.row === row)) remove.run(row);
+      for (const node of after) {
+        update.run(node.id, node.label, node.category, node.theme ?? null, node.quote, node.said ?? null, node.mentions, node.row);
+      }
+      changed += 1;
+    }
+    db.exec('PRAGMA user_version = 1');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return changed;
 }
 
 export function countNodes(db: DatabaseSync, userId: string): number {

@@ -12,6 +12,7 @@ import { DROP_GRACE_MS, DROP_TABLE_TTL_MS, runDueDrops } from './drop.ts';
 import { nextDropAt, parseDropSchedule } from './dropSchedule.ts';
 import { extractNodes } from '../lovemap/nodeExtractor.ts';
 import { linkNodes, placeMemory } from '../lovemap/layout.ts';
+import { repairSavedMaps } from './loveMap.ts';
 import { GROW_EVERY_MS, MAX_MAP_NODES } from '../lovemap/questions.ts';
 import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
 import { runRetention } from './retention.ts';
@@ -210,6 +211,32 @@ test('everything on a map is connected, and a big map keeps its lights apart', (
       for (const b of placed.slice(i + 1)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 26, `${size}: ${a.node.id} and ${b.node.id}`);
     });
   }
+});
+
+test('a map saved with broken quotes is made whole once, from the sentences behind them', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    await map(a);
+    const first = 'Responsibilities and Freedom are not mutually exclusive, you can still be responsible and be free';
+    const last = 'Music and musical theory right now, apart from that I am into chess';
+    const old: Array<[string, string]> = [
+      ['I’d like to read', 'I would do Yoga and Tantra, and I\u2019d like to read'],
+      ['Yoga and Tantra', 'I would do Yoga and Tantra, and I\u2019d like to read'],
+      ['apart from that', last], ['Music and musical theory', last],
+      ['Responsibilities', first], ['Freedom are not', first], ['mutually exclusive', first], ['you can still be responsible', first],
+    ];
+    ctx.db.prepare('DELETE FROM love_nodes').run();
+    const insert = ctx.db.prepare("INSERT INTO love_nodes (user_id, concept, label, category, quote, said) VALUES (?, ?, ?, 'Values', ?, ?)");
+    for (const [quote, said] of old) insert.run(a.id, quote, quote, quote, said);
+    assert.equal(repairSavedMaps(ctx.db), 1);
+    const quotes = async () => (await a.call('GET', '/api/love-map')).body.map.nodes.map((node: any) => node.quote);
+    assert.deepEqual((await quotes()).sort(), [
+      'I am into chess', 'I would do Yoga and Tantra', 'I’d like to read', 'Music and musical theory',
+      'Responsibilities and Freedom are not mutually exclusive', 'you can still be responsible and be free',
+    ]);
+    ctx.db.prepare("UPDATE love_nodes SET quote = 'Freedom are not' WHERE quote LIKE 'Responsibilities%'").run();
+    assert.equal(repairSavedMaps(ctx.db), 0, 'only once');
+  });
 });
 
 test('quotes read as whole thoughts, not leftovers', () => {
