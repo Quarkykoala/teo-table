@@ -1,12 +1,13 @@
 /** The key to the marks, and two maps laid over each other (spec 009). The map itself is in LivingMap. */
 
 import { CATEGORIES, markPath, wrapQuote } from '../lovemap/layout';
-import type { OverlapView } from '../types';
+import type { MapCategory, OverlapView } from '../types';
 
-export function CategoryKey() {
+/** Explains only the marks that are on this map. */
+export function CategoryKey({ used }: { used: readonly MapCategory[] }) {
   return (
     <ul className="star-key">
-      {CATEGORIES.map((category) => (
+      {CATEGORIES.filter((category) => used.includes(category)).map((category) => (
         <li key={category}>
           <svg width="16" height="16" viewBox="-8 -8 16 16" aria-hidden="true">
             <path className="star-mark" d={markPath(category, 5.5)} fillRule="evenodd" />

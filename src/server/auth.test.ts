@@ -163,7 +163,7 @@ test('members get five ready-made codes, see who joined, and the invite tree is 
     const first = await call<Listing>(ctx, 'GET', '/api/invites', { cookie: ada.cookie });
     assert.equal(first.status, 200);
     assert.equal(first.body.invites.length, 5);
-    assert.equal(first.body.invitesLeft, 0);
+    assert.equal(first.body.invitesLeft, 5, 'made is not used: all five can still be shared');
     const codes = first.body.invites.map((invite) => invite.code);
     assert.equal(new Set(codes).size, 5);
 
@@ -186,6 +186,8 @@ test('members get five ready-made codes, see who joined, and the invite tree is 
     const used = listed.body.invites.find((invite) => invite.code === codes[0]);
     assert.equal(used?.joinedName, 'Grace');
     assert.ok(used?.joinedAt);
+    assert.equal(listed.body.invitesLeft, 4);
+    assert.equal((await call<{ invitesLeft: number }>(ctx, 'GET', '/api/me', { cookie: ada.cookie })).body.invitesLeft, 4);
     assert.equal(listed.body.invites.filter((invite) => invite.joinedName === null).length, 4);
 
     const adaId = userIdOf(ctx, ada.credentialId);

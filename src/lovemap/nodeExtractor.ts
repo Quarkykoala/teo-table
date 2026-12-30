@@ -9,6 +9,8 @@ import { slug, type Category, type LoveNode } from './types.ts';
 
 export const MIN_NODES = 8;
 export const MAX_NODES = 12;
+/** A bare word says little, so it only fills a map that would otherwise be nearly empty. */
+const FEW = 4;
 
 export interface SpokenAnswer {
   text: string;
@@ -31,6 +33,7 @@ const BREAKERS = words(`
   something anything everything nothing someone anyone everyone nobody thing things stuff way lot lots bit much many
   more most less least few some any all both each every other another same such own let's that's there's what's he's
   she's isn't aren't wasn't weren't one two three four five six seven eight nine ten first second last next am pm
+  apart aside besides except nothing's mostly
   every whole instead rather whatever whenever wherever though although however since else etc per via
 `);
 
@@ -49,7 +52,7 @@ const WEAK = words(`
   part idea question answer nobody belongs belong ready able enough late early almost completely sister brother
   mother father mom mum dad friend stealing quiet city second alarm app apps finish finished learn learning learned build built taken argue arguing worth sleep sleeping
   broken hidden secret empty alone loud quick slow fresh warm cold simple boring certain special
-  show showing turn turning run running talk talking read write writing listen listening collect collecting ideal nowhere
+  show shows showing turn turning run running talk talking read write writing listen listening collect collecting ideal nowhere
 `);
 
 /** Adverbs ("mostly", "suspiciously") split phrases too. */
@@ -93,12 +96,20 @@ interface Span {
 
 const MIN_QUOTE = 3;
 const MAX_QUOTE = 6;
+/** A complete statement may run longer than a cut-out phrase, because it still reads as one thought. */
+const MAX_WHOLE = 9;
 const JOINERS = words('and but because so then which or also plus');
-const BAD_START = words('and but or so because then which also like um uh erm okay ok just really well yeah of to for than is are was it that');
+const BAD_START = words(`and but or so because then which also like um uh erm okay ok just really well yeah of to for than is are was it that
+  about into apart aside besides except maybe honestly actually basically literally mostly not no would could should can will have has had`);
 const BAD_END = words(`
   a an the of to with is are was were and or but my your his her their our its in on at for from by as than that which
   any i he she we they it's i'm if when where while so very really be been am do does just like also because then who um uh
+  it not no nor don't doesn't didn't isn't aren't wasn't can can't will won't would could should have has had still even
+  more most less right now some any other about into apart
 `);
+/** "Shows who you" stops one word short. */
+const hangs = (run: string[]): boolean =>
+  BAD_END.has(run[run.length - 1]) || (run[run.length - 1] === 'you' && /^(who|what|how|where|why|when|if|that)$/.test(run[run.length - 2] ?? ''));
 const ARTICLES = words('a an the my your his her their our this');
 const SUBJECTS = words("i he she we they i'm he's she's we're they're it's");
 const FILLER = words('um uh erm hmm basically literally actually');
@@ -124,16 +135,40 @@ function tokenize(text: string): Token[] {
 
 const overlaps = (a: Span, b: Span): boolean => a.from <= b.to && b.from <= a.to;
 
-/** The best verbatim run of 3 to 6 words around a match, avoiding words other nodes already use. */
-function chooseQuote(text: string, tokens: Token[], match: Span, taken: Span[]): { quote: string; span: Span } | null {
+const LEAD_IN = words('and but so because or then also plus um uh erm okay ok well yeah like honestly actually basically maybe');
+const TAIL = words('right now too also though really um uh and but so because or then');
+
+/** The complete statement around a match: up to punctuation, or to where "and I", "but" or "because" starts a new one. */
+function wholeThought(tokens: Token[], match: Span): Span | null {
+  const startsNew = (i: number): boolean =>
+    tokens[i].cut ||
+    /^(but|because)$/.test(tokens[i].text) ||
+    (/^(and|so|then)$/.test(tokens[i].text) && i + 1 < tokens.length && (SUBJECTS.has(tokens[i + 1].text) || /^i'/.test(tokens[i + 1].text)));
+  let from = match.from;
+  let to = match.to;
+  while (from > 0 && !startsNew(from)) from -= 1;
+  while (to + 1 < tokens.length && !startsNew(to + 1)) to += 1;
+  while (from < match.from && LEAD_IN.has(tokens[from].text)) from += 1;
+  while (to > match.to && TAIL.has(tokens[to].text)) to -= 1;
+  const length = to - from + 1;
+  if (length < MIN_QUOTE || length > MAX_WHOLE) return null;
+  if (from < match.from && BAD_START.has(tokens[from].text)) return null;
+  if (to > match.to && hangs(tokens.slice(from, to + 1).map((token) => token.text))) return null;
+  return { from, to };
+}
+
+/** The whole statement if it is short, or else the best verbatim run of 3 to 6 words around a match, avoiding words other nodes already use. */
+function chooseQuote(text: string, tokens: Token[], match: Span, quoted: Span[], others: Span[]): { quote: string; span: Span } | null {
+  const taken = [...quoted, ...others];
+  const whole = wholeThought(tokens, match);
   let low = match.from;
   let high = match.to;
   while (low > 0 && !tokens[low].cut) low -= 1;
   while (high + 1 < tokens.length && !tokens[high + 1].cut) high += 1;
 
-  let best: Span | null = null;
+  let best: Span | null = whole && !quoted.some((span) => overlaps(span, whole)) ? whole : null;
   let bestScore = -Infinity;
-  for (let from = low; from <= match.from; from += 1) {
+  for (let from = best ? match.from + 1 : low; from <= match.from; from += 1) {
     for (let to = match.to; to <= high; to += 1) {
       const length = to - from + 1;
       if (length > Math.max(MAX_QUOTE, match.to - match.from + 1)) break;
@@ -144,8 +179,9 @@ function chooseQuote(text: string, tokens: Token[], match: Span, taken: Span[]):
         2 * run.filter((word) => !isBreaker(word)).length +
         0.5 * Math.min(length, 5) -
         (length < MIN_QUOTE ? 12 : 0) -
-        5 * Number(BAD_START.has(run[0])) -
-        5 * Number(BAD_END.has(run[length - 1]) || /'s?$|ly$/.test(run[length - 1])) -
+        // Worse than being short: "Freedom" beats "Freedom are not".
+        15 * Number(from < match.from && BAD_START.has(run[0])) -
+        15 * Number(to > match.to && (hangs(run) || /'s?$|ly$/.test(run[length - 1]))) -
         // Stopping at "a broken" when "one" comes next leaves the thought hanging.
         3 * Number(to < high && ARTICLES.has(run[length - 2])) -
         Number(to < high && !isBreaker(tokens[to + 1].text)) +
@@ -168,11 +204,18 @@ function chooseQuote(text: string, tokens: Token[], match: Span, taken: Span[]):
   return { quote: quote.replace(/\bi(?=$|\s|')/g, 'I').replace(/'/g, '\u2019'), span: best };
 }
 
+const ROOT = 7;
+/** Shares a long word, give or take its ending. */
+const sameRoot = (label: string, quote: string): boolean => {
+  const roots = quote.toLowerCase().split(/[^\p{L}\p{M}]+/u).filter((word) => word.length >= ROOT).map((word) => word.slice(0, ROOT));
+  return label.split(' ').some((word) => word.length >= ROOT && roots.includes(word.slice(0, ROOT)));
+};
+
 interface Found {
   node: LoveNode;
   answer: number;
   at: number;
-  /** Lexicon specifics first, then multi-word phrases, then broad entries, then lone words. */
+  /** Lexicon specifics first, then multi-word phrases, then broad entries, then lone words, then one-word quotes. */
   rank: number;
 }
 
@@ -226,17 +269,18 @@ export function extractNodes(
       hits.push({ concept, start, end, rank, span: { from, to } });
     };
     const quoted: Span[] = [];
-    const settle = (batch: typeof hits) => {
+    const settle = (batch: typeof hits, apart = true) => {
       for (const item of batch) {
-        const others = batch.filter((other) => other !== item).map((other) => other.span);
-        const chosen = chooseQuote(text, tokens, item.span, [...quoted, ...others]);
+        if (quoted.some((span) => overlaps(span, item.span))) continue;
+        const others = !apart ? [] : batch.filter((other) => other !== item).map((other) => other.span);
+        const chosen = chooseQuote(text, tokens, item.span, quoted, others);
         if (!chosen) continue;
         quoted.push(chosen.span);
         add({
           node: { ...item.concept, quote: chosen.quote, said: snippet(text, item.start, item.end) },
           answer: index,
           at: item.start,
-          rank: item.rank,
+          rank: item.rank === 3 && !chosen.quote.includes(' ') ? 4 : item.rank,
         });
       }
     };
@@ -261,16 +305,21 @@ export function extractNodes(
       const covered = quoted.some((span) => tokens[span.from].start < end && phrase.at < tokens[span.to].end);
       if (!covered) hit({ id: slug(label) || label, label, category: answer.defaultCategory }, phrase.at, end, phrase.words.length > 1 ? 1 : 3);
     }
-    settle(hits);
+    // Whole phrases first. A lone word beside one is usually part of the same thought, so the quote may take it in.
+    settle(hits.filter((item) => item.rank === 1));
+    // Last word first, because the point of a sentence tends to come at its end.
+    settle(hits.filter((item) => item.rank === 3).reverse(), false);
   });
 
   // "suspension bridges" already says "bridges".
   const long = [...found.values()].filter((item) => item.node.label.includes(' '));
   return [...found.values()]
-    .filter((item) => item.rank !== 3 || !long.some((other) => other.node.label.toLowerCase().split(' ').includes(item.node.label)))
+    .filter((item) => item.rank < 3 || !long.some((other) => other.node.label.toLowerCase().split(' ').includes(item.node.label)))
     .sort((a, b) => a.rank - b.rank || a.answer - b.answer || a.at - b.at)
+    // "Responsibilities" adds nothing next to "you can still be responsible".
+    .filter((item, i, all) => item.rank < 3 || !all.slice(0, i).some((other) => sameRoot(item.node.label, other.node.quote)))
     // Lone words are the weakest signal, so they only fill a map that is still short.
-    .filter((item, i) => i < (item.rank === 3 ? min : max))
+    .filter((item, i) => i < (item.rank === 4 ? Math.min(min, FEW) : item.rank === 3 ? min : max))
     .sort((a, b) => a.answer - b.answer || a.at - b.at)
     .map((item) => item.node);
 }

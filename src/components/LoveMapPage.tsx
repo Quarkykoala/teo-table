@@ -122,8 +122,9 @@ function MyMap({ map, act, busy, error, note, onRemake }: MyMapProps) {
         title={`Your Identity Map, ${map.nodes.length} things`}
         selected={node ? selected : null}
         onSelect={(id) => setSelected((current) => (current === id ? null : id))}
-      />
-      <CategoryKey />
+      >
+        <CategoryKey used={map.nodes.map((item) => item.category)} />
+      </LivingMap>
       <div className="map-detail" aria-live="polite">
         {node ? (
           <>
@@ -159,8 +160,8 @@ function MyMap({ map, act, busy, error, note, onRemake }: MyMapProps) {
         ) : (
           <p className="help-text">
             {map.nodes.length > SKY_MAX
-              ? 'Your map wanders from thought to thought. Tap any light to stay with it.'
-              : 'Tap anything to see the whole thought and what it connects to. Bigger marks are rarer, or come up more often.'}
+              ? 'Tap any light to stay with that thought.'
+              : 'Tap anything to see the whole thought.'}
           </p>
         )}
       </div>

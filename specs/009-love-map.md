@@ -22,9 +22,10 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - **It grows.** One new question a day (it opens 20 hours after the last answer, so the same time tomorrow always works). Up to 4 new things per answer, 60 on a map. Questions never answered come first; a member can ask for a different one.
 - Growing never replaces anything. If an answer brings up something already there, its count goes up and its mark gets bigger. Nothing fades or is dropped by itself; a full map asks for room.
 - **Everything is connected:** to up to two earlier things in the same family, else the last of the same kind, else what was said just before. The family itself is never named.
-- **It moves.** Marks breathe, light runs along the threads, marks can be dragged and pull their neighbours, and a new thing drifts out from what it connects to. Tapping one lights up its neighbours and lists them.
-- **Up to 12 things** every quote is on show. **Past 12** it becomes quiet lights in a spiral, oldest in the middle, and wanders by itself from one thought to a connected one every few seconds, showing the words of that thought and up to three neighbours.
-- “Hold still” stops all motion. Reduced-motion settings start it that way. Nothing animates off screen.
+- **It moves.** Marks breathe, marks can be dragged and pull their neighbours, and a new thing drifts out from what it connects to. Tapping one lights up its neighbours and lists them.
+- **Up to 12 things** every quote is on show, joined by one line that never crosses the words, with a single light travelling along it. What truly connects shows on tapping. **Past 12** it becomes quiet lights in a spiral, oldest in the middle, and wanders by itself from one thought to a connected one every few seconds, showing the words of that thought and up to three neighbours.
+- Quotes are whole thoughts where possible: a statement of up to nine words is kept complete, a longer one is cut to 3 to 6 words that never end on a hanging word (“Freedom are not”), and a bare word only fills a nearly empty map.
+- A pause button (“Hold still”) stops all motion. Reduced-motion settings start it that way. Nothing animates off screen.
 - Only the owner sees it. Changes caused by other people were left for later.
 
 ## Matching
