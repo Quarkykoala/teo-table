@@ -1,6 +1,6 @@
 /**
  * Streaming linear resampler for converting Web Audio native sample rates
- * (typically 44.1 kHz or 48 kHz) to Moonshine's 16 kHz mono input.
+ * (typically 44.1 kHz or 48 kHz) to TinyASR's 16 kHz mono input.
  */
 
 import { DICTATION_SAMPLE_RATE } from './protocol';

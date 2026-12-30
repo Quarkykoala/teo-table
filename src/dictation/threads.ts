@@ -1,5 +1,5 @@
 /**
- * Thread count selection for ONNX Runtime WASM. Threads require cross-origin
+ * Thread count selection for the TinyASR WASM engine. Threads require cross-origin
  * isolation and must stay off on iOS to avoid shared-memory OOM crashes.
  */
 

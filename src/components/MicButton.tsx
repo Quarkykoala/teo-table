@@ -1,13 +1,12 @@
 /**
- * "Speak" button under a text box: transcribes on-device (using the browser's
- * local recogniser on eligible desktops, or live-segmented Moonshine WASM
- * otherwise) and hands back the raw transcript plus how long the person talked.
+ * "Speak" button under a text box: transcribes on-device with TinyASR and hands
+ * back the raw text while the person talks, plus how long they have talked.
  * Nothing is uploaded.
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Loader2, Mic, Square } from 'lucide-react';
-import { createCaptureContext, startCapture, type LiveCapture } from '../dictation/capture';
+import { startCapture, type LiveCapture } from '../dictation/capture';
 import {
   createTranscriptionSession,
   DictationError,
@@ -21,27 +20,23 @@ import {
   preloadModel,
   recordDebugError,
   resetDictationCrashes,
-  setDebugAudioSeconds,
   setDebugSampleRate,
   subscribeDebugInfo,
   subscribeModelStatus,
   type TranscriptionSession,
 } from '../dictation/dictation';
-import {
-  canAttemptLocalSpeechSync,
-  isLocalSpeechAvailable,
-  startLocalSpeech,
-  type LocalSpeechSession,
-} from '../dictation/localSpeech';
-import { AudioSegmenter } from '../dictation/segmenter';
 
 interface MicButtonProps {
   disabled?: boolean;
-  onTranscript: (text: string, spokenMs: number) => void;
+  /** The microphone is on: text will follow. */
+  onStart: () => void;
+  /** All text heard since `onStart`; replaces the previous call's text. */
+  onText: (text: string, spokenMs: number) => void;
+  /** Dictation is over, whether or not any text arrived. */
+  onEnd: () => void;
 }
 
 type Phase = 'idle' | 'recording' | 'transcribing';
-type Engine = 'model' | 'browser';
 
 function formatElapsed(ms: number): string {
   const seconds = Math.floor(ms / 1000);
@@ -69,25 +64,22 @@ function isVoiceDebugEnabled(): boolean {
   return new URLSearchParams(window.location.search).has('voicedebug');
 }
 
-export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
+export function MicButton({ disabled = false, onStart, onText, onEnd }: MicButtonProps) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [engine, setEngine] = useState<Engine | null>(null);
   const model = useSyncExternalStore(subscribeModelStatus, getModelStatus, getModelStatus);
   const debug = useSyncExternalStore(subscribeDebugInfo, getDebugInfo, getDebugInfo);
 
   const captureRef = useRef<LiveCapture | null>(null);
-  const segmenterRef = useRef<AudioSegmenter | null>(null);
   const sessionRef = useRef<TranscriptionSession | null>(null);
-  const localSessionRef = useRef<LocalSpeechSession | null>(null);
   const startedAtRef = useRef(0);
   const timerRef = useRef<number | null>(null);
   const startingRef = useRef(false);
   const stoppingRef = useRef(false);
   const unmountedRef = useRef(false);
-  const onTranscriptRef = useRef(onTranscript);
-  onTranscriptRef.current = onTranscript;
+  const handlersRef = useRef({ onStart, onText, onEnd });
+  handlersRef.current = { onStart, onText, onEnd };
 
   const clearTimer = (): void => {
     if (timerRef.current !== null) {
@@ -102,14 +94,10 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
     return () => {
       unmountedRef.current = true;
       clearTimer();
-      localSessionRef.current?.cancel();
-      localSessionRef.current = null;
       if (captureRef.current) {
         void captureRef.current.stop();
         captureRef.current = null;
       }
-      segmenterRef.current?.reset();
-      segmenterRef.current = null;
       sessionRef.current?.cancel();
       sessionRef.current = null;
     };
@@ -123,6 +111,7 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
     startedAtRef.current = Date.now();
     setElapsed(0);
     setPhase('recording');
+    handlersRef.current.onStart();
     timerRef.current = window.setInterval(() => {
       const ms = Date.now() - startedAtRef.current;
       setElapsed(ms);
@@ -132,61 +121,25 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
     }, 250);
   };
 
+  const spokenSoFar = (): number => Math.min(MAX_RECORDING_MS, Date.now() - startedAtRef.current);
+
   const stop = async (): Promise<void> => {
-    if (stoppingRef.current) return;
-    const local = localSessionRef.current;
     const capture = captureRef.current;
-    const segmenter = segmenterRef.current;
     const session = sessionRef.current;
-    if (!local && !capture) return;
+    if (stoppingRef.current || !capture || !session) return;
 
     stoppingRef.current = true;
-    localSessionRef.current = null;
     captureRef.current = null;
-    segmenterRef.current = null;
-    sessionRef.current = null;
     clearTimer();
-
-    const spokenMs = Math.min(MAX_RECORDING_MS, Date.now() - startedAtRef.current);
+    const spokenMs = spokenSoFar();
     setPhase('transcribing');
 
-    if (local) {
-      try {
-        const text = await local.stop();
-        if (unmountedRef.current) return;
-        setDebugAudioSeconds(spokenMs / 1000);
-        if (text) {
-          onTranscriptRef.current(text, spokenMs);
-        } else {
-          setError('Didn’t catch anything. Try again a little closer to the mic.');
-        }
-      } catch (err) {
-        if (unmountedRef.current) return;
-        recordDebugError(err);
-        setError(dictationErrorMessage(err, getCrashCount()));
-      } finally {
-        stoppingRef.current = false;
-        if (!unmountedRef.current) {
-          setPhase('idle');
-        }
-      }
-      return;
-    }
-
     try {
-      if (capture) {
-        await capture.stop();
-      }
-      if (segmenter && session) {
-        const finalSegment = segmenter.flush();
-        if (finalSegment) {
-          session.enqueue(finalSegment);
-        }
-      }
-      const text = session ? await session.finish() : '';
+      await capture.stop();
+      const text = await session.finish();
       if (unmountedRef.current) return;
       if (text) {
-        onTranscriptRef.current(text, spokenMs);
+        handlersRef.current.onText(text, spokenMs);
       } else {
         setError('Didn’t catch anything. Try again a little closer to the mic.');
       }
@@ -195,9 +148,11 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
       recordDebugError(err);
       setError(dictationErrorMessage(err, getCrashCount()));
     } finally {
+      sessionRef.current = null;
       stoppingRef.current = false;
       if (!unmountedRef.current) {
         setPhase('idle');
+        handlersRef.current.onEnd();
       }
     }
   };
@@ -207,68 +162,28 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
     startingRef.current = true;
     setError(null);
 
-    // The local-recogniser check below awaits, so create the audio context first while we are
-    // still inside the click (Safari only starts audio from a user gesture).
-    let audioContext = canAttemptLocalSpeechSync() ? createCaptureContext() : null;
-    const releaseAudioContext = (): void => {
-      void audioContext?.close().catch(() => {});
-      audioContext = null;
-    };
-
     try {
-      if (canAttemptLocalSpeechSync() && (await isLocalSpeechAvailable())) {
-        releaseAudioContext();
-        if (unmountedRef.current) return;
-        setEngine('browser');
-        try {
-          const local = startLocalSpeech((speechErr) => {
-            clearTimer();
-            localSessionRef.current = null;
-            recordDebugError(speechErr);
-            if (!unmountedRef.current) {
-              setError(dictationErrorMessage(speechErr, getCrashCount()));
-              setPhase('idle');
-            }
-          });
-          localSessionRef.current = local;
-          startElapsedTimer();
-        } catch (err) {
-          recordDebugError(err);
-          if (!unmountedRef.current) {
-            setError(dictationErrorMessage(err, getCrashCount()));
-          }
-        }
-        return;
-      }
-
-      if (unmountedRef.current) {
-        releaseAudioContext();
-        return;
-      }
-      setEngine('model');
-
       let session: TranscriptionSession;
       try {
-        session = createTranscriptionSession();
+        session = createTranscriptionSession({
+          onPartial: (text) => {
+            // After stop, only the final text counts.
+            if (captureRef.current) handlersRef.current.onText(text, spokenSoFar());
+          },
+          onError: () => void stop(), // finish() then reports what went wrong
+        });
       } catch (err) {
-        releaseAudioContext();
         recordDebugError(err);
         setError(dictationErrorMessage(err, getCrashCount()));
         return;
       }
 
       preloadModel(); // download the model while the person talks
-      const segmenter = new AudioSegmenter();
 
       let capture: LiveCapture;
       try {
-        const ownedContext = audioContext ?? undefined;
-        audioContext = null; // startCapture owns (and on failure closes) it from here
-        capture = await startCapture((samples16k) => {
-          for (const segment of segmenter.push(samples16k)) {
-            session.enqueue(segment);
-          }
-        }, ownedContext);
+        // No await before this: Safari only starts audio from inside the click.
+        capture = await startCapture((samples16k) => session.push(samples16k));
       } catch (err) {
         session.cancel();
         if (unmountedRef.current) return;
@@ -289,7 +204,6 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
 
       setDebugSampleRate(capture.sampleRate);
       captureRef.current = capture;
-      segmenterRef.current = segmenter;
       sessionRef.current = session;
       startElapsedTimer();
     } finally {
@@ -303,22 +217,20 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
     void start();
   };
 
-  const downloading = engine !== 'browser' && model.state === 'downloading';
+  const downloading = model.state === 'downloading';
   let label: string;
   if (phase === 'recording') {
     label = `Done · ${formatElapsed(elapsed)}`;
   } else if (phase === 'transcribing') {
-    label = downloading ? `Getting voice model… ${model.percent}%` : 'Transcribing…';
+    label = downloading ? `Getting voice model… ${model.percent}%` : 'Finishing…';
   } else {
     label = 'Speak';
   }
 
   let debugLine: string | null = null;
   if (isVoiceDebugEnabled()) {
-    const activeEngine: Engine = engine ?? (canAttemptLocalSpeechSync() ? 'browser' : 'model');
     debugLine = [
-      `engine=${activeEngine}`,
-      `model=${debug.modelId ?? 'none'}`,
+      `model=${debug.disabled ? 'off' : 'tinyasr'}`,
       `threads=${debug.threads}`,
       `isolated=${debug.isolated}`,
       `rate=${debug.sampleRate ?? '-'}`,
@@ -337,7 +249,7 @@ export function MicButton({ disabled = false, onTranscript }: MicButtonProps) {
         onClick={() => (phase === 'recording' ? void stop() : void start())}
         disabled={disabled || phase === 'transcribing'}
         aria-pressed={phase === 'recording'}
-        aria-label={phase === 'recording' ? 'Stop recording and transcribe' : 'Speak instead of typing'}
+        aria-label={phase === 'recording' ? 'Stop dictating' : 'Speak instead of typing'}
       >
         {phase === 'recording' ? (
           <Square className="mic-icon" aria-hidden="true" />

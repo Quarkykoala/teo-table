@@ -1,6 +1,6 @@
 /**
  * Live microphone PCM capture via Web Audio AudioWorklet, resampled on the main
- * thread to 16 kHz mono for Moonshine.
+ * thread to 16 kHz mono for TinyASR.
  */
 
 // Must work in `vite build` (standalone asset or inlined data URL under CSP).

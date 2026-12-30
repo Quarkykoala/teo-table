@@ -186,10 +186,10 @@ const WAITLIST_CONFIRMATION_MESSAGE =
   'You’re on the waitlist. We’ll email you a single-use invite link when a seat opens.';
 
 /**
- * The ONNX Runtime is served from our own origin and Transformers.js fetches the voice model
- * from Hugging Face, running WebAssembly in a worker. The policy allows Hugging Face fetches,
- * wasm compilation, and blob scripts and workers (the ONNX runtime loads its glue code from a
- * blob URL inside the worker). Still no inline script.
+ * The voice engine (WebAssembly) is served from our own origin and runs in a worker, which
+ * fetches the voice model from Hugging Face. The policy allows Hugging Face fetches, wasm
+ * compilation, and blob scripts (small audio worklets may be wrapped in a blob URL). Still no
+ * inline script.
  */
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -398,7 +398,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('etag', false);
-  // Gzip everything compressible, including the 27 MB speech engine (about 7 MB gzipped).
+  // Gzip everything compressible, including the speech engine.
   app.use(compression());
   if (production) {
     // TRUST_PROXY=0 when the server faces the internet directly; otherwise trust one hop.
@@ -407,7 +407,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   }
 
   app.use((_req: Request, res: Response, next: NextFunction) => {
-    // ONNX threads need cross-origin isolation; `credentialless` keeps Google Fonts and
+    // Voice engine threads need cross-origin isolation; `credentialless` keeps Google Fonts and
     // Hugging Face working, and Safari ignores it so iOS stays single-threaded on purpose.
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');

@@ -1,14 +1,14 @@
 /**
  * Page side of dictation: one shared worker for the whole page, a tiny store for
- * model-download status and debug metrics, and a sequential transcription queue
- * for live audio segments.
+ * model-download status and debug metrics, and live sessions that stream audio to
+ * the worker and text back.
  */
 
 import { crashLedger } from './crashLedger';
 import { DictationError, dictationErrorMessage, type DictationErrorKind } from './errors';
 import {
-  chunkTimeoutMs,
   DICTATION_SAMPLE_RATE,
+  finishTimeoutMs,
   LOAD_STALL_TIMEOUT_MS,
   MODEL_APPROX_MB,
   type WorkerRequest,
@@ -18,19 +18,6 @@ import { detectThreads } from './threads';
 
 export { DictationError, dictationErrorMessage, MODEL_APPROX_MB, type DictationErrorKind };
 
-/** True when a chunk is (near) silent, so we avoid running inference on silence. */
-export function isSilent(audio: Float32Array): boolean {
-  let peak = 0;
-  let sumSquares = 0;
-  for (let i = 0; i < audio.length; i += 1) {
-    const value = Math.abs(audio[i]);
-    if (value > peak) peak = value;
-    sumSquares += value * value;
-  }
-  const rms = audio.length > 0 ? Math.sqrt(sumSquares / audio.length) : 0;
-  return rms < 0.003 && peak < 0.02;
-}
-
 export type ModelStatus =
   | { state: 'idle' }
   | { state: 'downloading'; percent: number; approxMb: number }
@@ -38,7 +25,7 @@ export type ModelStatus =
   | { state: 'error'; message: string };
 
 export interface DictationDebugInfo {
-  modelId: string | null;
+  disabled: boolean;
   threads: number;
   isolated: boolean;
   sampleRate: number | null;
@@ -48,18 +35,15 @@ export interface DictationDebugInfo {
   lastErrorKind: string | null;
 }
 
-/** Longest single recording; Moonshine is trained on short utterances, so we chunk. */
+/** Longest single recording. */
 export const MAX_RECORDING_MS = 120_000;
 
-interface ChunkResult {
-  text: string;
-  processMs: number;
-}
-
-interface PendingRequest {
-  resolve: (result: ChunkResult) => void;
-  reject: (error: Error) => void;
-  timeoutMs: number;
+interface SessionEntry {
+  onPartial: (text: string) => void;
+  resolve: (text: string) => void;
+  fail: (error: Error) => void;
+  sampleCount: number;
+  finishing: boolean;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -67,12 +51,12 @@ let worker: Worker | null = null;
 let modelStatus: ModelStatus = { state: 'idle' };
 let loadStallTimer: ReturnType<typeof setTimeout> | null = null;
 let nextId = 1;
-const pending = new Map<number, PendingRequest>();
+const sessions = new Map<number, SessionEntry>();
 const listeners = new Set<() => void>();
 const debugListeners = new Set<() => void>();
 
 let debugInfo: DictationDebugInfo = {
-  modelId: crashLedger.modelChoice()?.modelId ?? null,
+  disabled: crashLedger.disabled(),
   threads: detectThreads(),
   isolated: typeof globalThis.crossOriginIsolated === 'boolean' && globalThis.crossOriginIsolated,
   sampleRate: null,
@@ -114,10 +98,6 @@ export function setDebugSampleRate(sampleRate: number): void {
   updateDebug({ sampleRate });
 }
 
-export function setDebugAudioSeconds(audioSeconds: number): void {
-  updateDebug({ lastProcessSeconds: null, lastAudioSeconds: audioSeconds });
-}
-
 export function recordDebugError(error: unknown): void {
   const kind = error instanceof DictationError ? error.kind : 'unknown';
   updateDebug({ lastErrorKind: kind });
@@ -130,7 +110,7 @@ export function getCrashCount(): number {
 export function resetDictationCrashes(): void {
   crashLedger.resetCrashes();
   updateDebug({
-    modelId: crashLedger.modelChoice()?.modelId ?? null,
+    disabled: crashLedger.disabled(),
     lastErrorKind: null,
   });
   if (modelStatus.state === 'error') {
@@ -145,19 +125,17 @@ function clearLoadStallTimer(): void {
   }
 }
 
-function clearPendingTimer(entry: PendingRequest): void {
-  if (entry.timer !== null) {
-    clearTimeout(entry.timer);
-    entry.timer = null;
-  }
+function endSession(id: number): SessionEntry | undefined {
+  const entry = sessions.get(id);
+  if (entry && entry.timer !== null) clearTimeout(entry.timer);
+  sessions.delete(id);
+  return entry;
 }
 
-function rejectAllPending(error: Error): void {
-  for (const entry of pending.values()) {
-    clearPendingTimer(entry);
-    entry.reject(error);
+function failAllSessions(error: Error): void {
+  for (const id of [...sessions.keys()]) {
+    endSession(id)?.fail(error);
   }
-  pending.clear();
 }
 
 function terminateWorker(): void {
@@ -168,7 +146,7 @@ function terminateWorker(): void {
 
 function failWorker(error: Error): void {
   clearLoadStallTimer();
-  rejectAllPending(error);
+  failAllSessions(error);
   terminateWorker();
   recordDebugError(error);
   setStatus({ state: 'error', message: error.message });
@@ -182,17 +160,13 @@ function startLoadStallTimer(): void {
   }, LOAD_STALL_TIMEOUT_MS);
 }
 
-function startChunkTimer(id: number, entry: PendingRequest): void {
-  clearPendingTimer(entry);
+/** Starts once the person has stopped talking and the model is loaded. */
+function startFinishTimer(entry: SessionEntry): void {
+  if (entry.timer !== null) return;
   entry.timer = setTimeout(() => {
-    const current = pending.get(id);
-    if (!current) return;
-    pending.delete(id);
-    const timeoutError = new DictationError('timeout', 'Transcription timed out.');
-    current.reject(timeoutError);
     // A stuck WASM call cannot be cancelled, so reset the worker for the next attempt.
-    failWorker(timeoutError);
-  }, entry.timeoutMs);
+    failWorker(new DictationError('timeout', 'Transcription timed out.'));
+  }, finishTimeoutMs(entry.sampleCount));
 }
 
 function getWorker(): Worker {
@@ -211,14 +185,10 @@ function getWorker(): Worker {
       case 'progress':
         if (modelStatus.state !== 'ready') {
           startLoadStallTimer();
-          const approxMb =
-            modelStatus.state === 'downloading'
-              ? modelStatus.approxMb
-              : (crashLedger.modelChoice()?.approxMb ?? MODEL_APPROX_MB);
           setStatus({
             state: 'downloading',
             percent: message.total > 0 ? Math.min(99, Math.round((message.loaded / message.total) * 100)) : 0,
-            approxMb,
+            approxMb: MODEL_APPROX_MB,
           });
         }
         break;
@@ -226,18 +196,21 @@ function getWorker(): Worker {
         clearLoadStallTimer();
         updateDebug({ loadSeconds: message.loadMs / 1000 });
         setStatus({ state: 'ready' });
-        for (const [id, entry] of pending) {
-          if (entry.timer === null) {
-            startChunkTimer(id, entry);
-          }
+        for (const entry of sessions.values()) {
+          if (entry.finishing) startFinishTimer(entry);
         }
         break;
+      case 'partial':
+        sessions.get(message.id)?.onPartial(message.text);
+        break;
       case 'result': {
-        const entry = pending.get(message.id);
+        const entry = endSession(message.id);
         if (entry) {
-          clearPendingTimer(entry);
-          pending.delete(message.id);
-          entry.resolve({ text: message.text, processMs: message.processMs });
+          updateDebug({
+            lastProcessSeconds: message.processMs / 1000,
+            lastAudioSeconds: entry.sampleCount / DICTATION_SAMPLE_RATE,
+          });
+          entry.resolve(message.text);
         }
         break;
       }
@@ -250,7 +223,7 @@ function getWorker(): Worker {
           clearLoadStallTimer();
           const loadError = new DictationError('download', message.message);
           recordDebugError(loadError);
-          rejectAllPending(loadError);
+          failAllSessions(loadError);
           setStatus({ state: 'error', message: message.message });
           break;
         }
@@ -258,12 +231,7 @@ function getWorker(): Worker {
           const transcribeError = new DictationError('crash', message.message);
           recordDebugError(transcribeError);
           if (message.id !== undefined) {
-            const entry = pending.get(message.id);
-            if (entry) {
-              clearPendingTimer(entry);
-              pending.delete(message.id);
-              entry.reject(transcribeError);
-            }
+            endSession(message.id)?.fail(transcribeError);
           } else {
             setStatus({ state: 'error', message: message.message });
           }
@@ -291,19 +259,19 @@ function send(request: WorkerRequest, transfer: Transferable[] = []): void {
 
 /** Starts downloading the model (no-op once started). Safe to call on every mic press. */
 export function preloadModel(): void {
-  const choice = crashLedger.modelChoice();
   const threads = detectThreads();
+  const disabled = crashLedger.disabled();
   updateDebug({
-    modelId: choice?.modelId ?? null,
+    disabled,
     threads,
     isolated: typeof globalThis.crossOriginIsolated === 'boolean' && globalThis.crossOriginIsolated,
   });
-  if (!choice) return;
+  if (disabled) return;
   if (modelStatus.state === 'idle' || modelStatus.state === 'error') {
-    setStatus({ state: 'downloading', percent: 0, approxMb: choice.approxMb });
+    setStatus({ state: 'downloading', percent: 0, approxMb: MODEL_APPROX_MB });
     startLoadStallTimer();
     try {
-      send({ type: 'load', modelId: choice.modelId, threads });
+      send({ type: 'load', threads });
     } catch (error) {
       clearLoadStallTimer();
       const err = error instanceof Error ? error : new Error(String(error));
@@ -313,114 +281,88 @@ export function preloadModel(): void {
   }
 }
 
-function transcribeChunk(audio: Float32Array, modelId: string, threads: number): Promise<ChunkResult> {
-  const id = nextId++;
-  const timeoutMs = chunkTimeoutMs(audio.length);
-  return new Promise((resolve, reject) => {
-    const entry: PendingRequest = { resolve, reject, timeoutMs, timer: null };
-    pending.set(id, entry);
-    // Wait until the model finishes downloading before counting transcription runtime.
-    if (modelStatus.state !== 'downloading') {
-      startChunkTimer(id, entry);
-    }
-    try {
-      send({ type: 'transcribe', id, audio, modelId, threads }, [audio.buffer]);
-    } catch (error) {
-      clearPendingTimer(entry);
-      pending.delete(id);
-      reject(error instanceof Error ? error : new Error(String(error)));
-    }
-  });
-}
-
 export interface TranscriptionSession {
-  enqueue: (audio: Float32Array) => void;
+  push: (samples: Float32Array) => void;
   finish: () => Promise<string>;
   cancel: () => void;
 }
 
+export interface TranscriptionHandlers {
+  /** Everything heard so far; later words may still change. */
+  onPartial: (text: string) => void;
+  /** The session failed while the person was still talking. */
+  onError: () => void;
+}
+
 /**
- * Sequential transcription queue for one live dictation session:
- * segments run one at a time in order, silent segments are skipped,
- * and the crash-ledger busy marker spans from the first segment until finish/error/cancel.
+ * One live dictation session: audio is streamed to the worker as it is captured and text comes
+ * back while the person talks. The crash-ledger busy marker spans from the first audio until
+ * finish, error or cancel.
  */
-export function createTranscriptionSession(): TranscriptionSession {
-  const choice = crashLedger.modelChoice();
-  if (!choice) {
+export function createTranscriptionSession({ onPartial, onError }: TranscriptionHandlers): TranscriptionSession {
+  if (crashLedger.disabled()) {
     throw new DictationError('crash', 'Voice typing is disabled after repeated crashes.');
   }
-  const threads = detectThreads();
+  const id = nextId++;
+  let ended = false;
+  let failure: Error | null = null;
+  let settle: { resolve: (text: string) => void; reject: (error: Error) => void } | null = null;
 
-  let cancelled = false;
-  let busyMarked = false;
-  let ranModel = false;
-  let firstError: Error | null = null;
-  const parts: string[] = [];
-  let queue: Promise<void> = Promise.resolve();
-  let runProcessMs = 0;
-  let runAudioMs = 0;
-
-  const clearBusy = (): void => {
-    if (busyMarked) {
-      crashLedger.clearBusy();
-      busyMarked = false;
-    }
+  const end = (): void => {
+    ended = true;
+    crashLedger.clearBusy();
   };
 
+  const entry: SessionEntry = {
+    onPartial,
+    resolve: (text) => {
+      end();
+      crashLedger.recordSuccess();
+      settle?.resolve(text.trim());
+    },
+    fail: (error) => {
+      end();
+      failure = error;
+      if (settle) settle.reject(error);
+      else onError();
+    },
+    sampleCount: 0,
+    finishing: false,
+    timer: null,
+  };
+
+  const started = (): boolean => sessions.has(id);
+
   return {
-    enqueue(audio: Float32Array): void {
-      if (cancelled || firstError) return;
-      if (audio.length < DICTATION_SAMPLE_RATE / 4) return;
-      if (isSilent(audio)) return;
-
-      const audioMs = Math.round((audio.length * 1000) / DICTATION_SAMPLE_RATE);
-      queue = queue
-        .then(async () => {
-          if (cancelled || firstError) return;
-          if (!busyMarked) {
-            busyMarked = true;
-            crashLedger.markBusy();
-          }
-          ranModel = true;
-          const result = await transcribeChunk(audio, choice.modelId, threads);
-          if (cancelled) return;
-          runProcessMs += result.processMs;
-          runAudioMs += audioMs;
-          updateDebug({
-            lastProcessSeconds: runProcessMs / 1000,
-            lastAudioSeconds: runAudioMs / 1000,
-          });
-          if (result.text) {
-            parts.push(result.text);
-          }
-        })
-        .catch((error: unknown) => {
-          if (!cancelled && !firstError) {
-            firstError = error instanceof Error ? error : new Error(String(error));
-          }
-          clearBusy();
-        });
+    push(samples) {
+      if (ended || entry.finishing || samples.length === 0) return;
+      if (!started()) {
+        sessions.set(id, entry);
+        crashLedger.markBusy();
+        send({ type: 'start', id, threads: detectThreads() });
+      }
+      entry.sampleCount += samples.length;
+      send({ type: 'audio', id, samples }, [samples.buffer]);
     },
 
-    async finish(): Promise<string> {
-      await queue;
-      clearBusy();
-      if (cancelled) {
-        return '';
-      }
-      if (firstError) {
-        throw firstError;
-      }
-      if (ranModel) {
-        crashLedger.recordSuccess();
-      }
-      return parts.join(' ').replace(/\s+/g, ' ').trim();
+    finish() {
+      if (failure) return Promise.reject(failure);
+      if (ended || !started()) return Promise.resolve('');
+      return new Promise<string>((resolve, reject) => {
+        settle = { resolve, reject };
+        entry.finishing = true;
+        if (modelStatus.state !== 'downloading') startFinishTimer(entry);
+        send({ type: 'stop', id });
+      });
     },
 
-    cancel(): void {
-      cancelled = true;
-      parts.length = 0;
-      clearBusy();
+    cancel() {
+      if (ended) return;
+      const wasStarted = started();
+      endSession(id);
+      end();
+      settle?.resolve('');
+      if (wasStarted && worker) send({ type: 'cancel', id });
     },
   };
 }
