@@ -3386,6 +3386,8 @@
 .star:focus-visible.is-quiet text { opacity: 1; }
 
 .living-map { text-align: center; }
+.map-reading-choice { align-items: flex-start; margin: 1rem 0; line-height: 1.5; }
+.map-reading-choice input { flex: none; margin-top: 0.2rem; }
 .living-map-foot { display: flex; align-items: center; justify-content: center; gap: 0.75rem; margin-top: 0.5rem; }
 .living-map-foot .star-key { margin: 0; }
 .living-map-hold {

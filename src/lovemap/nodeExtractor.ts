@@ -138,16 +138,18 @@ const overlaps = (a: Span, b: Span): boolean => a.from <= b.to && b.from <= a.to
 const LEAD_IN = words('and but so because or then also plus um uh erm okay ok well yeah like honestly actually basically maybe');
 const TAIL = words('right now too also though really um uh and but so because or then');
 
-/** The complete statement around a match: up to punctuation, or to where "and I", "but" or "because" starts a new one. */
+/** Whether a new statement begins at this word: after punctuation, or at "and I", "but" or "because". */
+const startsNew = (tokens: Token[], i: number): boolean =>
+  tokens[i].cut ||
+  /^(but|because)$/.test(tokens[i].text) ||
+  (/^(and|so|then)$/.test(tokens[i].text) && i + 1 < tokens.length && (SUBJECTS.has(tokens[i + 1].text) || /^i'/.test(tokens[i + 1].text)));
+
+/** The complete statement around a match. */
 function wholeThought(tokens: Token[], match: Span): Span | null {
-  const startsNew = (i: number): boolean =>
-    tokens[i].cut ||
-    /^(but|because)$/.test(tokens[i].text) ||
-    (/^(and|so|then)$/.test(tokens[i].text) && i + 1 < tokens.length && (SUBJECTS.has(tokens[i + 1].text) || /^i'/.test(tokens[i + 1].text)));
   let from = match.from;
   let to = match.to;
-  while (from > 0 && !startsNew(from)) from -= 1;
-  while (to + 1 < tokens.length && !startsNew(to + 1)) to += 1;
+  while (from > 0 && !startsNew(tokens, from)) from -= 1;
+  while (to + 1 < tokens.length && !startsNew(tokens, to + 1)) to += 1;
   while (from < match.from && LEAD_IN.has(tokens[from].text)) from += 1;
   while (to > match.to && TAIL.has(tokens[to].text)) to -= 1;
   const length = to - from + 1;
@@ -196,12 +198,58 @@ function chooseQuote(text: string, tokens: Token[], match: Span, quoted: Span[],
       }
     }
   }
-  if (!best) return null;
-  const quote = text.slice(tokens[best.from].start, tokens[best.to].end);
+  const quote = best && toQuote(text, tokens, best);
+  return best && quote ? { quote, span: best } : null;
+}
+
+/** The words of a span as they may appear on a map, or null when they must not. */
+function toQuote(text: string, tokens: Token[], span: Span): string | null {
+  const quote = text.slice(tokens[span.from].start, tokens[span.to].end);
   const digitWords = quote.match(/\b(zero|one|two|three|four|five|six|seven|eight|nine|double)\b/gi) ?? [];
   if (digitWords.length > 2 || !checkSafety(quote).ok) return null;
   // Speech models sometimes leave "I" in lower case. That is spelling, not wording.
-  return { quote: quote.replace(/\bi(?=$|\s|')/g, 'I').replace(/'/g, '\u2019'), span: best };
+  return quote.replace(/\bi(?=$|\s|')/g, 'I').replace(/'/g, '\u2019');
+}
+
+export interface Candidate extends Span {
+  quote: string;
+  said: string;
+}
+const MAX_CANDIDATES = 400;
+
+/** Every run of someone's own words that could stand on a map. The map reader can only choose among these. */
+export function candidateQuotes(input: string): Candidate[] {
+  const text = clean(input);
+  const tokens = tokenize(text);
+  const spans: (Span & { edges: number })[] = [];
+  tokens.forEach((first, from) => {
+    if (JOINERS.has(first.text) || BAD_START.has(first.text)) return;
+    for (let to = from; to < Math.min(tokens.length, from + MAX_WHOLE); to += 1) {
+      if (to > from && tokens[to].cut) break;
+      const run = tokens.slice(from, to + 1).map((token) => token.text);
+      if (hangs(run) || (to === from && (isBreaker(first.text) || first.text.length < 4))) continue;
+      const opens = startsNew(tokens, from) || (from > 0 && (LEAD_IN.has(tokens[from - 1].text) || startsNew(tokens, from - 1)));
+      const closes = to + 1 === tokens.length || startsNew(tokens, to + 1);
+      spans.push({ from, to, edges: Number(opens) + Number(closes) });
+    }
+  });
+  // A long post has thousands of runs, so the ones that begin or end where a statement does go first.
+  return spans
+    .sort((a, b) => b.edges - a.edges)
+    .slice(0, MAX_CANDIDATES)
+    .flatMap(({ from, to }) => {
+      const quote = toQuote(text, tokens, { from, to });
+      return quote ? [{ from, to, quote, said: snippet(text, tokens[from].start, tokens[to].end) }] : [];
+    });
+}
+
+/** What a chosen quote is matched on: the most specific thing the word list finds in it, else the quote itself. */
+export function conceptFor(quote: string, category: Category): Pick<LoveNode, 'id' | 'label' | 'category' | 'theme'> {
+  const found = extractNodes([{ text: quote, defaultCategory: category }], { min: 1, max: MAX_NODES });
+  const known = found.find((node) => node.theme && !BROAD.has(node.label)) ?? found.find((node) => node.theme) ?? found[0];
+  if (known) return { id: known.id, label: known.label, category: known.category, theme: known.theme };
+  const label = quote.toLowerCase().replace(/\u2019/g, "'");
+  return { id: slug(label) || label, label, category };
 }
 
 const ROOT = 7;

@@ -142,7 +142,7 @@ test('a map holds only the member’s own words, and keeps the hidden concept of
     assert.ok(saved.nodes.length >= 3);
     for (const node of saved.nodes) {
       assert.ok(spoken.includes(node.quote.toLowerCase()), node.quote);
-      assert.deepEqual(Object.keys(node).sort(), ['addedAt', 'category', 'id', 'mentions', 'others', 'quote', 'rarity', 'said']);
+      assert.deepEqual(Object.keys(node).sort(), ['addedAt', 'category', 'fromWall', 'id', 'mentions', 'others', 'quote', 'rarity', 'said']);
     }
     assert.equal((await a.call('DELETE', `/api/love-map/nodes/${saved.nodes[0].id}`)).body.map.nodes.length, saved.nodes.length - 1);
     const b = await ctx.member('Ben');

@@ -153,6 +153,7 @@ export function LivingMap({ stars, links, title, selected = null, onSelect, chil
 
   const draw = (now: number, t: number | null): void => {
     const { threads: lines, focus: centre, memory: spread, speaking: shown } = latest.current;
+    const often = new Map(latest.current.stars.map((star) => [star.id, Math.min(3, (star.mentions ?? 1) - 1)]));
     for (const [id, body] of bodies.current) {
       const el = starEls.current.get(id);
       if (!el) continue;
@@ -161,7 +162,7 @@ export function LivingMap({ stars, links, title, selected = null, onSelect, chil
       const newborn = t === null ? 0 : Math.max(0, 1 - (now - body.bornAt) / NEWBORN_MS);
       const glow = el.querySelector('.star-glow');
       glow?.setAttribute('r', (13 + 5 * breath + 16 * newborn + (id === centre ? 6 : 0)).toFixed(1));
-      glow?.setAttribute('opacity', Math.min(1, 0.2 + 0.3 * breath + newborn + (id === centre ? 0.3 : 0)).toFixed(2));
+      glow?.setAttribute('opacity', Math.min(1, 0.2 + 0.3 * breath + newborn + 0.12 * (often.get(id) ?? 0) + (id === centre ? 0.3 : 0)).toFixed(2));
     }
     // One light, passed along the line from each thing to the next.
     const turn = t === null ? -1 : (t * 0.4) % Math.max(1, lines.length);

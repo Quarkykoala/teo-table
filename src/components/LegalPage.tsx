@@ -43,7 +43,8 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
     <>
       <p>
         The short version: we store what you write and what we need to sign you in and keep people safe. There are no
-        adverts, no analytics and no AI reading your words, and we don’t sell your data.
+        adverts and no analytics, and we don’t sell your data. AI reads your words only if you turn that on for your
+        Identity Map.
       </p>
 
       <h2>Who we are</h2>
@@ -84,6 +85,13 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
           personal things about you, so leave out anything you wouldn’t want a stranger to read.
         </li>
         <li>
+          <strong>If you turn on “Learn from what I write”:</strong> we send your map answers, the quotes on your map and
+          the answers you post on the wall under your name to Google’s Gemini. It scores which of your own words say the
+          most about you, what connects, and which question to ask you next. It doesn’t write anything. We never add your
+          name, and never send table answers, room messages or anonymous posts. It is off until you turn it on, and you can turn it off
+          at any time. Deleting a wall answer also takes what came from it off your map.
+        </li>
+        <li>
           <strong>Safety:</strong> reports you make or receive, and people you ask not to be paired with. We don’t tell
           someone who reported or blocked them.
         </li>
@@ -101,8 +109,8 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
 
       <h2>The Identity Map and the nightly drop</h2>
       <p>
-        If you save a seat, a program pairs you with whoever shares the rarest things on your map. It is a word list and
-        arithmetic, not AI. That person sees your country, up to three quotes you have in common and one thing only you
+        If you save a seat, a program pairs you with whoever shares the rarest things on your map. The pairing is a word
+        list and arithmetic, not AI. That person sees your country, up to three quotes you have in common and one thing only you
         said. They don’t see your name or the rest of your map. You don’t have to talk to them, and you can take things
         off your map or delete it at any time.
       </p>
@@ -135,6 +143,7 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
       <ul>
         <li>Railway hosts the site and its database, in Singapore.</li>
         <li>Resend delivers our waitlist invites, so it receives the address we are writing to and the email itself.</li>
+        <li>Google reads what is described above, only for members who turned on “Learn from what I write”.</li>
         <li>We may hand over data when the law requires it, or to protect someone from serious harm.</li>
       </ul>
 

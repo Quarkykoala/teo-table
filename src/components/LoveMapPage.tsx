@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyRound } from 'lucide-react';
-import { deleteLoveMap, errorMessage, getLoveMap, removeLoveNode, saveLoveMap, setMapLink } from '../api';
+import { deleteLoveMap, errorMessage, getLoveMap, removeLoveNode, saveLoveMap, setMapLink, setMapReading } from '../api';
 import { SKY_MAX } from '../lovemap/layout';
 import { MIN_MAP_NODES } from '../lovemap/questions';
 import type { GrowResult, LoveMapView, WallUser } from '../types';
@@ -76,6 +76,30 @@ function ShareLink({ token, act, busy }: { token: string | null; act: Act; busy:
   );
 }
 
+const READING_TEXT =
+  'Google’s Gemini reads your map answers and what you answer on the wall under your name, to find what matters to you and connect it. It only picks from your own words. It never sees chats, table answers or anonymous posts.';
+
+function Reading({ on, act, busy }: { on: boolean; act: Act; busy: boolean }) {
+  return (
+    <section className="box" aria-labelledby="map-reading-heading">
+      <h2 className="box-head" id="map-reading-heading">
+        Learn from what I write
+      </h2>
+      <div className="box-body">
+        <p className="help-text">{READING_TEXT}</p>
+        <div className="form-row">
+          <span className="meta" role="status">
+            {on ? 'On' : 'Off'}
+          </span>
+          <button type="button" className="button-secondary" onClick={() => void act(() => setMapReading(!on))} disabled={busy}>
+            {on ? 'Turn off' : 'Turn on'}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 const addedOn = (at: number): string => {
   const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000 + 0.5);
   if (days <= 0) return 'Added today';
@@ -130,7 +154,7 @@ function MyMap({ map, act, busy, error, note, onRemake }: MyMapProps) {
           <>
             <p className="map-detail-said">{node.said ?? node.quote}</p>
             <p className="meta">
-              {[node.addedAt === null ? null : addedOn(node.addedAt), node.mentions > 1 ? `Come up ${node.mentions} times` : null]
+              {[node.addedAt === null ? null : addedOn(node.addedAt), node.fromWall ? 'From your answer on the wall' : null, node.mentions > 1 ? `Come up ${node.mentions} times` : null]
                 .filter(Boolean)
                 .join('. ')}
             </p>
@@ -201,6 +225,8 @@ export default function LoveMapPage(props: LoveMapPageProps) {
   const [map, setMap] = useState<LoveMapView | null | undefined>(undefined);
   const [making, setMaking] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [canRead, setCanRead] = useState(false);
+  const [wantsReading, setWantsReading] = useState(false);
   const mapRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -212,13 +238,22 @@ export default function LoveMapPage(props: LoveMapPageProps) {
     let cancelled = false;
     setError(null);
     getLoveMap().then(
-      (reply) => !cancelled && setMap(reply.map),
+      (reply) => {
+        if (cancelled) return;
+        setMap(reply.map);
+        setCanRead(reply.canRead);
+      },
       (err: unknown) => !cancelled && setError(errorMessage(err)),
     );
     return () => {
       cancelled = true;
     };
   }, [signedIn, attempt]);
+
+  // The map goes on connecting for a few seconds after an answer, so look again.
+  const lookAgain = (saved: LoveMapView | null): void => {
+    if (saved?.reading) window.setTimeout(() => setAttempt((count) => count + 1), 4000);
+  };
 
   const act: Act = async (run) => {
     if (busyRef.current) return;
@@ -294,17 +329,34 @@ export default function LoveMapPage(props: LoveMapPageProps) {
         {me?.needsAgreement ? (
           <p className="help-text">Tick the two boxes above first.</p>
         ) : (
+          <>
+          {canRead && !map ? (
+            <label className="checkbox-label map-reading-choice" htmlFor="map-reading">
+              <input
+                id="map-reading"
+                type="checkbox"
+                checked={wantsReading}
+                onChange={(event) => setWantsReading(event.target.checked)}
+              />
+              <span>
+                <strong>Learn from what I write.</strong> {READING_TEXT} You can turn this off at any time.
+              </span>
+            </label>
+          ) : null}
           <MapQuestions
             submitLabel="Save my map"
             busyLabel="Saving…"
             onCancel={map ? () => setMaking(false) : undefined}
             onSubmit={async (answers) => {
-              setMap((await saveLoveMap(answers)).map);
+              const saved = (await saveLoveMap(answers, map ? undefined : canRead && wantsReading)).map;
+              setMap(saved);
+              lookAgain(saved);
               setMaking(false);
               setNote(null);
               window.scrollTo(0, 0);
             }}
           />
+          </>
         )}
       </div>
     );
@@ -324,10 +376,12 @@ export default function LoveMapPage(props: LoveMapPageProps) {
         onDue={() => setAttempt((count) => count + 1)}
         onGrown={(result) => {
           setMap(result.map);
+          lookAgain(result.map);
           setNote(growthNote(result));
           mapRef.current?.scrollIntoView({ block: 'start' });
         }}
       />
+      {canRead ? <Reading on={map.reading} act={act} busy={busy} /> : null}
       <ShareLink key={map.shareToken ?? 'off'} token={map.shareToken} act={act} busy={busy} />
     </div>
   );

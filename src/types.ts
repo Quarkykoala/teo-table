@@ -236,6 +236,8 @@ export interface LoveNodeView {
   addedAt: number | null;
   /** How many answers it has come up in. */
   mentions: number;
+  /** It came from an answer on the wall. */
+  fromWall: boolean;
 }
 
 export interface LoveMapView {
@@ -249,6 +251,8 @@ export interface LoveMapView {
     opensAt: number | null;
     full: boolean;
   };
+  /** The member lets the map learn from what they write for prompts. */
+  reading: boolean;
   shareToken: string | null;
 }
 

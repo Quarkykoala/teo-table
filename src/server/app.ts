@@ -74,18 +74,30 @@ import {
 import { askQuestion, getDrop, giveUpSeat, passTable, reportDropPartner, saveSeat } from './drop.ts';
 import { DEFAULT_DROP_SCHEDULE, type DropSchedule } from './dropSchedule.ts';
 import {
+  checkGrowth,
+  chooseNextQuestion,
+  connectMap,
   countNodes,
   findSharedMap,
   forgetLoveMap,
   getLoveMap,
   growLoveMap,
+  isReading,
+  knownThings,
+  learnFromWall,
   nodesFromAnswers,
   nodesOf,
   overlapWithShared,
+  readAnswers,
   removeLoveNode,
   saveLoveMap,
+  setReading,
   setShareLink,
+  TOO_LITTLE_ERROR,
 } from './loveMap.ts';
+import { createMapQueue, type MapReader } from './mapReader.ts';
+import { MAX_NODES } from '../lovemap/nodeExtractor.ts';
+import { GROW_NODES, MIN_MAP_NODES } from '../lovemap/questions.ts';
 import { createIpCountryLookup, type IpCountryLookup } from './ipCountry.ts';
 import { isUriError, sendInvalidUrlResponse, validateRawUrl } from './uriErrors.ts';
 import {
@@ -138,6 +150,8 @@ export interface RateLimitOptions {
 export interface CreateAppOptions {
   /** When the nightly drop happens (spec 009). */
   dropSchedule?: DropSchedule;
+  /** Reads prompt answers for members who asked for it (spec 009). None: the word list does everything. */
+  mapReader?: MapReader | null;
   db: DatabaseSync;
   now?: () => number;
   rateLimit?: RateLimitOptions;
@@ -325,6 +339,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     production = false,
     passkeys = simpleWebAuthnPasskeys,
     dropSchedule = DEFAULT_DROP_SCHEDULE,
+    mapReader = null,
   } = options;
   const operator = {
     name: (options.operator?.name ?? process.env.OPERATOR_NAME ?? '').trim() || null,
@@ -372,6 +387,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   );
 
   const ceremonies = new Map<string, PendingCeremony>();
+  const mapQueue = createMapQueue();
   const tableDrafts = createTableDraftStore();
 
   const startCeremony = (ceremony: PendingCeremony): string => {
@@ -426,6 +442,8 @@ export function createApp(options: CreateAppOptions): express.Express {
   };
 
   const app = express();
+  // Tests wait on this; nothing else does.
+  app.locals.mapIdle = mapQueue.idle;
   app.disable('x-powered-by');
   app.set('etag', false);
   // Gzip everything compressible, including the speech engine.
@@ -1458,6 +1476,9 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(404).json({ error: 'Prompt not found.' });
       return;
     }
+    if (mapReader && !parsed.value.anonymous) {
+      mapQueue.add(() => learnFromWall(db, mapReader, answer.id, now));
+    }
     res.status(201).json({ answer });
   });
 
@@ -1684,29 +1705,76 @@ export function createApp(options: CreateAppOptions): express.Express {
   // ---------- the Identity Map and the nightly drop (spec 009) ----------
 
   app.get('/api/love-map', requireMember, (_req: Request, res: Response) => {
-    res.json({ map: getLoveMap(db, String(res.locals.userId), now()) });
+    res.json({ map: getLoveMap(db, String(res.locals.userId), now()), canRead: mapReader !== null });
   });
 
-  app.post('/api/love-map', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
+  /** The reader's result, or null when it is off, slow or down. The word list takes over then. */
+  const tryReading = async <T>(on: boolean, read: (reader: MapReader) => Promise<T>): Promise<T | null> => {
+    if (!on || !mapReader) return null;
+    try {
+      return await read(mapReader);
+    } catch (error) {
+      console.warn(`[map-reader] using the word list: ${error instanceof Error ? error.name : 'unknown'}`);
+      return null;
+    }
+  };
+
+  /** Express 4 does not catch a rejected handler by itself. */
+  const settled =
+    (run: (req: Request, res: Response) => Promise<void>) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      run(req, res).catch(next);
+    };
+
+  app.post('/api/love-map', requireMember, requireAgreement, guardWrites, settled(async (req, res) => {
     const userId = String(res.locals.userId);
-    const nodes = nodesFromAnswers(req.body);
-    if (!nodes.ok) {
-      res.status(400).json({ error: nodes.error });
+    const answers = readAnswers(req.body);
+    const byWordList = nodesFromAnswers(req.body);
+    if (!answers.ok) {
+      res.status(400).json({ error: answers.error });
       return;
     }
-    const asked = (bodyOf(req).answers as Array<{ question: string }>).map((answer) => answer.question);
-    saveLoveMap(db, userId, nodes.value, now(), asked);
+    const wanted = bodyOf(req).reading;
+    const reading = mapReader !== null && (typeof wanted === 'boolean' ? wanted : isReading(db, userId));
+    const picked = await tryReading(reading, (reader) => reader.pick(answers.value, MAX_NODES));
+    const nodes = picked && picked.length >= MIN_MAP_NODES ? picked : byWordList.ok ? byWordList.value : null;
+    if (!nodes) {
+      res.status(400).json({ error: TOO_LITTLE_ERROR });
+      return;
+    }
+    saveLoveMap(db, userId, nodes, now(), answers.value.map((answer) => answer.question), reading);
+    if (reading && mapReader) {
+      mapQueue.add(async () => {
+        await connectMap(db, mapReader, userId);
+        await chooseNextQuestion(db, mapReader, userId);
+      });
+    }
     res.json({ map: getLoveMap(db, userId, now()) });
-  });
+  }));
 
-  app.post('/api/love-map/grow', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
+  app.post('/api/love-map/grow', requireMember, requireAgreement, guardWrites, settled(async (req, res) => {
     const userId = String(res.locals.userId);
-    const result = growLoveMap(db, userId, req.body, now());
+    const check = checkGrowth(db, userId, req.body, now());
+    if (!check.ok) {
+      res.status(check.status).json({ error: check.error });
+      return;
+    }
+    const thoughts = await tryReading(isReading(db, userId), async (reader) =>
+      reader.place(await reader.pick([check.answer], GROW_NODES), knownThings(db, userId), true),
+    );
+    const result = growLoveMap(db, userId, req.body, now(), thoughts ?? []);
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    if (mapReader) mapQueue.add(() => chooseNextQuestion(db, mapReader, userId));
     res.json({ map: getLoveMap(db, userId, now()), added: result.added, returned: result.returned });
+  }));
+
+  app.post('/api/love-map/reading', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
+    const userId = String(res.locals.userId);
+    setReading(db, userId, mapReader !== null && bodyOf(req).on === true);
+    res.json({ map: getLoveMap(db, userId, now()) });
   });
 
   app.delete('/api/love-map', requireMember, guardWrites, (_req: Request, res: Response) => {

@@ -2,7 +2,7 @@
 
 People see “Identity Map”. It was called the Love Map until 2026-12-30, and the code, tables and API paths keep the old name.
 
-A member answers three questions, typed or spoken, and gets a map made of their own words. Once a night, everyone who saved a seat is seated in pairs by the rarest things they share. If both ask a question, a 24-hour room (spec 007) opens. No AI: a word list and arithmetic, in `src/lovemap/`.
+A member answers three questions, typed or spoken, and gets a map made of their own words. Once a night, everyone who saved a seat is seated in pairs by the rarest things they share. If both ask a question, a 24-hour room (spec 007) opens. Pairing is a word list and arithmetic, in `src/lovemap/`. AI only helps a map learn, for members who turn that on.
 
 ## Principles
 - **Their words, not our labels.** People only ever see verbatim quotes. The concept that matched ("late-night walks") never leaves the server for a partner.
@@ -28,6 +28,17 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - A pause button (“Hold still”) stops all motion. Reduced-motion settings start it that way. Nothing animates off screen.
 - Only the owner sees it. Changes caused by other people were left for later.
 
+## Learning from what someone writes
+“No AI” on TwoTable means people don't post AI-written words. The app may use AI, but it never writes in anyone's name.
+
+- **Opt-in.** “Learn from what I write” is off until the member turns it on (`love_maps.reading`). Without it, or without `GEMINI_API_KEY`, the word list does everything.
+- **What it reads:** answers to map questions, the quotes on the map, and wall answers posted under the member's name after they turned it on. **Never** rooms, table answers, drop questions, anonymous posts, or other people's words, including the wall question. Chats are off limits until decided otherwise.
+- **What it does** (`src/server/mapReader.ts`, Gemini Decision 2, which can score and choose but not write): scores every run of up to 9 of the member's own words; scores how each new thing relates to what is there; chooses the next daily question among those never answered.
+- **How the map responds:** the same thing said again makes the mark bigger and brighter; related things are joined by a real connection (`love_links`) in place of the guessed one; something new and clearly personal is added. A wall answer adds at most 2 things, and only with a higher score than a map answer needs.
+- **When:** picking quotes from a map answer happens while the member waits (4 seconds at most, then the word list takes over). Connecting, choosing the next question and reading the wall happen afterwards, one job at a time, in memory. A lost job means the map stays as it was.
+- Deleting a wall answer takes what came from it off the map. Turning it off stops the reading and keeps the map.
+- Use a paid Gemini plan with real members: Google may use free-plan data to improve its products.
+
 ## Matching
 - Weight of a thing = `1 / ln(1 + people who have it)`. Same concept counts fully; same theme counts 35%.
 - Broad concepts ("music") start with a head start of 40 people, so they stay nearly worthless while the community is small. The count shown to people is always the real one.
@@ -47,12 +58,13 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - A visitor answers the same questions, without an account. Nothing they say is stored. They see the shared quotes, one thing only the owner said, and a 0–100 score.
 
 ## Data
-- `love_maps` (`asked`: questions answered, oldest first), `love_nodes` (`created_at`, `mentions`), `drop_seats`; `tables.kind` (`two` or `drop`), `table_seats.overlap_json` (what that person was shown).
+- `love_maps` (`asked`: questions answered, oldest first), `love_nodes` (`created_at`, `mentions`, `wall_answer_id`), `love_links`, `drop_seats`; `tables.kind` (`two` or `drop`), `table_seats.overlap_json` (what that person was shown).
 - A drop table is a `tables` row, so rooms, reports, blocks, the 30-day and 180-day retention, export and deletion work as they already did.
 - Deleting an account removes the map, seat and link at once, and clears its quotes from partners' tables unless the table was reported.
 
 ## API
 - `POST /api/love-map/grow` with one answer
+- `POST /api/love-map/reading` `{ on }`
 - `GET|POST|DELETE /api/love-map`, `DELETE /api/love-map/nodes/:id`, `POST /api/love-map/link` `{ on }`
 - `GET|POST /api/overlap/:token`
 - `GET /api/drop`, `POST|DELETE /api/drop/seat`, `POST /api/drop/tables/:id/question|pass|report`
