@@ -80,11 +80,13 @@ export function LivingMap({ stars, links, title, selected = null, onSelect, chil
   const near = focus === null ? [] : neighboursOf(focus, links);
   const speaking = memory ? (focus === null ? [] : [focus, ...near.slice(0, WAKE_NEIGHBOURS)]) : stars.map((star) => star.id);
 
-  // At rest the sky is one line through everything. What truly belongs together shows when something is tapped.
+  // At rest the sky is one line through everything. Tapping something shows only what it belongs with.
   const threads = useMemo<LivingMapProps['links']>(
     () =>
-      memory || focus !== null
+      memory
         ? links
+        : focus !== null
+        ? links.filter((link) => link.includes(focus))
         : placed.slice(1).map(({ node }, i): [string, string] => [placed[i].node.id, node.id]),
     [memory, focus, links, placed],
   );
