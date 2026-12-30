@@ -247,6 +247,12 @@ const LONGEST_THOUGHT = 20;
 /** "Typewriters. I own nine of them": a few words that name what the next sentence is about. */
 const NAMING = 4;
 
+/** "Right now it is mechanical keyboards": how people begin before they name the thing. */
+const OPENING = /^(?:(?:right now|at the moment|these days|lately|currently|honestly|probably|well|um|uh|i guess),? )*(?:it is|it's|that is|that's|that would be|it would be|it has to be|mine is) (?:probably |definitely |currently )?/;
+
+/** "and my wife thinks": someone else begins a statement of their own. "Bread and my grandmother's jam" does not. */
+const SOMEONE_ELSE = /^and (?:(?:my|our|his|her|their) (?:\S+ )?\S+|everyone|everybody|nobody|people) (?:is|are|was|were|has|have|had|thinks?|says?|said|hates?|loves?|calls?|knows?|keeps?|tells?|laughs?|will|would|can't|won't)\b/;
+
 /**
  * Whole statements, alone and joined to the ones next to them, so "Lighthouses, I have been to thirty of them" can be
  * kept with its lighthouses. Nothing here is ever cut in the middle of a statement.
@@ -254,14 +260,22 @@ const NAMING = 4;
 export function wholeThoughts(input: string, longest = LONGEST_THOUGHT): Candidate[] {
   const text = clean(input);
   const tokens = tokenize(text);
-  const starts = tokens.flatMap((_, i) => (startsNew(tokens, i) ? [i] : []));
+  const next = (at: number): string => tokens.slice(at, at + 5).map((token) => token.text).join(' ');
+  const starts = tokens.flatMap((_, i) => (startsNew(tokens, i) || SOMEONE_ELSE.test(next(i)) ? [i] : []));
   const endsSentence = (at: number): boolean => at + 1 >= tokens.length || /[.!?]/.test(text.slice(tokens[at].end, tokens[at + 1].start));
   const found = new Map<string, Candidate>();
+  /** Where the thing itself begins, when a sentence only names it and the next one says more. */
+  const named = (start: number, end: number): number => {
+    const opening = OPENING.exec(`${tokens.slice(start, end + 1).map((token) => token.text).join(' ')} `)?.[0];
+    const from = start + (opening?.trim().split(' ').length ?? 0);
+    return opening && from <= end && end - from < NAMING ? from : start;
+  };
   starts.forEach((start, i) => {
     let sentence = start;
+    let thing = start;
     for (let j = i; j < starts.length; j += 1) {
       const end = (starts[j + 1] ?? tokens.length) - 1;
-      let from = start;
+      let from = j > i ? thing : start;
       let to = end;
       while (from < to && LEAD_IN.has(tokens[from].text)) from += 1;
       while (to > from && TAIL.has(tokens[to].text)) to -= 1;
@@ -273,7 +287,8 @@ export function wholeThoughts(input: string, longest = LONGEST_THOUGHT): Candida
         found.set(`${from} ${to}`, { from, to, quote, said: snippet(text, tokens[from].start, tokens[to].end) });
       }
       if (endsSentence(end)) {
-        if (end - sentence >= NAMING || text[tokens[end].end] === '?') break;
+        if (j === i) thing = named(start, end);
+        if (end - Math.max(sentence, thing) >= NAMING || text[tokens[end].end] === '?') break;
         sentence = end + 1;
       }
     }
