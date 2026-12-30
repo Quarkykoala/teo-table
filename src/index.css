@@ -3326,7 +3326,11 @@
   text-underline-offset: 0.15em;
 }
 
-/* --- the Love Map and the nightly drop (spec 009) -------------------------- */
+/* --- the Identity Map and the nightly drop (spec 009) -------------------------- */
+
+@media (max-width: 359px) {
+  .nav-mid { display: none; }
+}
 
 @media (max-width: 639px) {
   .nav-long { display: none; }

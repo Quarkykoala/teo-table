@@ -1,5 +1,5 @@
 /**
- * The Love Map, alive (spec 009). Things breathe, light runs along what connects them, and they can be dragged.
+ * The Identity Map, alive (spec 009). Things breathe, light runs along what connects them, and they can be dragged.
  * Up to SKY_MAX things every quote is on show. Past that it becomes quiet lights, and the map wakes a thought
  * and its neighbours every few seconds.
  *

@@ -217,7 +217,7 @@ export interface TableReportResult {
   reported: boolean;
 }
 
-// ---------- the Love Map and the nightly drop (spec 009) ----------
+// ---------- the Identity Map and the nightly drop (spec 009) ----------
 
 export type MapCategory = 'Rituals' | 'Obsessions' | 'Values' | 'Quirks';
 

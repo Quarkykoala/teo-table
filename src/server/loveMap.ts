@@ -1,4 +1,4 @@
-/** Saved Love Maps, their share links, and overlap with a visitor (spec 009). */
+/** Saved Identity Maps, their share links, and overlap with a visitor (spec 009). */
 
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';

@@ -78,7 +78,7 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
           server and not saved. We store only the country you confirm. Your partner sees it as a flag.
         </li>
         <li>
-          <strong>Your Love Map, if you make one:</strong> short quotes from your answers, the sentence around each one,
+          <strong>Your Identity Map, if you make one:</strong> short quotes from your answers, the sentence around each one,
           when you added it, how often it has come up, which questions you answered, and a hidden topic label we match on.
           We don’t keep your full answers. What you choose to put on a map can say
           personal things about you, so leave out anything you wouldn’t want a stranger to read.
@@ -99,7 +99,7 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
         who run TwoTable can read its messages.
       </p>
 
-      <h2>The Love Map and the nightly drop</h2>
+      <h2>The Identity Map and the nightly drop</h2>
       <p>
         If you save a seat, a program pairs you with whoever shares the rarest things on your map. It is a word list and
         arithmetic, not AI. That person sees your country, up to three quotes you have in common and one thing only you
@@ -143,7 +143,7 @@ function Privacy({ operator }: { operator: OperatorInfo | null }) {
         <li>Wall posts: until you delete them or your account.</li>
         <li>Room messages: 7 days after the room closes.</li>
         <li>Table answers, and what each of you was shown at a nightly drop: 30 days.</li>
-        <li>Your Love Map: until you change it, delete it or delete your account.</li>
+        <li>Your Identity Map: until you change it, delete it or delete your account.</li>
         <li>Table answers and room messages that were reported: up to 180 days after the last report.</li>
         <li>
           Waitlist emails: 30 days after you join, unsubscribe or let an invite expire, or 12 months if you were never

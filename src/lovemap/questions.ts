@@ -1,4 +1,4 @@
-/** The questions a Love Map is made from. Shared by the form and the server. */
+/** The questions an Identity Map is made from. Shared by the form and the server. */
 
 import type { Category } from './types.ts';
 

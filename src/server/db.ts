@@ -205,7 +205,7 @@ CREATE TABLE IF NOT EXISTS pair_blocks (
   PRIMARY KEY (blocker_id, blocked_id)
 );
 
--- The Love Map (spec 009): short verbatim quotes, plus the hidden concept each one matches on.
+-- The Identity Map (spec 009): short verbatim quotes, plus the hidden concept each one matches on.
 CREATE TABLE IF NOT EXISTS love_maps (
   user_id TEXT PRIMARY KEY,
   share_token TEXT UNIQUE,

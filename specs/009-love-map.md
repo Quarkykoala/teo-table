@@ -1,4 +1,6 @@
-# Spec 009: The Love Map and the nightly drop
+# Spec 009: The Identity Map and the nightly drop
+
+People see “Identity Map”. It was called the Love Map until 2026-12-30, and the code, tables and API paths keep the old name.
 
 A member answers three questions, typed or spoken, and gets a map made of their own words. Once a night, everyone who saved a seat is seated in pairs by the rarest things they share. If both ask a question, a 24-hour room (spec 007) opens. No AI: a word list and arithmetic, in `src/lovemap/`.
 

@@ -550,7 +550,7 @@ export function reportRoom(roomId: string): Promise<{ reported: boolean }> {
   });
 }
 
-// ---------- the Love Map and the nightly drop (spec 009) ----------
+// ---------- the Identity Map and the nightly drop (spec 009) ----------
 
 type MapReply = Promise<{ map: LoveMapView | null }>;
 

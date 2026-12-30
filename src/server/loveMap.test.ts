@@ -1,4 +1,4 @@
-/** The Love Map and the nightly drop (spec 009), through the real HTTP routes. */
+/** The Identity Map and the nightly drop (spec 009), through the real HTTP routes. */
 
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -421,7 +421,7 @@ test('export includes the map, and deleting the account removes every trace of i
     await a.call('POST', '/api/drop/seat');
     const { deleteAccount, exportAccount } = await import('./accountData.ts');
     const exported = JSON.parse(JSON.stringify(exportAccount(ctx.db, a.id, ctx.now(), {})));
-    assert.ok(exported.loveMap.things.length >= 3);
+    assert.ok(exported.identityMap.things.length >= 3);
     assert.equal(exported.tables[0].kind, 'nightly drop');
     deleteAccount(ctx.db, a.id, ctx.now());
     for (const table of ['love_maps', 'love_nodes', 'drop_seats']) {

@@ -1,4 +1,4 @@
-/** /map — make your Love Map, look at it, share it, and join the nightly drop (spec 009). */
+/** /map — make your Identity Map, look at it, share it, and join the nightly drop (spec 009). */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyRound } from 'lucide-react';
@@ -119,7 +119,7 @@ function MyMap({ map, act, busy, error, note, onRemake }: MyMapProps) {
       <LivingMap
         stars={stars}
         links={links}
-        title={`Your Love Map, ${map.nodes.length} things`}
+        title={`Your Identity Map, ${map.nodes.length} things`}
         selected={node ? selected : null}
         onSelect={(id) => setSelected((current) => (current === id ? null : id))}
       />
@@ -238,7 +238,7 @@ export default function LoveMapPage(props: LoveMapPageProps) {
   if (!signedIn && map === undefined) {
     return (
       <div className="wall-column map-page">
-        <h1 className="page-title">Your Love Map</h1>
+        <h1 className="page-title">Your Identity Map</h1>
         <p className="page-subtitle">Answer three questions out loud and get a map made of your own words.</p>
         {props.checking ? (
           <p className="help-text" role="status">
@@ -264,7 +264,7 @@ export default function LoveMapPage(props: LoveMapPageProps) {
   if (map === undefined) {
     return (
       <div className="wall-column map-page">
-        <h1 className="page-title">Your Love Map</h1>
+        <h1 className="page-title">Your Identity Map</h1>
         {error ? (
           <div className="state-note state-error" role="alert">
             <p>Could not load your map. {error}</p>
@@ -284,7 +284,7 @@ export default function LoveMapPage(props: LoveMapPageProps) {
   if (map === null || making) {
     return (
       <div className="wall-column map-page">
-        <h1 className="page-title">{map ? 'Draw it again' : 'Make your Love Map'}</h1>
+        <h1 className="page-title">{map ? 'Draw it again' : 'Make your Identity Map'}</h1>
         <p className="page-subtitle">
           {map
             ? 'Your current map stays until you finish this one. Then this one replaces it, with everything you have added since.'
@@ -311,7 +311,7 @@ export default function LoveMapPage(props: LoveMapPageProps) {
 
   return (
     <div className="wall-column map-page">
-      <h1 className="page-title">{me?.displayName ? `${me.displayName}’s Love Map` : 'Your Love Map'}</h1>
+      <h1 className="page-title">{me?.displayName ? `${me.displayName}’s Identity Map` : 'Your Identity Map'}</h1>
       <p className="page-subtitle">Only you can see the whole map.</p>
       <DropPanel onMeUpdated={onMeUpdated} onNavigateTable={onNavigateTable} />
       <div ref={mapRef} className="map-anchor">

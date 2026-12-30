@@ -1681,7 +1681,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     },
   );
 
-  // ---------- the Love Map and the nightly drop (spec 009) ----------
+  // ---------- the Identity Map and the nightly drop (spec 009) ----------
 
   app.get('/api/love-map', requireMember, (_req: Request, res: Response) => {
     res.json({ map: getLoveMap(db, String(res.locals.userId), now()) });
