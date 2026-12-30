@@ -203,6 +203,9 @@ test('a busy reader is asked again, a broken one is skipped, and neither stops t
   queue.add(async () => { throw new Error('broken'); });
   queue.add(async () => { tries += 1; if (tries < 3) throw new ReaderBusyError('busy'); done.push('busy'); });
   queue.add(async () => { done.push('last'); });
+  // The retry timer never keeps a server from stopping, so something else has to keep this test running.
+  const awake = setInterval(() => {}, 1_000);
   await queue.idle();
+  clearInterval(awake);
   assert.deepEqual(done, ['busy', 'last']);
 });
