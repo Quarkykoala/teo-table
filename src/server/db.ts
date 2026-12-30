@@ -205,6 +205,39 @@ CREATE TABLE IF NOT EXISTS pair_blocks (
   PRIMARY KEY (blocker_id, blocked_id)
 );
 
+-- The Love Map (spec 009): short verbatim quotes, plus the hidden concept each one matches on.
+CREATE TABLE IF NOT EXISTS love_maps (
+  user_id TEXT PRIMARY KEY,
+  share_token TEXT UNIQUE,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS love_nodes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  concept TEXT NOT NULL,
+  label TEXT NOT NULL,
+  category TEXT NOT NULL,
+  theme TEXT,
+  quote TEXT NOT NULL,
+  said TEXT,
+  UNIQUE(user_id, concept),
+  FOREIGN KEY (user_id) REFERENCES love_maps(user_id)
+);
+
+-- A seat for the next nightly drop. outcome stays NULL until the drop has run; a paired seat is deleted.
+CREATE TABLE IF NOT EXISTS drop_seats (
+  user_id TEXT PRIMARY KEY,
+  drop_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  outcome TEXT CHECK (outcome IS NULL OR outcome IN ('unmatched', 'busy', 'missed')),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_love_nodes_concept ON love_nodes(concept);
+CREATE INDEX IF NOT EXISTS idx_drop_seats_due ON drop_seats(outcome, drop_at);
 CREATE INDEX IF NOT EXISTS idx_room_messages_room ON room_messages(room_id, id);
 CREATE INDEX IF NOT EXISTS idx_rooms_open ON rooms(closed_at, expires_at);
 
@@ -294,6 +327,9 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['users', 'terms_version', 'TEXT'],
   ['users', 'terms_accepted_at', 'INTEGER'],
   ['users', 'deleted_at', 'INTEGER'],
+  // Nightly drop tables, and what each person there was shown (spec 009).
+  ['tables', 'kind', "TEXT NOT NULL DEFAULT 'two'"],
+  ['table_seats', 'overlap_json', 'TEXT'],
 ];
 
 export function migrate(db: DatabaseSync): void {

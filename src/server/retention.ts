@@ -41,10 +41,12 @@ export function runRetention(db: DatabaseSync, now: number): void {
     for (const id of reported) {
       db.prepare('DELETE FROM room_messages WHERE room_id IN (SELECT id FROM rooms WHERE table_id = ?)').run(id);
       db.prepare(
-        'UPDATE table_seats SET answer_body = NULL, compose_ms = 0 WHERE table_id = ? AND answer_body IS NOT NULL',
+        `UPDATE table_seats SET answer_body = NULL, compose_ms = 0, overlap_json = NULL
+          WHERE table_id = ? AND (answer_body IS NOT NULL OR overlap_json IS NOT NULL)`,
       ).run(id);
     }
 
+    db.prepare('DELETE FROM drop_seats WHERE drop_at <= ?').run(now - DAY_MS);
     scrubOldWaitlistEntries(db, now);
     db.exec('COMMIT');
   } catch (error) {

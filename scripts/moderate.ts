@@ -45,6 +45,7 @@ import {
 import { deleteAccount, exportAccount } from '../src/server/accountData.ts';
 import { createDatabase } from '../src/server/db.ts';
 import { createEmailSenderFromEnv } from '../src/server/email.ts';
+import type { OverlapView } from '../src/types.ts';
 import { growthStats } from '../src/server/growthStats.ts';
 import {
   ROOM_SEAT_REPORT_ITEM_TYPE,
@@ -126,6 +127,7 @@ function listTableReports(): void {
     .prepare(
       `SELECT s.id AS seatId, s.table_id AS tableId, s.user_id AS ownerId, s.country AS country,
               s.answer_body AS answer, u.display_name AS ownerName,
+              (SELECT o.overlap_json FROM table_seats o WHERE o.table_id = s.table_id AND o.id <> s.id) AS shown,
               COUNT(*) AS reports, MAX(r.created_at) AS last
          FROM reports r
          JOIN table_seats s ON s.id = r.item_id
@@ -142,6 +144,8 @@ function listTableReports(): void {
     country: string;
     answer: string | null;
     ownerName: string | null;
+    /** At a nightly drop: the map quotes the reporter was shown. */
+    shown: string | null;
     reports: number;
     last: number;
   }>;
@@ -168,6 +172,11 @@ function listTableReports(): void {
     console.log(
       `table_seat ${row.seatId}  table ${row.tableId}  ${owner}  ${row.country}  ${row.reports} report(s)${blocked}  ${when(row.last)}  ${preview(row.answer ?? '(no answer)')}`,
     );
+    if (row.shown) {
+      const { shared, theirMystery } = JSON.parse(row.shown) as OverlapView;
+      const quotes = [...shared.map((item) => item.theirs), theirMystery].filter((quote) => quote !== null);
+      console.log(`    map quotes shown: ${quotes.map((quote) => `“${quote}”`).join(', ')}`);
+    }
   }
 }
 

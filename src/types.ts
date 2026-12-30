@@ -172,6 +172,8 @@ export interface RoomMessage {
 
 export interface RoomView {
   id: string;
+  /** Where the two met: Table for two, or the nightly drop. */
+  kind: 'two' | 'drop';
   prompt: string;
   /** ISO code; the partner is only ever shown as a country. */
   partnerCountry: string;
@@ -208,8 +210,79 @@ export interface TableAnswerInput {
   composeMs: number;
   keystrokes: number;
   spokenChars?: number;
+  spokenMs?: number;
 }
 
 export interface TableReportResult {
   reported: boolean;
+}
+
+// ---------- the Love Map and the nightly drop (spec 009) ----------
+
+export type MapCategory = 'Rituals' | 'Obsessions' | 'Values' | 'Quirks';
+
+export interface LoveNodeView {
+  id: number;
+  /** The member's own words. */
+  quote: string;
+  category: MapCategory;
+  /** The sentence around the quote; only ever sent to its owner. */
+  said: string | null;
+  /** Higher is rarer. Sets the size of the star. */
+  rarity: number;
+  /** How many other members have the same thing. */
+  others: number;
+}
+
+export interface LoveMapView {
+  nodes: LoveNodeView[];
+  shareToken: string | null;
+}
+
+export interface MapAnswerInput {
+  question: string;
+  text: string;
+  composeMs: number;
+  keystrokes: number;
+  spokenMs: number;
+  spokenChars: number;
+}
+
+export interface OverlapView {
+  shared: Array<{ mine: string; theirs: string; category: MapCategory }>;
+  myMystery: string | null;
+  theirMystery: string | null;
+}
+
+export interface OverlapResult extends OverlapView {
+  score: number;
+}
+
+export type DropSitProblem = 'map' | 'country' | 'blocked' | 'room';
+
+export interface DropTableView extends OverlapView {
+  id: string;
+  partnerCountry: string;
+  expiresAt: number;
+  expired: boolean;
+  myQuestion: string | null;
+  roomId: string | null;
+}
+
+export interface DropState {
+  /** The server's clock, so countdowns don't depend on the visitor's. */
+  now: number;
+  nextDropAt: number;
+  seated: boolean;
+  outcome: 'unmatched' | 'busy' | 'missed' | null;
+  waiting: number;
+  problem: DropSitProblem | null;
+  table: DropTableView | null;
+}
+
+export interface SharedMapInfo {
+  name: string | null;
+  /** True when the viewer owns this map. */
+  own: boolean;
+  hasMap: boolean;
 }

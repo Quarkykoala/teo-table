@@ -26,6 +26,11 @@ import type {
   WallPrompt,
   WallSort,
   WallUser,
+  DropState,
+  LoveMapView,
+  MapAnswerInput,
+  OverlapResult,
+  SharedMapInfo,
 } from './types';
 
 export class ApiError extends Error {
@@ -543,3 +548,31 @@ export function reportRoom(roomId: string): Promise<{ reported: boolean }> {
     body: '{}',
   });
 }
+
+// ---------- the Love Map and the nightly drop (spec 009) ----------
+
+type MapReply = Promise<{ map: LoveMapView | null }>;
+
+const send = <T,>(path: string, method: 'POST' | 'DELETE', body: unknown = {}): Promise<T> =>
+  request<T>(path, { method, body: JSON.stringify(body) });
+
+export const getLoveMap = (): MapReply => request('/api/love-map');
+export const saveLoveMap = (answers: MapAnswerInput[]): MapReply => send('/api/love-map', 'POST', { answers });
+export const deleteLoveMap = (): MapReply => send('/api/love-map', 'DELETE');
+export const removeLoveNode = (id: number): MapReply => send(`/api/love-map/nodes/${id}`, 'DELETE');
+export const setMapLink = (on: boolean): MapReply => send('/api/love-map/link', 'POST', { on });
+
+export const getSharedMap = (token: string): Promise<SharedMapInfo> =>
+  request(`/api/overlap/${encodeURIComponent(token)}`);
+export const compareWithSharedMap = (
+  token: string,
+  input: { answers: MapAnswerInput[] } | { useMyMap: true },
+): Promise<OverlapResult> => send(`/api/overlap/${encodeURIComponent(token)}`, 'POST', input);
+
+export const getDrop = (): Promise<DropState> => request('/api/drop');
+export const saveDropSeat = (): Promise<DropState> => send('/api/drop/seat', 'POST');
+export const giveUpDropSeat = (): Promise<DropState> => send('/api/drop/seat', 'DELETE');
+export const askDropQuestion = (tableId: string, input: Omit<MapAnswerInput, 'question'>): Promise<DropState> =>
+  send(`/api/drop/tables/${encodeURIComponent(tableId)}/question`, 'POST', input);
+export const leaveDropTable = (tableId: string, how: 'pass' | 'report'): Promise<DropState> =>
+  send(`/api/drop/tables/${encodeURIComponent(tableId)}/${how}`, 'POST');
