@@ -13,6 +13,8 @@ import type { DropSitProblem, DropState, DropTableView, OverlapView, PostInput }
 import { needsAgreement } from './agreement.ts';
 import { DEFAULT_DROP_SCHEDULE, nextDropAt, type DropSchedule } from './dropSchedule.ts';
 import { countNodes, loadProfiles, rarityIndexFor, toOverlapView } from './loveMap.ts';
+import type { Decide } from './decide.ts';
+import { learnMeanings, loadMeaning } from './meaning.ts';
 import { canUseRooms, containsContactDetails, openRoomBetween, seatsFor, type RoomError, type SeatRow } from './rooms.ts';
 import { addPairBlock, isPairBlocked, TABLE_SEAT_REPORT_ITEM_TYPE } from './tableSafety.ts';
 
@@ -72,8 +74,22 @@ export function giveUpSeat(db: DatabaseSync, userId: string): void {
   db.prepare('DELETE FROM drop_seats WHERE user_id = ?').run(userId);
 }
 
-/** Seats everyone whose drop has come. Safe to call at any time and from several places. */
-export function runDueDrops(db: DatabaseSync, now: number): { tables: number; unpaired: number } {
+/** How long before a drop its people start being compared by meaning (spec 010). */
+export const DROP_PREPARE_MS = 10 * 60_000;
+
+/** Finds out ahead of time what the people in the next drop have in common. Whatever is not found by then falls back to words. */
+export async function prepareDrop(db: DatabaseSync, decide: Decide, now: number): Promise<number> {
+  const seated = db
+    .prepare('SELECT user_id AS userId FROM drop_seats WHERE outcome IS NULL AND drop_at > ? AND drop_at <= ? ORDER BY user_id')
+    .all(now, now + DROP_PREPARE_MS) as Array<{ userId: string }>;
+  return seated.length < 2 ? 0 : learnMeanings(db, decide, seated.map(({ userId }) => userId));
+}
+
+/**
+ * Seats everyone whose drop has come. Safe to call at any time and from several places. `byMeaning` also uses what
+ * `prepareDrop` found; it never asks a model itself.
+ */
+export function runDueDrops(db: DatabaseSync, now: number, byMeaning = false): { tables: number; unpaired: number } {
   const result = { tables: 0, unpaired: 0 };
   const due = db.prepare('SELECT 1 FROM drop_seats WHERE outcome IS NULL AND drop_at <= ?');
   if (!due.get(now)) {
@@ -101,6 +117,7 @@ export function runDueDrops(db: DatabaseSync, now: number): { tables: number; un
         result.unpaired += 1;
       }
     }
+    const meaning = byMeaning ? loadMeaning(db) : undefined;
     const metBefore = db.prepare(
       `SELECT 1 FROM tables t JOIN table_seats a ON a.table_id = t.id JOIN table_seats b ON b.table_id = t.id
         WHERE t.kind = 'drop' AND a.user_id = ? AND b.user_id = ?`,
@@ -108,7 +125,7 @@ export function runDueDrops(db: DatabaseSync, now: number): { tables: number; un
     const { pairs, unpaired } = pairDrop(pool, index, {
       allowed: (a, b) => !isPairBlocked(db, a, b),
       met: (a, b) => metBefore.get(a, b) !== undefined,
-    });
+    }, meaning);
     const addTable = db.prepare(
       "INSERT INTO tables (id, prompt, created_at, expires_at, kind) VALUES (?, ?, ?, ?, 'drop')",
     );
@@ -119,8 +136,8 @@ export function runDueDrops(db: DatabaseSync, now: number): { tables: number; un
     for (const { a, b } of pairs) {
       const tableId = randomUUID();
       addTable.run(tableId, DROP_PROMPT, now, now + DROP_TABLE_TTL_MS);
-      addSeat.run(tableId, a.id, a.id, JSON.stringify(toOverlapView(computeOverlap(a, b, index))));
-      addSeat.run(tableId, b.id, b.id, JSON.stringify(toOverlapView(computeOverlap(b, a, index))));
+      addSeat.run(tableId, a.id, a.id, JSON.stringify(toOverlapView(computeOverlap(a, b, index, meaning))));
+      addSeat.run(tableId, b.id, b.id, JSON.stringify(toOverlapView(computeOverlap(b, a, index, meaning))));
       giveUpSeat(db, a.id);
       giveUpSeat(db, b.id);
     }
@@ -191,8 +208,9 @@ export function getDrop(
   userId: string,
   now: number,
   schedule: DropSchedule = DEFAULT_DROP_SCHEDULE,
+  byMeaning = false,
 ): DropState {
-  runDueDrops(db, now);
+  runDueDrops(db, now, byMeaning);
   const nextAt = nextDropAt(now, schedule);
   const seat = db.prepare('SELECT outcome FROM drop_seats WHERE user_id = ?').get(userId) as
     | { outcome: DropState['outcome'] }
@@ -292,11 +310,26 @@ export function reportDropPartner(
   return passTable(db, userId, tableId, now);
 }
 
-/** Checks for a due drop every few seconds. A failed run is logged and tried again. */
-export function startDropSchedule(db: DatabaseSync, intervalMs = DROP_CHECK_INTERVAL_MS): { stop: () => void } {
+/** Checks for a due drop every few seconds. A failed run is logged and tried again. With `decide`, it also matches by meaning. */
+export function startDropSchedule(
+  db: DatabaseSync,
+  decide: Decide | null = null,
+  intervalMs = DROP_CHECK_INTERVAL_MS,
+): { stop: () => void } {
+  let preparing = false;
+  const prepare = (from: Decide): void => {
+    if (preparing) return;
+    preparing = true;
+    prepareDrop(db, from, Date.now())
+      .catch((error: unknown) => console.warn(`[drop] matching by words: ${error instanceof Error ? error.name : 'unknown'}`))
+      .finally(() => {
+        preparing = false;
+      });
+  };
   const run = (): void => {
+    if (decide) prepare(decide);
     try {
-      const { tables, unpaired } = runDueDrops(db, Date.now());
+      const { tables, unpaired } = runDueDrops(db, Date.now(), decide !== null);
       if (tables + unpaired > 0) {
         console.log(`[drop] tables=${tables} unpaired=${unpaired}`);
       }

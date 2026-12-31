@@ -12,6 +12,8 @@ export interface LoveNode {
   theme?: string;
   /** The whole sentence the quote came from, shown only to them. */
   said?: string;
+  /** Its saved row, once there is one. */
+  row?: number;
 }
 
 export interface Profile {

@@ -234,6 +234,27 @@ CREATE TABLE IF NOT EXISTS love_links (
   PRIMARY KEY (earlier_id, later_id)
 );
 
+-- What two members' things have in common, 0 to 2 (spec 010). Never shown to anyone; goes when either thing does.
+CREATE TABLE IF NOT EXISTS love_bonds (
+  a_id INTEGER NOT NULL REFERENCES love_nodes(id) ON DELETE CASCADE,
+  b_id INTEGER NOT NULL REFERENCES love_nodes(id) ON DELETE CASCADE,
+  score REAL NOT NULL,
+  PRIMARY KEY (a_id, b_id)
+);
+CREATE INDEX IF NOT EXISTS idx_love_bonds_b ON love_bonds(b_id);
+
+-- Posts a model thinks a person should look at (spec 010). A note for the moderator only: it hides nothing and names nobody.
+CREATE TABLE IF NOT EXISTS wall_flags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  prompt_id INTEGER UNIQUE REFERENCES prompts(id) ON DELETE CASCADE,
+  answer_id INTEGER UNIQUE REFERENCES answers(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('insult', 'threat', 'scam', 'spam')),
+  score REAL NOT NULL,
+  created_at INTEGER NOT NULL,
+  reviewed_at INTEGER,
+  CHECK ((prompt_id IS NULL) <> (answer_id IS NULL))
+);
+
 -- A seat for the next nightly drop. outcome stays NULL until the drop has run; a paired seat is deleted.
 CREATE TABLE IF NOT EXISTS drop_seats (
   user_id TEXT PRIMARY KEY,
@@ -341,12 +362,19 @@ const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> 
   ['love_nodes', 'created_at', 'INTEGER'],
   ['love_nodes', 'mentions', 'INTEGER NOT NULL DEFAULT 1'],
   ['love_maps', 'asked', "TEXT NOT NULL DEFAULT '[]'"],
-  // Off until the member turns it on: the map reader may read their map answers and named wall answers (spec 009).
+  // The yes to an earlier, narrower wording. Not used any more: see reading_version.
   ['love_maps', 'reading', 'INTEGER NOT NULL DEFAULT 0'],
   ['love_maps', 'next_question', 'TEXT'],
+  // Which wording of “Let AI read what I write” the member said yes to, and when. NULL is no (spec 010).
+  ['love_maps', 'reading_version', 'TEXT'],
+  ['love_maps', 'reading_at', 'INTEGER'],
   // Set when a thing came from the wall, so deleting that answer takes it off the map too.
   ['love_nodes', 'wall_answer_id', 'INTEGER REFERENCES answers(id) ON DELETE CASCADE'],
   ['love_nodes', 'wall_prompt_id', 'INTEGER REFERENCES prompts(id) ON DELETE CASCADE'],
+  // How well two finished table answers go together, when a model judged them (spec 010).
+  ['tables', 'meter', 'INTEGER'],
+  // The subjects a thing belongs to, as a JSON list. NULL until a model has sorted it (spec 010).
+  ['love_nodes', 'subjects', 'TEXT'],
   // Set when the writer takes what came from a post off their map, so making a new map does not bring it back.
   ['answers', 'off_map', 'INTEGER NOT NULL DEFAULT 0'],
   ['prompts', 'off_map', 'INTEGER NOT NULL DEFAULT 0'],

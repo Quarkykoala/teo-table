@@ -16,6 +16,7 @@ import { PromptPage } from './components/PromptPage';
 import { RecoveryFlow } from './components/RecoveryFlow';
 import { SketchHero } from './components/SketchHero';
 import { TablePage } from './components/TablePage';
+import { Suggestions } from './components/Suggestions';
 import { WelcomeStrip } from './components/WelcomeStrip';
 import {
   clearWelcomePending,
@@ -854,6 +855,10 @@ export default function App() {
                 onReauth={handleReauth}
                 expandSignal={composerExpandSignal}
               />
+            ) : null}
+
+            {showMemberUI && me?.suggestions && !me.needsAgreement ? (
+              <Suggestions onOpenPrompt={navigateToPrompt} onOpenMap={navigateToMap} />
             ) : null}
 
             <div className="wall-sort-bar">

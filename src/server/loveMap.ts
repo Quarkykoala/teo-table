@@ -2,7 +2,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { buildRarityIndex, computeOverlap, type Overlap, type RarityIndex } from '../lovemap/matchingEngine.ts';
+import { buildRarityIndex, computeOverlap, type Meaning, type Overlap, type RarityIndex } from '../lovemap/matchingEngine.ts';
 import { BROAD, extractNodes, postNodes, repairQuotes, type SpokenAnswer } from '../lovemap/nodeExtractor.ts';
 import { linkNodes } from '../lovemap/layout.ts';
 import {
@@ -14,6 +14,7 @@ import {
   MIN_MAP_NODES,
   type MapQuestion,
 } from '../lovemap/questions.ts';
+import { READING_VERSION } from '../legal.ts';
 import { slug, type Category, type LoveNode, type Profile } from '../lovemap/types.ts';
 import type { Known, MapReader, Thought } from './mapReader.ts';
 import type { LoveMapView, OverlapResult, OverlapView } from '../types.ts';
@@ -40,6 +41,7 @@ interface NodeRow {
   mentions: number;
   wall_answer_id: number | null;
   wall_prompt_id: number | null;
+  subjects: string | null;
 }
 
 const toNode = (row: NodeRow): LoveNode => ({
@@ -48,6 +50,7 @@ const toNode = (row: NodeRow): LoveNode => ({
   category: row.category,
   theme: row.theme ?? undefined,
   quote: row.quote,
+  row: Number(row.id),
 });
 
 /** Every live map. Small enough to read whole; the drop needs all of them for rarity anyway. */
@@ -129,15 +132,13 @@ export function saveLoveMap(
   nodes: readonly LoveNode[],
   now: number,
   asked: readonly string[] = [],
-  reading = false,
 ): void {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare(
-      `INSERT INTO love_maps (user_id, created_at, updated_at, asked, reading) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at, asked = excluded.asked,
-         reading = excluded.reading, next_question = NULL`,
-    ).run(userId, now, now, JSON.stringify(asked), reading ? 1 : 0);
+      `INSERT INTO love_maps (user_id, created_at, updated_at, asked) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at, asked = excluded.asked, next_question = NULL`,
+    ).run(userId, now, now, JSON.stringify(asked));
     db.prepare('DELETE FROM love_nodes WHERE user_id = ?').run(userId);
     const insert = db.prepare(INSERT_NODE);
     for (const node of nodes) {
@@ -341,14 +342,37 @@ export function addWallToSavedMaps(db: DatabaseSync): number {
   return grown;
 }
 
-// ---------- the map reader: only for members who turned it on ----------
+// ---------- the map reader: only for members who said yes ----------
+
+/**
+ * Everyone whose words may be sent to a model, as a subquery of user ids (spec 010). Whatever sends words asks this
+ * right before each request, not once at the start, so a no counts from that moment.
+ */
+export const READERS = `SELECT m.user_id FROM love_maps m JOIN users u ON u.id = m.user_id
+  WHERE m.reading_version = '${READING_VERSION}' AND u.deleted_at IS NULL AND u.banned_at IS NULL`;
 
 export function isReading(db: DatabaseSync, userId: string): boolean {
-  return db.prepare('SELECT 1 FROM love_maps WHERE user_id = ? AND reading = 1').get(userId) !== undefined;
+  return db.prepare(`SELECT 1 WHERE ? IN (${READERS})`).get(userId) !== undefined;
 }
 
-export function setReading(db: DatabaseSync, userId: string, on: boolean): void {
-  db.prepare('UPDATE love_maps SET reading = ? WHERE user_id = ?').run(on ? 1 : 0, userId);
+export function startReading(db: DatabaseSync, userId: string, now: number): void {
+  db.prepare('UPDATE love_maps SET reading_version = ?, reading_at = ? WHERE user_id = ?').run(READING_VERSION, now, userId);
+}
+
+/** Also deletes what a model worked out about them. Their map and its quotes stay. */
+export function stopReading(db: DatabaseSync, userId: string): void {
+  const nodes = 'SELECT id FROM love_nodes WHERE user_id = ?';
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('UPDATE love_maps SET reading_version = NULL, reading_at = NULL, next_question = NULL WHERE user_id = ?').run(userId);
+    db.prepare('UPDATE love_nodes SET subjects = NULL WHERE user_id = ?').run(userId);
+    db.prepare(`DELETE FROM love_bonds WHERE a_id IN (${nodes}) OR b_id IN (${nodes})`).run(userId, userId);
+    db.prepare(`DELETE FROM love_links WHERE later_id IN (${nodes})`).run(userId);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function knownThings(db: DatabaseSync, userId: string): Known[] {
@@ -375,48 +399,54 @@ export async function chooseNextQuestion(db: DatabaseSync, reader: MapReader, us
   const done = JSON.parse(asked) as string[];
   const open = GROW_QUESTIONS.map((question) => question.id).filter((id) => !done.includes(id));
   const next = await reader.nextQuestion(knownThings(db, userId), open);
-  db.prepare('UPDATE love_maps SET next_question = ? WHERE user_id = ? AND reading = 1').run(next, userId);
+  if (isReading(db, userId)) db.prepare('UPDATE love_maps SET next_question = ? WHERE user_id = ?').run(next, userId);
 }
 
 /**
- * Lets the map respond to an answer on the wall. This is the only place the reader gets text from outside the map,
- * and it reads the member's own row in `answers` alone: never tables, rooms, other people's words, or anonymous posts.
+ * Lets the map respond to something its owner posted on the wall. This is the only place the reader gets text from
+ * outside the map, and it reads the member's own row in `answers` or `prompts` alone: never tables, rooms, other
+ * people's words, or anonymous posts.
  */
 export async function learnFromWall(
   db: DatabaseSync,
   reader: MapReader,
-  answerId: number,
+  kind: WallPost['kind'],
+  id: number,
   now: () => number,
 ): Promise<void> {
-  const find = () =>
-    db
-      .prepare(
-        `SELECT a.user_id AS userId, a.text FROM answers a JOIN love_maps m ON m.user_id = a.user_id
-          WHERE a.id = ? AND a.anonymous = 0 AND m.reading = 1`,
-      )
-      .get(answerId) as { userId: string; text: string } | undefined;
-  const answer = find();
-  if (!answer) return;
-  const { userId } = answer;
-  const thoughts = await reader.place(await reader.pickFromWall(answer.text), knownThings(db, userId));
-  // Reading takes a moment: the answer may be deleted by now, or reading turned off.
-  if (thoughts.length === 0 || !find()) return;
+  const find = () => db.prepare(`${POSTS} AND kind = ? AND id = ?`).get(kind, id) as unknown as WallPost | undefined;
+  const post = find();
+  if (!post) return;
+  const { userId } = post;
+  if (!isReading(db, userId)) return growFromWall(db, kind, id);
+  const nodes = await reader.pickFromWall(post.text, kind);
+  // Each step takes a moment: the post may be deleted by now, or reading turned off.
+  if (!find()) return;
+  if (!isReading(db, userId)) return growFromWall(db, kind, id);
+  const thoughts = await reader.place(nodes, knownThings(db, userId));
+  if (!find()) return;
+  if (!isReading(db, userId)) return growFromWall(db, kind, id);
+  if (thoughts.length === 0) return;
   db.exec('BEGIN IMMEDIATE');
   try {
-    addThoughts(db, userId, thoughts, { room: MAX_MAP_NODES - countNodes(db, userId), now: now(), wallAnswerId: answerId });
+    addThoughts(db, userId, thoughts, {
+      room: MAX_MAP_NODES - countNodes(db, userId),
+      now: now(),
+      wallAnswerId: kind === 'answer' ? id : null,
+      wallPromptId: kind === 'prompt' ? id : null,
+    });
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
-  await chooseNextQuestion(db, reader, userId);
 }
 
 export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveMapView | null {
   const map = db
-    .prepare('SELECT share_token AS shareToken, asked, reading, next_question AS next, updated_at AS updatedAt FROM love_maps WHERE user_id = ?')
+    .prepare('SELECT share_token AS shareToken, asked, next_question AS next, updated_at AS updatedAt FROM love_maps WHERE user_id = ?')
     .get(userId) as
-    | { shareToken: string | null; asked: string; reading: number; next: string | null; updatedAt: number }
+    | { shareToken: string | null; asked: string; next: string | null; updatedAt: number }
     | undefined;
   if (!map) {
     return null;
@@ -437,7 +467,7 @@ export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveM
   const guessed = linkNodes(rows.map((row) => ({ id: Number(row.id), category: row.category, theme: row.theme })));
   return {
     shareToken: map.shareToken,
-    reading: Number(map.reading) === 1,
+    reading: isReading(db, userId),
     links: [...guessed.filter(([, later]) => !read.some(([, b]) => b === later)), ...read],
     growth: {
       questions: nextQuestions(map.asked, map.next),
@@ -545,10 +575,10 @@ export function findSharedMap(db: DatabaseSync, token: unknown): { userId: strin
 }
 
 /** Lays a visitor's nodes over a shared map. Stores nothing. */
-export function overlapWithShared(db: DatabaseSync, ownerId: string, visitor: readonly LoveNode[]): OverlapResult {
+export function overlapWithShared(db: DatabaseSync, ownerId: string, visitor: readonly LoveNode[], meaning?: Meaning): OverlapResult {
   const profiles = loadProfiles(db);
   const owner = profiles.get(ownerId) ?? { id: ownerId, nodes: [] };
-  const overlap = computeOverlap({ id: 'visitor', nodes: [...visitor] }, owner, rarityIndexFor(profiles.values()));
+  const overlap = computeOverlap({ id: 'visitor', nodes: [...visitor] }, owner, rarityIndexFor(profiles.values()), meaning);
   return { ...toOverlapView(overlap), score: overlap.score };
 }
 
@@ -570,7 +600,10 @@ export function exportLoveMap(db: DatabaseSync, userId: string): Record<string, 
     createdAt: new Date(Number(map.created_at)).toISOString(),
     updatedAt: new Date(Number(map.updated_at)).toISOString(),
     shareLinkOn: map.share_token !== null,
-    learnsFromWhatYouWrite: Number(map.reading) === 1,
+    letsAiReadWhatYouWrite: isReading(db, userId),
+    saidYesToAiAt: map.reading_at === null ? null : new Date(Number(map.reading_at)).toISOString(),
+    saidYesToWordingOf: map.reading_version,
+    nextQuestionChosenForYou: map.next_question,
     questionsAnswered: JSON.parse(String(map.asked)),
     seatSavedFor: seat ? new Date(Number(seat.dropAt)).toISOString() : null,
     things: (
@@ -581,6 +614,7 @@ export function exportLoveMap(db: DatabaseSync, userId: string): Record<string, 
       category: row.category,
       matchedAs: row.label,
       theme: row.theme,
+      subjects: row.subjects === null ? null : (JSON.parse(row.subjects) as string[]),
       addedAt: row.created_at === null ? null : new Date(Number(row.created_at)).toISOString(),
       timesMentioned: Number(row.mentions),
       fromTheWall: row.wall_answer_id !== null || row.wall_prompt_id !== null,
