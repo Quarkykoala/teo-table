@@ -1794,6 +1794,10 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
   };
 
+  // The first opt-in can be in flight before there is a map row to update.
+  // Only the latest save may finish, and opting out or deleting the map cancels it.
+  const pendingMapSaves = new Map<string, Promise<unknown>>();
+
   app.post('/api/love-map', requireMember, requireAgreement, guardWrites, settled(async (req, res) => {
     const userId = String(res.locals.userId);
     const answers = readAnswers(req.body);
@@ -1805,7 +1809,14 @@ export function createApp(options: CreateAppOptions): express.Express {
     // Someone's first map comes with their yes, if they gave one. After that only the switch on the map page counts.
     const saysYes = mapReader !== null && countNodes(db, userId) === 0 && bodyOf(req).readingVersion === READING_VERSION;
     const mayRead = (): boolean => saysYes || isReading(db, userId);
-    const found = await tryReading(mayRead(), (reader) => reader.pick(answers.value, MAX_NODES));
+    const pending = tryReading(mayRead(), (reader) => reader.pick(answers.value, MAX_NODES));
+    pendingMapSaves.set(userId, pending);
+    const found = await pending;
+    if (pendingMapSaves.get(userId) !== pending) {
+      res.status(409).json({ error: 'Your map or reading choice changed. Reload the page before saving again.' });
+      return;
+    }
+    pendingMapSaves.delete(userId);
     if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL').get(userId)) {
       res.status(401).json({ error: 'This account was deleted.' });
       return;
@@ -1860,13 +1871,16 @@ export function createApp(options: CreateAppOptions): express.Express {
   // Saying no always works: before the terms are agreed to again, and while the feature is switched off.
   app.delete('/api/love-map/reading', requireMember, (_req: Request, res: Response) => {
     const userId = String(res.locals.userId);
+    pendingMapSaves.delete(userId);
     stopReading(db, userId);
     wallOrder?.forget();
     res.json({ map: getLoveMap(db, userId, now()) });
   });
 
   app.delete('/api/love-map', requireMember, guardWrites, (_req: Request, res: Response) => {
-    forgetLoveMap(db, String(res.locals.userId));
+    const userId = String(res.locals.userId);
+    pendingMapSaves.delete(userId);
+    forgetLoveMap(db, userId);
     wallOrder?.forget();
     res.json({ map: null });
   });

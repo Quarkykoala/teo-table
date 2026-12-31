@@ -1,7 +1,7 @@
 /** What the map reader may see, and how a map responds (spec 009). Gemini is replaced by a stand-in. */
 
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { candidateQuotes, wholeThoughts } from '../lovemap/nodeExtractor.ts';
@@ -120,6 +120,47 @@ test('the reader is off until a member turns it on', async () => {
     assert.equal((await call('POST', '/api/love-map', { answers: ANSWERS, readingVersion: READING_VERSION })).body.map.reading, false);
   });
 });
+
+for (const { action, saveFirst, deletePath } of [
+  { action: 'opting out before a map exists', saveFirst: false, deletePath: '/api/love-map/reading' },
+  { action: 'saving without AI in another tab', saveFirst: false, deletePath: null },
+  { action: 'saving and opting out in another tab', saveFirst: true, deletePath: '/api/love-map/reading' },
+  { action: 'deleting the map', saveFirst: true, deletePath: '/api/love-map' },
+]) {
+  test(`a slow first opt-in cannot undo ${action}`, async () => {
+    const gemini = standIn(PICKS);
+    const gate = new EventEmitter();
+    const slow: Decide = async (...args) => {
+      if (gemini.sent.length) return gemini.decide(...args);
+      const reply = gemini.decide(...args);
+      gate.emit('reading');
+      await once(gate, 'resume');
+      return reply;
+    };
+    await withMember(slow, async ({ call, idle }) => {
+      const body = { answers: ANSWERS, readingVersion: READING_VERSION };
+      const reading = once(gate, 'reading');
+      const pending = call('POST', '/api/love-map', body);
+      await Promise.race([reading, pending.then(() => assert.fail('expected the first save to wait for the reader'))]);
+      if (saveFirst) {
+        assert.equal((await call('POST', '/api/love-map', body)).body.map.reading, true);
+        await idle();
+      }
+      const changed = deletePath
+        ? await call('DELETE', deletePath)
+        : await call('POST', '/api/love-map', { answers: ANSWERS });
+      assert.equal(changed.status, 200);
+      assert.equal(changed.body.map?.reading ?? false, false);
+      const sent = gemini.sent.length;
+      gate.emit('resume');
+      const stale = await pending;
+      await idle();
+      assert.deepEqual((await call('GET', '/api/love-map')).body.map, changed.body.map);
+      assert.equal(gemini.sent.length, sent, 'no more requests go to the reader');
+      assert.equal(stale.status, 409);
+    });
+  });
+}
 
 test('a map picks the telling quotes, connects them, and chooses the next question', async () => {
   const gemini = standIn(PICKS, [['make pancakes with my sister', 'I name my sourdough starters', 1.2]]);
