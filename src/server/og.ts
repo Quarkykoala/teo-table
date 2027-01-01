@@ -1,12 +1,12 @@
 import type { Request } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
+import { INTRO } from '../intro.ts';
 import type { WallPrompt } from '../types.ts';
 import { validatePromptId } from './validation.ts';
 import { getPromptById } from './wall.ts';
 
 export const DEFAULT_TITLE = 'TwoTable — Written by people. Read by people.';
-export const DEFAULT_DESCRIPTION =
-  "A shared wall of prompts answered by real people, not AI. Read each other's answers, post under your name or anonymously.";
+export const DEFAULT_DESCRIPTION = INTRO;
 export const OG_IMAGE_PATH = '/og-image.png';
 
 export interface PageMeta {

@@ -18,6 +18,7 @@ import { SketchHero } from './components/SketchHero';
 import { TablePage } from './components/TablePage';
 import { Suggestions } from './components/Suggestions';
 import { WelcomeStrip } from './components/WelcomeStrip';
+import { INTRO } from './intro';
 import {
   clearWelcomePending,
   isWelcomePending,
@@ -26,7 +27,7 @@ import {
 import { WaitlistForm } from './components/WaitlistForm';
 import { KeyRound } from 'lucide-react';
 import { PASSKEY_SIGNIN_CANCELLED_NOTE, PasskeyCancelled, signInWithPasskey } from './passkey';
-import type { WallAnswer, WallPrompt, WallSort, WallUser } from './types';
+import type { WallAnswer, WallPage, WallPrompt, WallSort, WallUser } from './types';
 import { scrollAndFocusJoinTarget } from './utils/focusJoin';
 import { readSessionHint, shouldShowHero, writeSessionHint } from './utils/sessionHint';
 import { parseLocation, type WallLocation } from './utils/location';
@@ -90,6 +91,7 @@ export default function App() {
   const sessionRequestRef = useRef(0);
 
   const [prompts, setPrompts] = useState<WallPrompt[]>([]);
+  const [daily, setDaily] = useState<WallPage['daily']>();
   const [sort, setSort] = useState<WallSort>(readSortFromSearch);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -126,6 +128,7 @@ export default function App() {
         return;
       }
       hasLoadedRef.current = true;
+      setDaily(page.daily);
       const previous = promptsRef.current;
       if (showLoading || previous.length === 0) {
         promptsRef.current = page.prompts;
@@ -280,6 +283,13 @@ export default function App() {
     void loadWall(true, sort);
   }, [location.route, sort]);
 
+  // Merge the new day into the current feed so older threads and open composers stay mounted.
+  useEffect(() => {
+    if (location.route !== 'wall' || !daily || loadingOlder) return;
+    const timer = window.setTimeout(() => void loadWall(false, sort), Math.max(1000, daily.refreshAt - Date.now() + 1000));
+    return () => window.clearTimeout(timer);
+  }, [daily, location.route, sort, loadingOlder]);
+
   const handleSortChange = (nextSort: WallSort): void => {
     if (nextSort === sort) {
       return;
@@ -371,16 +381,19 @@ export default function App() {
   };
 
   const handleJumpToFirstAnswer = (): void => {
-    const firstPrompt = prompts[0];
-    if (firstPrompt) {
+    const promptId = daily?.promptId ?? prompts[0]?.id;
+    if (promptId) {
       const textarea = document.getElementById(
-        `answer-text-${firstPrompt.id}`,
+        `answer-text-${promptId}`,
       ) as HTMLTextAreaElement | null;
       if (textarea) {
         textarea.scrollIntoView({ behavior: 'smooth', block: 'center' });
         textarea.focus({ preventScroll: true });
         return;
       }
+      // Today's question may be on a later page of a busy Wall.
+      navigateToPrompt(promptId);
+      return;
     }
     setComposerExpandSignal((count) => count + 1);
   };
@@ -452,6 +465,7 @@ export default function App() {
   };
 
   const navigateToMap = (): void => {
+    if (showWelcome) handleDismissWelcome();
     if (window.location.pathname !== '/map' || window.location.hash !== '') {
       window.history.pushState(null, '', '/map');
     }
@@ -763,11 +777,10 @@ export default function App() {
             <SketchHero labelledBy="reader-heading">
               <p className="wall-kicker animate-editorial-up stagger-1">Written by people. Read by people.</p>
               <h1 className="wall-headline animate-editorial-up stagger-2" id="reader-heading">
-                Ask the table something—<em>and hear real people answer.</em>
+                Who else takes <em>the long way home?</em>
               </h1>
               <p className="wall-lede animate-editorial-up stagger-3">
-                Anyone can read the wall. To ask or answer you need an invite from a member, so every
-                voice here belongs to a real person someone vouched for.
+                {INTRO}
               </p>
               <div className="sketch-hero-actions animate-editorial-up stagger-4" ref={joinActionsRef}>
                 <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={signingIn}>
@@ -840,10 +853,10 @@ export default function App() {
             {signedIn && showWelcome ? (
               <WelcomeStrip
                 displayName={displayName}
-                invitesLeft={invitesLeft}
+                onMakeMap={navigateToMap}
+                hasDailyPrompt={Boolean(daily?.promptId)}
                 hasPrompts={prompts.length > 0}
                 onAnswerQuestion={handleJumpToFirstAnswer}
-                onShareInvite={() => setInvitesOpen(true)}
                 onDismiss={handleDismissWelcome}
               />
             ) : null}
@@ -884,6 +897,9 @@ export default function App() {
               </div>
               <p className="wall-sort-caption">
                 {sort === 'activity' ? 'Ordered by latest human answer' : 'Ordered by newest prompt'}
+                {daily?.promptId && daily.promptId !== prompts[0]?.id ? (
+                  <> · <a className="daily-prompt-link" href={`/prompts/${daily.promptId}`}>Today’s prompt</a></>
+                ) : null}
               </p>
             </div>
 
@@ -934,6 +950,7 @@ export default function App() {
                   <PromptCard
                     key={prompt.id}
                     prompt={prompt}
+                    today={prompt.id === daily?.promptId}
                     signedIn={showMemberUI}
                     sessionExpired={sessionExpired}
                     onReauth={handleReauth}

@@ -10,6 +10,7 @@ import { createDatabase, seedIfEmpty } from './src/server/db.ts';
 import { createEmailSenderFromEnv } from './src/server/email.ts';
 import { renderPromptPageHtml, resolveOrigin } from './src/server/og.ts';
 import { startDropSchedule } from './src/server/drop.ts';
+import { startDailyPrompts } from './src/server/dailyPrompt.ts';
 import { addWallToSavedMaps, repairSavedMaps } from './src/server/loveMap.ts';
 import { createDecisionsFromEnv } from './src/server/decide.ts';
 import { parseDropSchedule } from './src/server/dropSchedule.ts';
@@ -58,6 +59,7 @@ async function startServer(): Promise<void> {
     console.log(`Encrypted ${encryptedCount} waitlist address(es) stored before WAITLIST_ENCRYPTION_KEY was set.`);
   }
   const dropSchedule = parseDropSchedule(process.env);
+  const dailyPrompts = startDailyPrompts(db, dropSchedule.timeZone);
   const retention = startRetentionSchedule(db);
   const decisions = createDecisionsFromEnv(process.env, !IS_DEV);
   const drop = startDropSchedule(db, decisions.learning);
@@ -238,6 +240,7 @@ async function startServer(): Promise<void> {
     sessionPurge.stop();
     retention.stop();
     drop.stop();
+    dailyPrompts.stop();
     if (dripTimer) {
       clearInterval(dripTimer);
       dripTimer = null;

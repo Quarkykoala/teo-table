@@ -1,23 +1,22 @@
 /** Compact, dismissible welcome strip shown on the wall right after passkey registration. */
 
 import { X } from 'lucide-react';
-import { welcomeSubtitle } from './welcomeState';
 
 interface WelcomeStripProps {
   displayName: string;
-  invitesLeft: number;
+  onMakeMap: () => void;
+  hasDailyPrompt: boolean;
   hasPrompts: boolean;
   onAnswerQuestion: () => void;
-  onShareInvite: () => void;
   onDismiss: () => void;
 }
 
 export function WelcomeStrip({
   displayName,
-  invitesLeft,
+  onMakeMap,
+  hasDailyPrompt,
   hasPrompts,
   onAnswerQuestion,
-  onShareInvite,
   onDismiss,
 }: WelcomeStripProps) {
   return (
@@ -37,23 +36,24 @@ export function WelcomeStrip({
       <h1 className="welcome-strip-title" id="welcome-strip-heading">
         Welcome to the table, {displayName}
       </h1>
-      <p className="welcome-strip-copy">{welcomeSubtitle(invitesLeft)}</p>
+      <p className="welcome-strip-copy">
+        Answer three questions to see what stands out on your map. Then you can save a seat for the nightly drop.
+      </p>
 
       <div className="welcome-strip-actions">
         <button
           type="button"
           className="button-primary welcome-strip-cta"
-          onClick={onAnswerQuestion}
+          onClick={onMakeMap}
         >
-          {hasPrompts ? 'Answer a question' : 'Ask a question'}
+          Make my Identity Map
         </button>
         <button
           type="button"
           className="button-secondary welcome-strip-cta"
-          data-invites-trigger="true"
-          onClick={onShareInvite}
+          onClick={onAnswerQuestion}
         >
-          Share an invite
+          {hasDailyPrompt ? 'Answer today’s prompt' : hasPrompts ? 'Answer a question' : 'Ask a question'}
         </button>
       </div>
     </section>

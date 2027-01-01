@@ -11,6 +11,7 @@ import { GrowMap } from './GrowMap';
 import { LivingMap } from './LivingMap';
 import { CategoryKey } from './MapDrawing';
 import { MapQuestions } from './MapQuestions';
+import { MapFrequency, MapRarity } from './MapRarity';
 import { READING_TITLE, ReadingText } from './ReadingChoice';
 
 interface LoveMapPageProps {
@@ -167,10 +168,8 @@ function MyMap({ map, act, busy, error, note, onRemake }: MyMapProps) {
               </p>
             ) : null}
             <div className="form-row">
-              <span className="meta">
-                {node.others === 0
-                  ? 'Nobody else has this yet'
-                  : `${node.others} other ${node.others === 1 ? 'person has' : 'people have'} something like this`}
+              <span className="map-frequency">
+                <MapFrequency others={node.others} total={map.mapCount} />
               </span>
               {map.nodes.length > MIN_MAP_NODES ? (
                 <button type="button" className="link-button" onClick={() => void act(() => removeLoveNode(node.id))} disabled={busy}>
@@ -376,6 +375,7 @@ export default function LoveMapPage(props: LoveMapPageProps) {
     <div className="wall-column map-page">
       <h1 className="page-title">{me?.displayName ? `${me.displayName}’s Identity Map` : 'Your Identity Map'}</h1>
       <p className="page-subtitle">Only you can see the whole map.</p>
+      <MapRarity nodes={map.nodes} mapCount={map.mapCount} />
       <DropPanel onMeUpdated={onMeUpdated} onNavigateTable={onNavigateTable} />
       <div ref={mapRef} className="map-anchor">
         <MyMap map={map} act={act} busy={busy} error={error} note={note} onRemake={() => setMaking(true)} />

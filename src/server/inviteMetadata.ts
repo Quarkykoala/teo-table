@@ -7,6 +7,7 @@
  */
 
 import type { Request } from 'express';
+import { INTRO } from '../intro.ts';
 import type { InviteLookup } from './accounts.ts';
 
 export const INVITE_LOOKUP_TIMEOUT_MS = 100;
@@ -14,8 +15,7 @@ export const OG_IMAGE_PATH = '/og-invite.png';
 export const OG_IMAGE_WIDTH = 1200;
 export const OG_IMAGE_HEIGHT = 630;
 export const OG_IMAGE_ALT = 'A blue-ink drawing of people talking across a café table on warm paper — TwoTable';
-export const INVITE_DESCRIPTION =
-  'A shared wall of prompts answered by real people, not AI. Join with this invite link to ask and answer.';
+export const INVITE_DESCRIPTION = INTRO;
 export const GENERIC_INVITE_TITLE = "You're invited to TwoTable";
 
 export interface InvitePageMetadata {

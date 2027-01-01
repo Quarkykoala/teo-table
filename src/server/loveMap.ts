@@ -17,6 +17,7 @@ import {
 import { READING_VERSION } from '../legal.ts';
 import { slug, type Category, type LoveNode, type Profile } from '../lovemap/types.ts';
 import type { Known, MapReader, Thought } from './mapReader.ts';
+import { calendarDay, nextMidnight } from './dropSchedule.ts';
 import type { LoveMapView, OverlapResult, OverlapView } from '../types.ts';
 import { isPlainObject, validatePost, type Result } from './validation.ts';
 
@@ -152,11 +153,16 @@ export function saveLoveMap(
   }
 }
 
-/** Never answered first, led by the one that follows best from the map, then the ones answered longest ago. */
-function nextQuestions(asked: string, chosen: string | null): string[] {
+/** Start with the reader's pick if available. Rotate even when the member hasn't answered. */
+function nextQuestions(asked: string, chosen: string | null, daysOpen: number): string[] {
   const done = JSON.parse(asked) as string[];
   const place = (id: string): number => (id === chosen && !done.includes(id) ? -2 : done.lastIndexOf(id));
-  return GROW_QUESTIONS.map((question) => question.id).sort((a, b) => place(a) - place(b));
+  const ordered = GROW_QUESTIONS.map((question) => question.id).sort((a, b) => place(a) - place(b));
+  const unseen = ordered.filter((id) => !done.includes(id)).length;
+  // When fewer than two are left, bring back older questions but keep the last answer at the back.
+  const count = unseen > 1 ? unseen : ordered.length - 1;
+  const start = daysOpen % count;
+  return [...ordered.slice(start, count), ...ordered.slice(0, start), ...ordered.slice(count)];
 }
 
 export type GrowOutcome =
@@ -442,7 +448,7 @@ export async function learnFromWall(
   }
 }
 
-export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveMapView | null {
+export function getLoveMap(db: DatabaseSync, userId: string, now: number, timeZone: string): LoveMapView | null {
   const map = db
     .prepare('SELECT share_token AS shareToken, asked, next_question AS next, updated_at AS updatedAt FROM love_maps WHERE user_id = ?')
     .get(userId) as
@@ -452,12 +458,10 @@ export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveM
     return null;
   }
   const rows = db.prepare('SELECT * FROM love_nodes WHERE user_id = ? ORDER BY id').all(userId) as unknown as NodeRow[];
-  const index = rarityIndexFor(loadProfiles(db).values());
-  const others = db.prepare(
-    `SELECT COUNT(*) AS n FROM love_nodes n JOIN users u ON u.id = n.user_id
-      WHERE n.concept = ? AND n.user_id <> ? AND u.banned_at IS NULL`,
-  );
+  const profiles = loadProfiles(db);
+  const index = rarityIndexFor(profiles.values());
   const opensAt = Number(map.updatedAt) + GROW_EVERY_MS;
+  const daysOpen = now > opensAt ? calendarDay(now, timeZone) - calendarDay(opensAt, timeZone) : 0;
   const read = (
     db
       .prepare('SELECT l.earlier_id AS a, l.later_id AS b FROM love_links l JOIN love_nodes n ON n.id = l.later_id WHERE n.user_id = ?')
@@ -467,11 +471,13 @@ export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveM
   const guessed = linkNodes(rows.map((row) => ({ id: Number(row.id), category: row.category, theme: row.theme })));
   return {
     shareToken: map.shareToken,
+    mapCount: profiles.size,
     reading: isReading(db, userId),
     links: [...guessed.filter(([, later]) => !read.some(([, b]) => b === later)), ...read],
     growth: {
-      questions: nextQuestions(map.asked, map.next),
+      questions: nextQuestions(map.asked, map.next, daysOpen),
       opensAt: opensAt > now ? opensAt : null,
+      refreshAt: nextMidnight(now, timeZone),
       full: rows.length >= MAX_MAP_NODES,
     },
     nodes: rows.map((row) => ({
@@ -480,7 +486,7 @@ export function getLoveMap(db: DatabaseSync, userId: string, now: number): LoveM
       category: row.category,
       said: row.said,
       rarity: Math.round(index.weight(row.concept) * 100) / 100,
-      others: Number((others.get(row.concept, userId) as { n: number }).n),
+      others: Math.max(0, index.usersWith(row.concept) - 1),
       addedAt: row.created_at === null ? null : Number(row.created_at),
       mentions: Number(row.mentions),
       fromWall: row.wall_answer_id !== null ? 'answer' : row.wall_prompt_id !== null ? 'prompt' : null,

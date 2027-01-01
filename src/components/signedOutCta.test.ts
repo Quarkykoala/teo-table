@@ -71,6 +71,25 @@ describe('PromptCard signed-out CTA rendering', () => {
     await vite.close();
   });
 
+  test('only today’s shared prompt is highlighted and scheduled posts have no fabricated writing time', () => {
+    const render = (today: boolean) => renderToStaticMarkup(createElement(PromptCard, {
+      prompt: { ...samplePrompt, scheduled: true, composeMs: 0 },
+      today,
+      signedIn: false,
+      onAnswerPosted: () => {},
+      onHidden: () => {},
+    }));
+    const today = render(true);
+    const earlier = render(false);
+    assert.match(today, /Today’s prompt/);
+    assert.match(earlier, /Daily prompt/);
+    assert.doesNotMatch(earlier, /Today’s prompt/);
+    for (const card of [today, earlier]) {
+      assert.doesNotMatch(card.split('class="prompt-text"')[0], /written in/);
+      assert.match(card, /written in/, 'the member’s answer keeps its writing time');
+    }
+  });
+
   test('signed-out PromptCard renders "Answer this prompt" trigger when onRequestJoin is provided', () => {
     const html = renderToStaticMarkup(
       createElement(PromptCard, {

@@ -75,6 +75,8 @@ export type WallSort = 'activity' | 'newest';
 
 export interface WallPrompt {
   id: number;
+  /** Scheduled by TwoTable, so there is no human typing time to show. */
+  scheduled?: boolean;
   author: string;
   anonymous: boolean;
   text: string;
@@ -91,6 +93,8 @@ export interface WallPrompt {
 
 export interface WallPage {
   prompts: WallPrompt[];
+  /** Today's shared thread is a normal prompt. Only the first page needs its id. */
+  daily?: { promptId: number | null; refreshAt: number };
   nextBefore: number | null;
   nextCursor: string | null;
 }
@@ -245,6 +249,8 @@ export interface LoveNodeView {
 }
 
 export interface LoveMapView {
+  /** Non-empty maps of live members, including the owner. */
+  mapCount: number;
   nodes: LoveNodeView[];
   /** Pairs of node ids that belong together. Every thing on a map is connected to something. */
   links: Array<[number, number]>;
@@ -253,6 +259,8 @@ export interface LoveMapView {
     questions: string[];
     /** When the next question opens, or null when it is open now. */
     opensAt: number | null;
+    /** Next local midnight in the drop time zone. */
+    refreshAt: number;
     full: boolean;
   };
   /** The member said yes to “Let AI read what I write”, in its current wording. */

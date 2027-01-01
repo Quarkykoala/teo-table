@@ -42,14 +42,3 @@ export function clearWelcomePending(storage: StorageLike | null = defaultStorage
     // Ignore storage restrictions.
   }
 }
-
-export function welcomeSubtitle(invitesLeft: number): string {
-  const safeCount = typeof invitesLeft === 'number' && invitesLeft > 0 ? Math.floor(invitesLeft) : 0;
-  if (safeCount === 0) {
-    return 'Your passkey is ready. Start by answering a question below.';
-  }
-  if (safeCount === 1) {
-    return 'Your passkey is ready. Start by answering a question below, or share your invite.';
-  }
-  return `Your passkey is ready. Start by answering a question below, or share one of your ${safeCount} invites.`;
-}

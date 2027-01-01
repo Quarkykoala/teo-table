@@ -44,6 +44,15 @@ function wallClock(at: number, timeZone: string): number {
   return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
 }
 
+/** Consecutive local dates stay one apart on 23- and 25-hour days. */
+export function calendarDay(at: number, timeZone: string): number {
+  return Math.floor(wallClock(at, timeZone) / 86_400_000);
+}
+
+export function nextMidnight(now: number, timeZone: string): number {
+  return nextDropAt(now, { hour: 0, minute: 0, timeZone });
+}
+
 /** The first drop strictly after `now`. */
 export function nextDropAt(now: number, schedule: DropSchedule): number {
   const today = new Date(wallClock(now, schedule.timeZone));

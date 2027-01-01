@@ -277,6 +277,7 @@ export async function getWall(options: GetWallOptions = {}): Promise<WallPage> {
   const page = await request<WallPage>(`/api/wall?${params.toString()}`);
   return {
     prompts: page && Array.isArray(page.prompts) ? page.prompts : [],
+    daily: page?.daily,
     nextBefore: page && typeof page.nextBefore === 'number' ? page.nextBefore : null,
     nextCursor: page && typeof page.nextCursor === 'string' ? page.nextCursor : null,
   };

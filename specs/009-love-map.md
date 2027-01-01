@@ -17,9 +17,11 @@ A member answers three questions, typed or spoken, and gets a map made of their 
 - Stored per thing: quote, the sentence around it (shown only to its owner), concept, category, theme. The full answers are not stored.
 - Quotes with links, emails, phone numbers or handles are never made.
 - The owner can remove things (down to 3), make it again (this replaces everything), or delete it.
+- **Rarity at first save.** The owner immediately sees one of their least common details, in their own words. Tapping any mark shows its frequency too. Counts include the owner and use distinct maps of members who are neither banned nor deleted. Similar concepts count, regardless of wording. The first map has no comparison yet. Counts stay off overlap links and drop tables.
 
 ## A living map
-- **It grows.** One new question a day (it opens 20 hours after the last answer, so the same time tomorrow always works). Up to 4 new things per answer, 60 on a map. Questions never answered come first; a member can ask for a different one.
+- **It grows.** One question opens 20 hours after the last answer, so the same time tomorrow always works. Up to 4 new things per answer, 60 on a map. A member can ask for a different one.
+- **Daily rotation.** The map has its own 30 questions. Once open, the suggested question changes at midnight in `DROP_TIME_ZONE` even if skipped. Unanswered questions come first. Once fewer than two remain, older questions rejoin the rotation. An answer in progress stays on its original question. The public Wall’s separate daily thread uses the same calendar.
 - Growing never replaces anything. If an answer brings up something already there, its count goes up and its mark gets bigger. Nothing fades or is dropped by itself; a full map asks for room.
 - **Everything is connected:** to up to two earlier things in the same family, else the last of the same kind, else what was said just before. The family itself is never named.
 - **It moves.** Marks breathe, marks can be dragged and pull their neighbours, and a new thing drifts out from what it connects to. Tapping one lights up its neighbours and lists them.

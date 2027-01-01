@@ -3,6 +3,7 @@
 import { Check, Copy, KeyRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent } from 'react';
+import { INTRO } from '../intro';
 import { errorMessage, lookupInvite, regenerateRecoveryCodes } from '../api';
 import {
   PASSKEY_CREATE_CANCELLED_NOTE,
@@ -257,8 +258,7 @@ export function JoinPage({
         )}
       </h1>
       <p className="wall-lede animate-editorial-up stagger-3">
-        TwoTable is a wall of questions answered by real people. Members get in by invitation, so
-        everyone here was vouched for by someone.
+        {INTRO}
       </p>
 
       {signInNotice ? (

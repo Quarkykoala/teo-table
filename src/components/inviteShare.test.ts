@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { INTRO } from '../intro.ts';
 import {
   displayInviteCode,
   inviteLink,
@@ -21,6 +22,7 @@ test('invitePreviewTitle and inviteShareMessage include inviter name when presen
 
   const message = inviteShareMessage('ABCDEFGHJK', 'Alex', 'https://curiousdates.com');
   assert.match(message, /Alex invited you to TwoTable/);
+  assert.match(message, /three questions.*Identity Map.*nightly drop/);
   assert.match(message, /https:\/\/curiousdates\.com\/join\/ABCDEFGHJK$/);
 });
 
@@ -43,7 +45,7 @@ test('shareOrCopyInvite invokes navigator.share when supported', async () => {
   assert.equal(outcome, 'shared');
   assert.deepEqual(shared, {
     title: 'Alex invited you to TwoTable',
-    text: 'Alex invited you to TwoTable — a shared wall of prompts answered by real people, not AI.',
+    text: `Alex invited you to TwoTable. ${INTRO}`,
     url: 'https://curiousdates.com/join/ABCDEFGHJK',
   });
   assert.equal(copied, null);
@@ -84,6 +86,6 @@ test('shareOrCopyInvite falls back to copying TwoTable message and link when sha
   assert.equal(outcome, 'copied');
   assert.equal(
     copied,
-    'Alex invited you to TwoTable — a shared wall of prompts answered by real people, not AI.\nhttps://curiousdates.com/join/ABCDEFGHJK',
+    `Alex invited you to TwoTable. ${INTRO}\nhttps://curiousdates.com/join/ABCDEFGHJK`,
   );
 });

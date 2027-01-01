@@ -18,6 +18,7 @@ export const HIDDEN_REPORT_THRESHOLD = 3;
 
 interface PromptRow {
   id: number;
+  daily: number;
   text: string;
   anonymous: number;
   compose_ms: number;
@@ -83,6 +84,7 @@ export interface ReportInput {
 const PROMPT_SELECT = `
   SELECT p.id, p.text, p.anonymous, p.compose_ms, p.keystrokes, p.spoken_ms, p.spoken_chars, p.created_at, p.last_activity_at,
          u.display_name,
+         EXISTS (SELECT 1 FROM daily_prompts d WHERE d.prompt_id = p.id) AS daily,
          (SELECT COUNT(*) FROM reports r WHERE r.item_type = 'prompt' AND r.item_id = p.id) AS report_count
   FROM prompts p
   JOIN users u ON u.id = p.user_id
@@ -146,6 +148,7 @@ function toWallPrompt(db: DatabaseSync, row: PromptRow, viewerId?: string): Wall
   const lastActivityMs = row.last_activity_at > 0 ? row.last_activity_at : row.created_at;
   return {
     id: row.id,
+    ...(row.daily ? { scheduled: true } : {}),
     author: authorName(row.anonymous === 1, row.display_name),
     anonymous: row.anonymous === 1,
     text: row.text,

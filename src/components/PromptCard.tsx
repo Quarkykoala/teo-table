@@ -12,6 +12,7 @@ import { ShareButton } from './ShareButton';
 
 interface PromptCardProps {
   prompt: WallPrompt;
+  today?: boolean;
   /** Members can answer and report; readers can read, listen, and share. */
   signedIn: boolean;
   /** Render the prompt text as an <h1> on dedicated permalink pages. */
@@ -44,6 +45,7 @@ export function answerCountLabel(count: number): string {
 
 export function PromptCard({
   prompt,
+  today = false,
   signedIn,
   asHeading = false,
   highlightAnswerId = null,
@@ -94,7 +96,7 @@ export function PromptCard({
               </time>
             )}
             {' · '}
-            {formatCraft(prompt)}
+            {today ? <strong className="daily-prompt-label">Today’s prompt</strong> : prompt.scheduled ? 'Daily prompt' : formatCraft(prompt)}
             {showLatestActivity ? (
               <>
                 {' · '}
