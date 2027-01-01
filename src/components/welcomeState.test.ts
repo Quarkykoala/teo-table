@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { WelcomeStrip } from './WelcomeStrip.tsx';
 import {
   clearWelcomePending,
   isWelcomePending,
   markWelcomePending,
-  welcomeSubtitle,
   type StorageLike,
 } from './welcomeState.ts';
 
@@ -54,17 +56,15 @@ test('welcome state handles unavailable or throwing storage safely', () => {
   assert.equal(isWelcomePending(null), false);
 });
 
-test('welcomeSubtitle formats invite counts cleanly', () => {
-  assert.equal(
-    welcomeSubtitle(3),
-    'Your passkey is ready. Start by answering a question below, or share one of your 3 invites.',
-  );
-  assert.equal(
-    welcomeSubtitle(1),
-    'Your passkey is ready. Start by answering a question below, or share your invite.',
-  );
-  assert.equal(
-    welcomeSubtitle(0),
-    'Your passkey is ready. Start by answering a question below.',
-  );
+test('the first action leads to the map and the Wall stays available, even without a daily thread', () => {
+  const welcome = (hasPrompts: boolean, hasDailyPrompt: boolean) => renderToStaticMarkup(createElement(WelcomeStrip, {
+    displayName: 'Jo', hasPrompts, hasDailyPrompt,
+    onMakeMap: () => {}, onAnswerQuestion: () => {}, onDismiss: () => {},
+  }));
+  const withDaily = welcome(true, true);
+  assert.match(withDaily, /three questions.*nightly drop/);
+  assert.match(withDaily, /button-primary[^>]*>Make my Identity Map<.*Answer today’s prompt/);
+  assert.match(withDaily, /Dismiss welcome message/);
+  assert.match(welcome(true, false), /Answer a question/);
+  assert.match(welcome(false, false), /Ask a question/);
 });

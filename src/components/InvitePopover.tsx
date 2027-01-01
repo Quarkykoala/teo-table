@@ -87,9 +87,6 @@ export function InvitePopover({
       if (wrapperRef.current?.contains(target)) {
         return;
       }
-      if (target.closest('[data-invites-trigger="true"]')) {
-        return;
-      }
       const focusWasInside =
         document.activeElement instanceof Node &&
         Boolean(wrapperRef.current?.contains(document.activeElement));

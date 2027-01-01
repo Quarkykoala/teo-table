@@ -21,22 +21,24 @@ const whenOpens = (at: number): string => {
 };
 
 export function GrowMap({ growth, onDue, onGrown }: GrowMapProps) {
-  const [skipped, setSkipped] = useState(0);
+  const [selection, setSelection] = useState<{ id: string; refreshAt: number } | null>(null);
   const [text, setText] = useState('');
   const statsRef = useRef<ComposeStats | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { opensAt, full, questions } = growth;
-  const id = questions[skipped % questions.length];
+  const { opensAt, full, questions, refreshAt } = growth;
+  // A new day can change the suggestion, never the question someone is answering.
+  const id = selection && (text || selection.refreshAt === refreshAt) ? selection.id : questions[0];
   const question = GROW_QUESTIONS.find((entry) => entry.id === id) ?? GROW_QUESTIONS[0];
 
   const dueRef = useRef(onDue);
   dueRef.current = onDue;
+  const dueAt = full || text || busy ? null : opensAt ?? refreshAt;
   useEffect(() => {
-    if (opensAt === null) return;
-    const timer = window.setTimeout(() => dueRef.current(), Math.max(1000, opensAt - Date.now() + 500));
+    if (dueAt == null) return;
+    const timer = window.setTimeout(() => dueRef.current(), Math.max(1000, dueAt - Date.now() + 500));
     return () => window.clearTimeout(timer);
-  }, [opensAt]);
+  }, [dueAt]);
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -72,6 +74,7 @@ export function GrowMap({ growth, onDue, onGrown }: GrowMapProps) {
                 initialStats={null}
                 onChange={(value, stats) => {
                   statsRef.current = stats;
+                  setSelection({ id: question.id, refreshAt });
                   setText(value);
                   if (error) setError(null);
                 }}
@@ -89,7 +92,7 @@ export function GrowMap({ growth, onDue, onGrown }: GrowMapProps) {
                     statsRef.current = null;
                     setText('');
                     setError(null);
-                    setSkipped((count) => count + 1);
+                    setSelection({ id: questions[(questions.indexOf(id) + 1) % questions.length], refreshAt });
                   }}
                 >
                   Ask me something else

@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import type { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import type { LoveMapView } from '../types.ts';
 import { createRootInvites } from './accounts.ts';
 import { createApp } from './app.ts';
 import { createDatabase } from './db.ts';
@@ -14,7 +15,7 @@ import { extractNodes } from '../lovemap/nodeExtractor.ts';
 import { linkNodes, placeMemory } from '../lovemap/layout.ts';
 import { addWallToSavedMaps, repairSavedMaps } from './loveMap.ts';
 import { postNodes } from '../lovemap/nodeExtractor.ts';
-import { GROW_EVERY_MS, MAX_MAP_NODES } from '../lovemap/questions.ts';
+import { GROW_EVERY_MS, GROW_QUESTIONS, MAX_MAP_NODES } from '../lovemap/questions.ts';
 import { fakePasskeys, joinWithInvite } from './fakePasskeys.ts';
 import { runRetention } from './retention.ts';
 import { ROOM_TTL_MS } from './rooms.ts';
@@ -152,6 +153,34 @@ test('a map holds only the member’s own words, and keeps the hidden concept of
   });
 });
 
+test('rarity on save and reload counts real maps, never the matching weights or inactive accounts', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    const b = await ctx.member('Ben');
+    const c = await ctx.member('Chen');
+    const read = async (): Promise<LoveMapView> => (await a.call('GET', '/api/love-map')).body.map;
+    const books = (saved: LoveMapView) => saved.nodes.find((item) => item.quote.includes('old books'))!;
+    const first: LoveMapView = await map(a);
+    assert.equal(first.mapCount, 1, 'members without a map do not count');
+    assert.ok(first.nodes.every((node) => node.others === 0));
+    assert.ok(books(first).rarity < 0.3, 'reading still gets its broad-topic penalty for matching');
+    const second: LoveMapView = await map(b, TEA_TOO);
+    assert.equal(second.mapCount, 2);
+    assert.equal(books(second).others, 1);
+    assert.equal(second.nodes.find((node) => node.quote.includes('film cameras'))?.others, 0);
+    await map(c, TEA_TOO);
+    const refreshed = await read();
+    assert.equal(refreshed.mapCount, 3);
+    assert.equal(books(refreshed).others, 2);
+    assert.equal(JSON.stringify(refreshed).includes('film cameras'), false);
+    ctx.db.prepare('UPDATE users SET banned_at = ? WHERE id = ?').run(BASE, b.id);
+    ctx.db.prepare('UPDATE users SET deleted_at = ? WHERE id = ?').run(BASE, c.id);
+    const alone = await read();
+    assert.equal(alone.mapCount, 1);
+    assert.ok(alone.nodes.every((node) => node.others === 0));
+  });
+});
+
 test('a map grows by one answer a day, keeps what was there, and notices what comes up again', async () => {
   await withServer(async (ctx) => {
     const a = await ctx.member('Asha');
@@ -182,6 +211,35 @@ test('a map grows by one answer a day, keeps what was there, and notices what co
     assert.equal(grown.body.map.growth.questions.at(-1), asked, 'answered questions go to the back');
     assert.equal((await grow('awake', 'I think about film cameras')).status, 409, 'one a day');
     assert.equal((await ctx.visitor('POST', '/api/love-map/grow', { question: 'kept', ...typed(answer) })).status, 401);
+  });
+});
+
+test('an unanswered map question stays put today and changes each following day, even after a skipped week', async () => {
+  await withServer(async (ctx) => {
+    const a = await ctx.member('Asha');
+    await map(a);
+    const growth = async () => (await a.call('GET', '/api/love-map')).body.map.growth;
+    ctx.set(BASE + GROW_EVERY_MS);
+    const first = await growth();
+    assert.equal(first.opensAt, null);
+    // The test server uses the default Asia/Kolkata drop clock.
+    assert.equal(new Date(first.refreshAt).toISOString().slice(11), '18:30:00.000Z');
+    ctx.set(first.refreshAt - 1);
+    assert.deepEqual(await growth(), first);
+    const seen = new Set([first.questions[0]]);
+    for (let day = 0; day < 29; day++) {
+      ctx.set(first.refreshAt + day * DAY);
+      seen.add((await growth()).questions[0]);
+    }
+    assert.equal(seen.size, 30);
+    assert.equal(new Set(GROW_QUESTIONS.map((q) => q.text)).size, GROW_QUESTIONS.length);
+    // A reply started yesterday still belongs to yesterday's question.
+    const reply = await a.call('POST', '/api/love-map/grow', { question: first.questions[0], ...typed('My old film cameras') });
+    assert.equal(reply.status, 200);
+    ctx.set(ctx.now() + GROW_EVERY_MS + 7 * DAY);
+    const later = await growth();
+    assert.notEqual(later.questions[0], first.questions[0]);
+    assert.equal(later.questions.at(-1), first.questions[0]);
   });
 });
 

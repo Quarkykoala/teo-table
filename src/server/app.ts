@@ -74,6 +74,7 @@ import {
 } from './rooms.ts';
 import { askQuestion, getDrop, giveUpSeat, passTable, reportDropPartner, saveSeat } from './drop.ts';
 import { DEFAULT_DROP_SCHEDULE, type DropSchedule } from './dropSchedule.ts';
+import { getDailyPrompt } from './dailyPrompt.ts';
 import {
   checkGrowth,
   chooseNextQuestion,
@@ -1484,6 +1485,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       before: before.value,
       limit: parseLimit(req.query.limit),
     });
+    if (!cursor.value && !before.value) page.daily = getDailyPrompt(db, now(), dropSchedule.timeZone);
     res.json(page);
   });
 
@@ -1779,8 +1781,10 @@ export function createApp(options: CreateAppOptions): express.Express {
 
   // ---------- the Identity Map and the nightly drop (spec 009) ----------
 
+  const currentMap = (userId: string) => getLoveMap(db, userId, now(), dropSchedule.timeZone);
+
   app.get('/api/love-map', requireMember, (_req: Request, res: Response) => {
-    res.json({ map: getLoveMap(db, String(res.locals.userId), now()), canRead: mapReader !== null });
+    res.json({ map: currentMap(String(res.locals.userId)), canRead: mapReader !== null });
   });
 
   /** The reader's result, or null when it is off, slow or down. The word list takes over then. */
@@ -1835,7 +1839,7 @@ export function createApp(options: CreateAppOptions): express.Express {
         await chooseNextQuestion(db, mapReader, userId);
       });
     }
-    res.json({ map: getLoveMap(db, userId, now()) });
+    res.json({ map: currentMap(userId) });
   }));
 
   app.post('/api/love-map/grow', requireMember, requireAgreement, guardWrites, settled(async (req, res) => {
@@ -1854,7 +1858,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     if (mapReader) mapQueue.add(() => chooseNextQuestion(db, mapReader, userId));
-    res.json({ map: getLoveMap(db, userId, now()), added: result.added, returned: result.returned });
+    res.json({ map: currentMap(userId), added: result.added, returned: result.returned });
   }));
 
   /** The page says which wording it showed, so a page left open from before a change cannot say yes to the new one. */
@@ -1865,7 +1869,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       return;
     }
     startReading(db, userId, now());
-    res.json({ map: getLoveMap(db, userId, now()) });
+    res.json({ map: currentMap(userId) });
   });
 
   // Saying no always works: before the terms are agreed to again, and while the feature is switched off.
@@ -1874,7 +1878,7 @@ export function createApp(options: CreateAppOptions): express.Express {
     pendingMapSaves.delete(userId);
     stopReading(db, userId);
     wallOrder?.forget();
-    res.json({ map: getLoveMap(db, userId, now()) });
+    res.json({ map: currentMap(userId) });
   });
 
   app.delete('/api/love-map', requireMember, guardWrites, (_req: Request, res: Response) => {
@@ -1897,13 +1901,13 @@ export function createApp(options: CreateAppOptions): express.Express {
       res.status(409).json({ error: 'A map needs at least 3 things. Make a new one, or delete it.' });
       return;
     }
-    res.json({ map: getLoveMap(db, userId, now()) });
+    res.json({ map: currentMap(userId) });
   });
 
   app.post('/api/love-map/link', requireMember, requireAgreement, guardWrites, (req: Request, res: Response) => {
     const userId = String(res.locals.userId);
     setShareLink(db, userId, bodyOf(req).on === true);
-    res.json({ map: getLoveMap(db, userId, now()) });
+    res.json({ map: currentMap(userId) });
   });
 
   const guardOverlap = (req: Request, res: Response, next: NextFunction): void => {

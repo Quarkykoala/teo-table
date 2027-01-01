@@ -16,6 +16,7 @@ export interface Meaning {
 }
 
 export interface RarityIndex {
+  /** Real profiles only. Earlier counts affect the matching weight, never this count. */
   usersWith: (id: string) => number;
   weight: (id: string) => number;
 }
@@ -49,12 +50,13 @@ export function buildRarityIndex(
   profiles: readonly Profile[],
   earlierCounts: Readonly<Record<string, number>> = {},
 ): RarityIndex {
-  const counts = new Map(Object.entries(earlierCounts));
+  const earlier = new Map(Object.entries(earlierCounts));
+  const counts = new Map<string, number>();
   for (const profile of new Map(profiles.map((p) => [p.id, p])).values()) {
     for (const id of new Set(profile.nodes.map((node) => node.id))) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   const usersWith = (id: string) => counts.get(id) ?? 0;
-  return { usersWith, weight: (id) => rarityWeight(usersWith(id)) };
+  return { usersWith, weight: (id) => rarityWeight(usersWith(id) + (earlier.get(id) ?? 0)) };
 }
 
 function rarest(nodes: readonly LoveNode[], used: ReadonlySet<string>, index: RarityIndex): LoveNode | null {

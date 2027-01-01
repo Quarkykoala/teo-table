@@ -1,6 +1,8 @@
 /** Pure helpers for building and sharing TwoTable invite links and preview copy. */
 
-export const INVITE_PREVIEW_DESCRIPTION = 'A shared wall of prompts answered by real people, not AI.';
+import { INTRO } from '../intro.ts';
+
+export const INVITE_PREVIEW_DESCRIPTION = INTRO;
 
 function cleanInviteCode(code: string): string {
   return code.trim().toUpperCase().replace(/[\s-]/g, '');
@@ -23,7 +25,7 @@ export function invitePreviewTitle(inviterName?: string | null): string {
 }
 
 export function inviteShareText(inviterName?: string | null): string {
-  return `${invitePreviewTitle(inviterName)} — a shared wall of prompts answered by real people, not AI.`;
+  return `${invitePreviewTitle(inviterName)}. ${INTRO}`;
 }
 
 export function inviteShareMessage(code: string, inviterName?: string | null, origin?: string): string {

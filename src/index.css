@@ -643,6 +643,17 @@
   color: var(--color-ink-subtle);
 }
 
+.daily-prompt-label,
+.daily-prompt-link {
+  color: var(--color-ink-blue);
+  font-weight: 600;
+}
+
+.daily-prompt-link {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 /* --- prompts ------------------------------------------------------------- */
 
 .prompt-body {
@@ -3459,6 +3470,37 @@
 .map-preview .meta { margin: 0 0 1rem; }
 
 .map-own { margin: 2.5rem 0 2rem; }
+
+.map-rarity {
+  margin: 0 0 1.75rem;
+  padding-left: 1.125rem;
+  border-left: 1px solid var(--color-terracotta);
+}
+
+.map-rarity h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  color: var(--color-terracotta);
+  font: 600 0.875rem/1.4 var(--font-sans);
+}
+
+.map-rarity-quote {
+  margin: 0.45rem 0;
+  color: var(--color-ink);
+  font: italic 400 clamp(1.65rem, 4vw, 2.15rem)/1.15 var(--font-serif);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.map-frequency {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-ink-muted);
+}
+
+.map-frequency strong { color: var(--color-ink); }
 
 .map-detail {
   min-height: 6.5rem;

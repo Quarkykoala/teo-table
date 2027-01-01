@@ -22,6 +22,12 @@ CREATE TABLE IF NOT EXISTS prompts (
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
+-- Retain the date when a moderator removes the thread so a restart cannot restore it.
+CREATE TABLE IF NOT EXISTS daily_prompts (
+  day INTEGER PRIMARY KEY,
+  prompt_id INTEGER UNIQUE REFERENCES prompts(id) ON DELETE SET NULL
+);
+
 CREATE TABLE IF NOT EXISTS answers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   prompt_id INTEGER NOT NULL,

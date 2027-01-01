@@ -10,6 +10,9 @@ with **passkey** sign-in. Post under your name or anonymously.
 
 - **One shared wall.** Each prompt shows its author, time, how it was made ("written in 3 min",
   "spoken in 12 sec"), its answers (oldest first) and an answer box.
+- **Today’s prompt.** At midnight in `DROP_TIME_ZONE`, TwoTable posts one question from the
+  30-question table deck. The deck cycles in order. Each day gets a new thread and permalink.
+  Startup fills only the current date. A removed thread stays removed. No extra job or AI key is required.
 - **Invite-only membership.** You join by typing an invite code on the home page (or opening
   its link, `/join/CODE`), choosing a name and creating a passkey. There are no passwords and no
   email. Each member gets 5 codes, made and shown on My posts as soon as they open it.
